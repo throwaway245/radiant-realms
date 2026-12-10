@@ -28,6 +28,8 @@ export type TileType =
   | 'sand'
   | 'water'
   | 'cliff'
+  | 'hill' // plateau top, one height level above the plains
+  | 'ramp' // the flat side of a hill: walkable slope between both levels
   | 'corrupted'
   | 'void'; // outside the circular world (rendered black)
 

@@ -9,6 +9,9 @@ import {
   CAMPAIGN_REALMS,
   CHUNK_TILES,
   generateRealmMap,
+  HIGH_GROUND_RANGE,
+  HIGH_GROUND_VISION,
+  HILL_EDGE_BAND,
   isBlockingTile,
   PIXEL_SCALE,
   RELIC_CORES,
@@ -103,6 +106,8 @@ export class RadiantRealmsEngine {
 
   public fog!: FogOfWar;
   private nav!: NavGrid;
+  /** Per tile: sheer hill edges as bits (N=1, E=2, S=4, W=8). Ramps have none. */
+  private hillEdges: Uint8Array = new Uint8Array(0);
   private navDirty = true;
   private fogTimer = 0;
   private visibleBuildingIds = new Set<string>();
@@ -194,6 +199,7 @@ export class RadiantRealmsEngine {
     this.worldCx = (mapData.size * TILE_SIZE) / 2;
     this.worldCy = (mapData.size * TILE_SIZE) / 2;
     this.worldR = mapData.radius * TILE_SIZE;
+    this.hillEdges = this.computeHillEdges();
 
     this.chunkCache.clear();
     this.buildMiniBase();
@@ -476,7 +482,59 @@ export class RadiantRealmsEngine {
       return Math.hypot(x - this.worldCx, y - this.worldCy) > this.worldR - 30;
     }
     if (isBlockingTile(t)) return true;
+    if (this.onSheerHillEdge(x, y)) return true;
     return Math.hypot(x - this.worldCx, y - this.worldCy) > this.worldR - 30;
+  }
+
+  /** Hilltops (not their ramps) are high ground: wider sight, longer reach. */
+  public isHighGround(x: number, y: number): boolean {
+    return this.tileAt(x, y) === 'hill';
+  }
+
+  /** Tower reach, extended when the tower stands on high ground. */
+  public buildingAttackRange(b: Building): number {
+    const range = BUILDING_DEFS[b.kind].attackRange ?? 0;
+    return range && this.isHighGround(b.x, b.y) ? range + HIGH_GROUND_RANGE : range;
+  }
+
+  /**
+   * Nobody can climb a cliff: a thin strip on both sides of every edge between
+   * a hilltop and the plains is impassable. Only ramps (the flat side) join them.
+   */
+  private onSheerHillEdge(x: number, y: number): boolean {
+    const tx = Math.floor(x / TILE_SIZE);
+    const ty = Math.floor(y / TILE_SIZE);
+    const edges = this.hillEdges[ty * this.mapSize + tx];
+    if (!edges) return false;
+    const fx = x - tx * TILE_SIZE;
+    const fy = y - ty * TILE_SIZE;
+    return ((edges & 1) !== 0 && fy < HILL_EDGE_BAND) || ((edges & 2) !== 0 && fx > TILE_SIZE - HILL_EDGE_BAND) ||
+      ((edges & 4) !== 0 && fy > TILE_SIZE - HILL_EDGE_BAND) || ((edges & 8) !== 0 && fx < HILL_EDGE_BAND);
+  }
+
+  private computeHillEdges(): Uint8Array {
+    const n = this.mapSize;
+    const edges = new Uint8Array(n * n);
+    // 1 = hilltop, 0 = plains; ramps join both levels and blocked tiles need no strip.
+    const level = (tx: number, ty: number) => {
+      const t = this.tiles[ty]?.[tx];
+      if (t === 'hill') return 1;
+      return !t || t === 'ramp' || isBlockingTile(t) ? -1 : 0;
+    };
+    const sides: [number, number, number][] = [[0, -1, 1], [1, 0, 2], [0, 1, 4], [-1, 0, 8]];
+    for (let ty = 0; ty < n; ty++) {
+      for (let tx = 0; tx < n; tx++) {
+        const own = level(tx, ty);
+        if (own < 0) continue;
+        let mask = 0;
+        for (const [dx, dy, bit] of sides) {
+          const other = level(tx + dx, ty + dy);
+          if (other >= 0 && other !== own) mask |= bit;
+        }
+        edges[ty * n + tx] = mask;
+      }
+    }
+    return edges;
   }
 
   /** Is the point inside any building hitbox (grown by `pad`)? */
@@ -502,10 +560,13 @@ export class RadiantRealmsEngine {
       if (b.faction !== 'player') continue;
       let r = BUILDING_VISION[b.kind] + (b.kind === 'keep' ? (this.realm.id === 1 ? 9 : 3) + (b.tier >= 2 ? 2 : 0) : 0);
       if (!b.constructed) r = Math.min(r, 3);
+      else if (this.isHighGround(b.x, b.y)) r += HIGH_GROUND_VISION;
       fog.reveal(b.x, b.y, r * TILE_SIZE * this.getVisibilityMultiplier());
     }
     for (const u of this.units) {
-      if (u.faction === 'player') fog.reveal(u.x, u.y, UNIT_VISION[u.kind] * TILE_SIZE * this.getVisibilityMultiplier());
+      if (u.faction !== 'player') continue;
+      const sight = UNIT_VISION[u.kind] + (this.isHighGround(u.x, u.y) ? HIGH_GROUND_VISION : 0);
+      fog.reveal(u.x, u.y, sight * TILE_SIZE * this.getVisibilityMultiplier());
     }
     fog.commit();
 
@@ -723,11 +784,15 @@ export class RadiantRealmsEngine {
     const tx1 = Math.floor((right - 0.01) / TILE_SIZE);
     const ty0 = Math.floor(top / TILE_SIZE);
     const ty1 = Math.floor((bottom - 0.01) / TILE_SIZE);
+    let onHill: boolean | null = null;
     for (let ty = ty0; ty <= ty1; ty++) {
       for (let tx = tx0; tx <= tx1; tx++) {
         const t = this.tiles[ty]?.[tx];
-        if (!t || isBlockingTile(t) || t === 'corrupted') return false;
+        if (!t || isBlockingTile(t) || t === 'corrupted' || t === 'ramp') return false;
         if (!this.fog.explored[ty * this.mapSize + tx]) return false;
+        // A building stands on one level: never astride a hill's rim.
+        if (onHill === null) onHill = t === 'hill';
+        else if (onHill !== (t === 'hill')) return false;
       }
     }
 
@@ -1427,7 +1492,7 @@ export class RadiantRealmsEngine {
             b.x,
             b.y,
             b.faction,
-            def.attackRange
+            this.buildingAttackRange(b)
           );
           if (target) {
             const speedBoost =
@@ -1471,6 +1536,8 @@ export class RadiantRealmsEngine {
     }
 
     for (const u of this.units) {
+      // Nobody stays stuck inside a cliff (e.g. saves made before hills existed).
+      if (this.terrainBlockedAt(u.x, u.y)) this.rescueStrandedUnit(u);
       const startX = u.x;
       const startY = u.y;
       u.animTime += dt * 7;
@@ -1712,6 +1779,8 @@ export class RadiantRealmsEngine {
 
   private updateCombatUnitAI(u: Unit, dt: number): void {
     const def = UNIT_DEFS[u.kind];
+    // Archers and mages on a hilltop shoot farther.
+    const range = def.range + (def.isRanged && this.isHighGround(u.x, u.y) ? HIGH_GROUND_RANGE : 0);
 
     // Pure Move order (when not attackMove)
     if (
@@ -1749,7 +1818,7 @@ export class RadiantRealmsEngine {
           : u.stance === 'aggressive'
           ? 360
           : u.stance === 'hold'
-          ? def.range + 40
+          ? range + 40
           : 260;
 
       // Player troops can only acquire what they can actually see (fog of war)
@@ -1768,7 +1837,7 @@ export class RadiantRealmsEngine {
 
     if (targetUnit) {
       const dist = Math.hypot(u.x - targetUnit.x, u.y - targetUnit.y);
-      if (dist > def.range) {
+      if (dist > range) {
         if (u.stance !== 'hold' || u.targetUnitId) {
           this.moveTowards(u, targetUnit.x, targetUnit.y, def.speed, dt);
         }
@@ -1783,7 +1852,7 @@ export class RadiantRealmsEngine {
 
     if (targetBld) {
       const reach =
-        def.range + Math.max(targetBld.w, targetBld.h) * (TILE_SIZE * 0.45);
+        range + Math.max(targetBld.w, targetBld.h) * (TILE_SIZE * 0.45);
       const dist = Math.hypot(u.x - targetBld.x, u.y - targetBld.y);
       if (dist > reach) {
         if (u.stance !== 'hold' || u.targetBuildingId) {
@@ -2066,6 +2135,17 @@ export class RadiantRealmsEngine {
       fx.life -= dt;
       return fx.life > 0;
     });
+  }
+
+  /** Moves a unit standing on impassable ground to the nearest walkable spot. */
+  private rescueStrandedUnit(u: Unit): void {
+    this.ensureNav();
+    const spot = this.nav.nearestWalkable(u.x, u.y, 8);
+    if (!spot) return;
+    u.x = spot.x;
+    u.y = spot.y;
+    u.path = null;
+    u.repathTimer = 0;
   }
 
   private ensureNav(): void {
@@ -2441,7 +2521,7 @@ export class RadiantRealmsEngine {
           ctx.strokeStyle = 'rgba(254, 231, 97, 0.35)';
           ctx.setLineDash([6, 6]);
           ctx.beginPath();
-          ctx.arc(sb.x, sb.y, def.attackRange, 0, Math.PI * 2);
+          ctx.arc(sb.x, sb.y, this.buildingAttackRange(sb), 0, Math.PI * 2);
           ctx.stroke();
           ctx.restore();
         }
