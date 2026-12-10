@@ -88,6 +88,11 @@ export default function App() {
   }
 
   const day = String(1 + Math.floor((snap?.timeElapsed ?? 0) / 120)).padStart(2, '0');
+  const season = snap?.season ?? 'summer';
+  const weather = snap?.weather ?? 'clear';
+  const weatherName = weather === 'clear' ? 'Clear' : weather === 'rain' ? 'Rain' : 'Snow';
+  const weatherIcon = weather === 'clear' ? 'sun' : weather;
+  const climateTitle = `${season === 'winter' ? 'Winter' : 'Summer'} · ${weatherName} · Next weather front in ${clock(snap?.weatherTimer ?? 0)} · Next season in ${clock(snap?.seasonTimer ?? 0)}`;
   const mode = snap?.placingBuilding ? `Place ${BUILDING_DEFS[snap.placingBuilding].name}` : snap?.targetingSolarFlare ? 'Aim Solar Flare' :
     snap?.commandMode === 'attack' ? 'Choose an attack destination' : snap?.commandMode === 'move' ? (snap.selectedBuildingId ? 'Choose a rally point' : 'Choose a destination') : null;
 
@@ -100,7 +105,7 @@ export default function App() {
       </button>
       <ResourcesBar snap={snap} />
       <div className="top-controls">
-        <div className="day-indicator" title={`Day ${day} in the frontier`}><Icon name="sun" size={20} /><span><small className="eyebrow">Day</small><strong>{day}</strong></span></div>
+        <div className={`day-indicator weather-${weather}`} title={climateTitle} aria-label={climateTitle}><Icon name={weatherIcon} size={20} /><span><small className="eyebrow"><span className="climate-season">{season === 'winter' ? 'Winter' : 'Summer'} · </span>Day {day}</small><strong>{weatherName}</strong></span></div>
         <div className="time-controls">
           <IconButton icon={snap?.paused ? 'play' : 'pause'} label={snap?.paused ? 'Resume game' : 'Pause game'} onClick={game.pause} pressed={snap?.paused} />
           <button className="icon-button speed-button" title="Toggle game speed" aria-label={`Game speed ${snap?.speed ?? 1}x. Toggle speed`} onClick={game.speed}>{snap?.speed ?? 1}x</button>

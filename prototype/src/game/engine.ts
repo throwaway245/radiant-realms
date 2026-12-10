@@ -25,6 +25,7 @@ import {
   Building,
   BuildingKind,
   CampaignRealmConfig,
+  ClimateState,
   Faction,
   FloatingText,
   GameSnapshot,
@@ -44,6 +45,7 @@ import {
 } from './types';
 
 const UNIT_RADIUS = 7; // hitbox half-extent used for collisions with buildings
+export const SEASON_DURATION = 180;
 
 export interface RealmSave {
   version: 1;
@@ -69,6 +71,8 @@ export interface RealmSave {
   paused: boolean;
   speed: 1 | 2;
   idCounter: number;
+  /** Optional so saves made before the climate update remain valid. */
+  climate?: ClimateState;
 }
 
 const COMPASS = ['east', 'southeast', 'south', 'southwest', 'west', 'northwest', 'north', 'northeast'];
@@ -113,6 +117,11 @@ export class RadiantRealmsEngine {
   public builtLumberCamp = false;
 
   public timeElapsed = 0;
+  public season: ClimateState['season'] = 'summer';
+  public weather: ClimateState['weather'] = 'clear';
+  public seasonTimer = SEASON_DURATION;
+  public weatherTimer = 60;
+  public weatherSeed = 1;
   public paused = false;
   public speed: 1 | 2 = 1;
   public status: 'playing' | 'victory' | 'defeat' = 'playing';
@@ -169,6 +178,11 @@ export class RadiantRealmsEngine {
       CAMPAIGN_REALMS.find((r) => r.id === realmId) || CAMPAIGN_REALMS[0];
     this.realm = cfg;
     this.atlas = getSpriteAtlas();
+    this.season = 'summer';
+    this.weather = 'clear';
+    this.seasonTimer = SEASON_DURATION;
+    this.weatherSeed = (cfg.seed ^ 0xa53c9e17) >>> 0;
+    this.weatherTimer = 48 + this.nextWeatherRandom() * 30;
 
     const mapData = generateRealmMap(cfg);
     this.home = mapData.playerKeep;
@@ -299,6 +313,13 @@ export class RadiantRealmsEngine {
       waveTimer: this.waveTimer, heroReviveTimer: this.heroReviveTimer, killed: this.kills,
       campsRazed: this.campsRazed, trainedSoldiers: this.trainedSoldiers, builtLumberCamp: this.builtLumberCamp,
       armyStance: this.armyStance, paused: this.paused, speed: this.speed, idCounter: this.idCounter,
+      climate: {
+        season: this.season,
+        weather: this.weather,
+        seasonTimer: this.seasonTimer,
+        weatherTimer: this.weatherTimer,
+        weatherSeed: this.weatherSeed,
+      },
     };
   }
 
@@ -324,8 +345,16 @@ export class RadiantRealmsEngine {
     this.paused = state.paused;
     this.speed = state.speed;
     this.idCounter = state.idCounter;
+    if (state.climate) {
+      this.season = state.climate.season;
+      this.weather = state.climate.weather;
+      this.seasonTimer = state.climate.seasonTimer;
+      this.weatherTimer = state.climate.weatherTimer;
+      this.weatherSeed = state.climate.weatherSeed;
+    }
     if (this.fog.explored.length === state.explored.length) this.fog.explored.set(state.explored);
     this.selectedBuildingId = this.buildings.find((b) => b.faction === 'player' && b.kind === 'keep')?.id ?? null;
+    this.nav.updateTerrain((x, y) => this.terrainBlockedAt(x, y));
     this.navDirty = true;
     this.updateFog();
     this.emitSnapshot();
@@ -337,6 +366,82 @@ export class RadiantRealmsEngine {
     duration = 4.5
   ) {
     this.eventBanner = { text, tone, timer: duration };
+  }
+
+  private nextWeatherRandom(): number {
+    let value = this.weatherSeed | 0;
+    value ^= value << 13;
+    value ^= value >>> 17;
+    value ^= value << 5;
+    this.weatherSeed = value >>> 0;
+    return this.weatherSeed / 4294967296;
+  }
+
+  public getVisibilityMultiplier(): number {
+    return this.weather === 'rain' ? 0.72 : this.weather === 'snow' ? 0.82 : 1;
+  }
+
+  private refreshClimateNavigation(): void {
+    this.nav.updateTerrain((x, y) => this.terrainBlockedAt(x, y));
+    this.navDirty = true;
+    for (const unit of this.units) {
+      unit.path = null;
+      unit.repathTimer = 0;
+    }
+  }
+
+  private updateClimate(dt: number): void {
+    this.seasonTimer -= dt;
+    if (this.seasonTimer <= 0) {
+      this.season = this.season === 'summer' ? 'winter' : 'summer';
+      this.seasonTimer += SEASON_DURATION;
+      if (this.season === 'winter' && this.weather === 'rain') this.weather = 'snow';
+      if (this.season === 'summer' && this.weather === 'snow') this.weather = 'rain';
+      this.refreshClimateNavigation();
+      if (this.season === 'summer') {
+        // Nobody is left stranded when the ice they were crossing melts.
+        this.ensureNav();
+        for (const unit of this.units) {
+          if (this.tileAt(unit.x, unit.y) !== 'water') continue;
+          const shore = this.nav.nearestWalkable(unit.x, unit.y, 16);
+          if (!shore) continue;
+          unit.x = shore.x;
+          unit.y = shore.y;
+          unit.path = null;
+          unit.repathTimer = 0;
+        }
+      }
+      this.showBanner(
+        this.season === 'winter'
+          ? 'Winter has arrived. Lakes and rivers freeze into walkable ice.'
+          : 'Summer returns. The ice thaws and open water is impassable again.',
+        'gold',
+        6,
+      );
+      this.updateFog();
+    }
+
+    this.weatherTimer -= dt;
+    if (this.weatherTimer <= 0) {
+      const precipitation = this.nextWeatherRandom() < 0.34;
+      const previous = this.weather;
+      this.weather = precipitation ? (this.season === 'winter' ? 'snow' : 'rain') : 'clear';
+      this.weatherTimer = precipitation
+        ? 28 + this.nextWeatherRandom() * 32
+        : 75 + this.nextWeatherRandom() * 80;
+      if (previous !== this.weather) {
+        this.showBanner(
+          this.weather === 'rain'
+            ? 'Rain moves across the realm. Unit and building vision is reduced.'
+            : this.weather === 'snow'
+              ? 'Snow begins to fall, muffling sight across the frontier.'
+              : 'The sky clears and full vision is restored.',
+          'info',
+          5,
+        );
+        this.updateFog();
+      }
+    }
   }
 
   // === WORLD GEOMETRY =====================================================
@@ -364,9 +469,13 @@ export class RadiantRealmsEngine {
     return this.tiles[ty][tx];
   }
 
-  private terrainBlockedAt(x: number, y: number): boolean {
+  public terrainBlockedAt(x: number, y: number): boolean {
     const t = this.tileAt(x, y);
-    if (!t || isBlockingTile(t)) return true;
+    if (!t) return true;
+    if (t === 'water' && this.season === 'winter') {
+      return Math.hypot(x - this.worldCx, y - this.worldCy) > this.worldR - 30;
+    }
+    if (isBlockingTile(t)) return true;
     return Math.hypot(x - this.worldCx, y - this.worldCy) > this.worldR - 30;
   }
 
@@ -393,10 +502,10 @@ export class RadiantRealmsEngine {
       if (b.faction !== 'player') continue;
       let r = BUILDING_VISION[b.kind] + (b.kind === 'keep' ? (this.realm.id === 1 ? 9 : 3) + (b.tier >= 2 ? 2 : 0) : 0);
       if (!b.constructed) r = Math.min(r, 3);
-      fog.reveal(b.x, b.y, r * TILE_SIZE);
+      fog.reveal(b.x, b.y, r * TILE_SIZE * this.getVisibilityMultiplier());
     }
     for (const u of this.units) {
-      if (u.faction === 'player') fog.reveal(u.x, u.y, UNIT_VISION[u.kind] * TILE_SIZE);
+      if (u.faction === 'player') fog.reveal(u.x, u.y, UNIT_VISION[u.kind] * TILE_SIZE * this.getVisibilityMultiplier());
     }
     fog.commit();
 
@@ -1136,6 +1245,7 @@ export class RadiantRealmsEngine {
 
     const dt = Math.max(0, Math.min(0.05, rawDt)) * this.speed;
     this.timeElapsed += dt;
+    this.updateClimate(dt);
 
     if (this.eventBanner) {
       this.eventBanner.timer -= rawDt;
@@ -2220,6 +2330,33 @@ export class RadiantRealmsEngine {
       for (let tx = tx0; tx <= tx1; tx++) {
         if (this.tiles[ty][tx] !== 'water') continue;
         const seed = pixelHash(tx, ty);
+        if (this.season === 'winter') {
+          const x = tx * T;
+          const y = ty * T;
+          ctx.fillStyle = ['#87a6ad', '#91afb3', '#9ab7b9', '#82a2ac'][seed % 4];
+          ctx.fillRect(x, y, T, T);
+          ctx.fillStyle = '#c6d5ce';
+          if (this.tiles[ty - 1]?.[tx] !== 'water') ctx.fillRect(x, y, T, 4);
+          if (this.tiles[ty + 1]?.[tx] !== 'water') ctx.fillRect(x, y + T - 4, T, 4);
+          if (this.tiles[ty]?.[tx - 1] !== 'water') ctx.fillRect(x, y, 4, T);
+          if (this.tiles[ty]?.[tx + 1] !== 'water') ctx.fillRect(x + T - 4, y, 4, T);
+          if (seed % 3 !== 0) {
+            const ix = x + 9 + seed % 19;
+            const iy = y + 8 + (seed >>> 6) % 22;
+            ctx.fillStyle = '#6e929f';
+            ctx.fillRect(ix, iy, 11, 2);
+            ctx.fillRect(ix + 8, iy + 2, 2, 8);
+            ctx.fillRect(ix + 10, iy + 8, 9, 2);
+            ctx.fillStyle = '#b5cbca';
+            ctx.fillRect(ix - 4, iy - 3, 8, 2);
+          }
+          if (seed % 5 === 0) {
+            ctx.fillStyle = '#d0dcd3';
+            ctx.fillRect(x + 5 + seed % 21, y + 30, 15, 3);
+            ctx.fillRect(x + 11 + seed % 15, y + 27, 9, 3);
+          }
+          continue;
+        }
         if (seed % 7 > 3) continue;
         const step = (seed + shimmerPhase) % 19;
         if (step > 15) continue;
@@ -2630,6 +2767,49 @@ export class RadiantRealmsEngine {
     }
 
     ctx.restore();
+    this.drawPrecipitation(ctx, viewW, viewH);
+  }
+
+  private drawPrecipitation(ctx: CanvasRenderingContext2D, viewW: number, viewH: number): void {
+    if (this.weather === 'clear') return;
+    const snow = this.weather === 'snow';
+    const count = Math.min(snow ? 90 : 130, Math.ceil((viewW * viewH) / (snow ? 16000 : 10000)));
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(
+      (this.worldCx - Math.round(this.camX)) * this.zoom,
+      (this.worldCy - Math.round(this.camY)) * this.zoom,
+      this.worldR * this.zoom,
+      0,
+      Math.PI * 2,
+    );
+    ctx.clip();
+    ctx.fillStyle = snow ? 'rgba(206,222,218,0.045)' : 'rgba(68,103,124,0.055)';
+    ctx.fillRect(0, 0, viewW, viewH);
+    if (snow) {
+      ctx.fillStyle = 'rgba(236,242,226,0.72)';
+      for (let i = 0; i < count; i++) {
+        const seed = pixelHash(i, this.realm.seed);
+        const speed = 34 + seed % 28;
+        const x = ((seed % Math.max(1, viewW + 70)) + Math.sin(this.timeElapsed * 0.8 + i) * 21 + viewW + 35) % (viewW + 70) - 35;
+        const y = (((seed >>> 9) % Math.max(1, viewH + 50)) + this.timeElapsed * speed) % (viewH + 50) - 25;
+        const size = i % 4 === 0 ? 3 : 2;
+        ctx.fillRect(Math.round(x), Math.round(y), size, size);
+      }
+    } else {
+      ctx.strokeStyle = 'rgba(177,207,214,0.43)';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      for (let i = 0; i < count; i++) {
+        const seed = pixelHash(i, this.realm.seed);
+        const x = ((seed % Math.max(1, viewW + 90)) + this.timeElapsed * 92) % (viewW + 90) - 45;
+        const y = (((seed >>> 9) % Math.max(1, viewH + 80)) + this.timeElapsed * 390) % (viewH + 80) - 40;
+        ctx.moveTo(Math.round(x), Math.round(y));
+        ctx.lineTo(Math.round(x - 3), Math.round(y + 12));
+      }
+      ctx.stroke();
+    }
+    ctx.restore();
   }
 
   private drawPixelBar(
@@ -2674,9 +2854,13 @@ export class RadiantRealmsEngine {
     const stepY = mmH / this.mapSize;
     for (let ty = 0; ty < this.mapSize; ty++) for (let tx = 0; tx < this.mapSize; tx++) {
       const idx = ty * this.mapSize + tx;
-      if (this.fog.visible[idx] && this.fog.inWorld[idx]) continue;
       const px = Math.round(tx * stepX);
       const py = Math.round(ty * stepY);
+      if (this.season === 'winter' && this.tiles[ty][tx] === 'water') {
+        ctx.fillStyle = '#a3bcbd';
+        ctx.fillRect(px, py, Math.round((tx + 1) * stepX) - px, Math.round((ty + 1) * stepY) - py);
+      }
+      if (this.fog.visible[idx] && this.fog.inWorld[idx]) continue;
       ctx.fillStyle = this.fog.explored[idx] && this.fog.inWorld[idx] ? 'rgba(24,31,42,.54)' :
         (tx % 8 === 0 || ty % 8 === 0) ? '#262d3a' : '#1b222e';
       ctx.fillRect(px, py, Math.round((tx + 1) * stepX) - px, Math.round((ty + 1) * stepY) - py);
@@ -2748,6 +2932,10 @@ export class RadiantRealmsEngine {
       realmId: this.realm.id,
       realmName: this.realm.name,
       timeElapsed: this.timeElapsed,
+      season: this.season,
+      weather: this.weather,
+      seasonTimer: Math.max(0, Math.ceil(this.seasonTimer)),
+      weatherTimer: Math.max(0, Math.ceil(this.weatherTimer)),
       paused: this.paused,
       speed: this.speed,
       status: this.status,
