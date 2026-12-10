@@ -563,6 +563,135 @@ export function isBlockingTile(t: TileType): boolean {
   return t === 'water' || t === 'cliff' || t === 'void';
 }
 
+// --- Hills: the one extra height level (see docs/PROJECT.md) ---------------
+/** The south cliff face of every hill is this many tiles tall. */
+export const HILL_FACE_ROWS = 2;
+/** World px on either side of a sheer hill edge that nobody can stand on. */
+export const HILL_EDGE_BAND = 11;
+/** Extra tiles of sight for troops and buildings standing on a hill. */
+export const HIGH_GROUND_VISION = 2;
+/** Extra reach (world px) for archers, mages and towers firing from a hill. */
+export const HIGH_GROUND_RANGE = 48;
+
+/** Plateau tops and their ramps sit on the upper level. */
+export function isRaisedTile(t: TileType | undefined): boolean {
+  return t === 'hill' || t === 'ramp';
+}
+
+export interface HillSite {
+  cx: number; // plateau centre, in tiles
+  cy: number;
+  /** Plateau tiles away from every edge (good spots for ore). */
+  interior: { tx: number; ty: number }[];
+}
+
+/**
+ * Raises a few plateaus on open grass. Each one is a rounded block of `hill`
+ * tiles whose columns are single runs, so every column ends in one clean
+ * HILL_FACE_ROWS-tall cliff face. The north, east and west rims are sheer
+ * drops too, except for the flat side: a short `ramp` on one of those edges.
+ * Hills use their own random stream so the rest of the realm keeps its layout.
+ */
+function raiseHills(
+  config: CampaignRealmConfig,
+  tiles: TileType[][],
+  reserved: (x: number, y: number) => boolean
+): HillSite[] {
+  const R = config.worldRadius;
+  const N = R * 2;
+  const rand = mulberry32(Math.imul(config.seed, 7919) ^ 0x5eed);
+  const target = Math.max(2, Math.round(R / 11));
+  const claimed = new Set<number>();
+  const sites: HillSite[] = [];
+
+  for (let attempt = 0; attempt < 120 && sites.length < target; attempt++) {
+    const reach = 0.18 + rand() * 0.66;
+    const angle = rand() * Math.PI * 2;
+    const cx = R + Math.cos(angle) * reach * R;
+    const cy = R + Math.sin(angle) * reach * R;
+    const rx = 2.5 + rand() * 1.9;
+    const ry = 1.9 + rand() * 1.2;
+    const roundness = 2.2 + rand() * 1.4;
+    const rampRoll = rand();
+    if (Math.hypot(cx - R, cy - R) + Math.max(rx, ry + HILL_FACE_ROWS) > R - 4.5) continue;
+
+    // Column runs of the plateau (first row, last row); thin end columns are dropped.
+    const runs = new Map<number, [number, number]>();
+    for (let tx = Math.floor(cx - rx); tx <= Math.ceil(cx + rx); tx++) {
+      let first = -1;
+      let last = -1;
+      for (let ty = Math.floor(cy - ry); ty <= Math.ceil(cy + ry); ty++) {
+        const ex = Math.abs((tx + 0.5 - cx) / rx);
+        const ey = Math.abs((ty + 0.5 - cy) / ry);
+        if (ex ** roundness + ey ** roundness > 1) continue;
+        if (first < 0) first = ty;
+        last = ty;
+      }
+      if (first >= 0 && last > first) runs.set(tx, [first, last]);
+    }
+    const cols = [...runs.keys()].sort((a, b) => a - b);
+    if (cols.length < 4) continue;
+    // Shave narrow crowns so the top row (and a north ramp) is flanked by rim.
+    let top = Math.min(...cols.map((c) => runs.get(c)![0]));
+    for (let guard = 0; guard < 3; guard++) {
+      const crown = cols.filter((c) => runs.get(c)![0] === top);
+      if (crown.length >= 4) break;
+      for (const c of crown) runs.get(c)![0]++;
+      top++;
+    }
+    // A straight front: the whole south side is one unbroken cliff face.
+    const bottom = Math.max(...cols.map((c) => runs.get(c)![1]));
+    for (const c of cols) runs.get(c)![1] = bottom;
+    if (cols.some((c) => runs.get(c)![1] <= runs.get(c)![0])) continue;
+    top = Math.min(...cols.map((c) => runs.get(c)![0]));
+
+    // The plateau, its cliff face and a two-tile apron must all be open grass.
+    let fits = true;
+    for (let ty = top - 2; ty <= bottom + HILL_FACE_ROWS + 2 && fits; ty++) {
+      for (let tx = cols[0] - 2; tx <= cols[cols.length - 1] + 2 && fits; tx++) {
+        const t = ty >= 0 && tx >= 0 && ty < N && tx < N ? tiles[ty][tx] : 'void';
+        fits = (t === 'grass' || t === 'meadow') && !claimed.has(ty * N + tx) && !reserved(tx + 0.5, ty + 0.5);
+      }
+    }
+    if (!fits) continue;
+
+    for (const tx of cols) {
+      const [first, last] = runs.get(tx)!;
+      for (let ty = first; ty <= last; ty++) tiles[ty][tx] = 'hill';
+      for (let k = 1; k <= HILL_FACE_ROWS; k++) tiles[last + k][tx] = 'cliff';
+    }
+
+    // The flat side: troops walk up here as if it were level ground.
+    if (rampRoll < 0.46) {
+      const flat = cols.filter((c) => runs.get(c)![0] === top);
+      const width = flat.length >= 6 ? 3 : 2;
+      const start = Math.max(0, Math.floor((flat.length - width) / 2));
+      for (const tx of flat.slice(start, start + width)) tiles[top][tx] = 'ramp';
+    } else {
+      // East or west rim, leaning towards the middle of the realm.
+      const east = (rampRoll < 0.78) === (cx < R);
+      const edge = east ? cols[cols.length - 1] : cols[0];
+      const [first, last] = runs.get(edge)!;
+      const from = first + Math.max(0, Math.floor((last - first - 1) / 2));
+      for (let ty = from; ty <= Math.min(last, from + 1); ty++) tiles[ty][edge] = 'ramp';
+    }
+
+    for (let ty = top - 1; ty <= bottom + HILL_FACE_ROWS + 1; ty++) {
+      for (let tx = cols[0] - 1; tx <= cols[cols.length - 1] + 1; tx++) claimed.add(ty * N + tx);
+    }
+    const interior: HillSite['interior'] = [];
+    for (const tx of cols) {
+      const [first, last] = runs.get(tx)!;
+      for (let ty = first + 1; ty < last; ty++) {
+        if (tiles[ty][tx - 1] === 'hill' && tiles[ty][tx + 1] === 'hill' && tiles[ty - 1][tx] === 'hill') interior.push({ tx, ty });
+      }
+    }
+    interior.sort((a, b) => Math.hypot(a.tx + 0.5 - cx, a.ty + 0.5 - cy) - Math.hypot(b.tx + 0.5 - cx, b.ty + 0.5 - cy));
+    sites.push({ cx, cy, interior });
+  }
+  return sites;
+}
+
 export const CAMPAIGN_REALMS: CampaignRealmConfig[] = [
   {
     id: 1,
@@ -805,6 +934,13 @@ export function generateRealmMap(config: CampaignRealmConfig): GeneratedMapData 
     }
   }
 
+  // --- Hills (kept clear of the home clearing, the camps and every road) ---
+  const hills = raiseHills(config, tiles, (x, y) => {
+    if (campCenters.some((c) => Math.hypot(x - c.x, y - c.y) < (c === strongC ? 10.5 : 8.5))) return true;
+    if (config.id === 1) return Math.abs(x - keepC.x) < 20.5 && y > keepC.y - 12.5 && y < keepC.y + 13.5;
+    return Math.hypot(x - keepC.x, y - keepC.y) < 10.5;
+  });
+
   // --- Resources -----------------------------------------------------------
   const occupied = new Set<string>();
   const markRect = (x0: number, y0: number, x1: number, y1: number) => {
@@ -835,7 +971,7 @@ export function generateRealmMap(config: CampaignRealmConfig): GeneratedMapData 
     const key = `${tx},${ty}`;
     if (occupied.has(key)) return;
     const t = tiles[ty][tx];
-    if (t === 'water' || t === 'cliff' || t === 'void' || t === 'dirt' || t === 'cobble' || t === 'corrupted') return;
+    if (t === 'water' || t === 'cliff' || t === 'void' || t === 'dirt' || t === 'cobble' || t === 'corrupted' || t === 'ramp') return;
     occupied.add(key);
     nodes.push({
       id: `node_${nodeSeq++}`,
@@ -905,6 +1041,13 @@ export function generateRealmMap(config: CampaignRealmConfig): GeneratedMapData 
     addCluster(c.x + 7.5, c.y + 1, 'gold', 4);
     addCluster(c.x - 7.5, c.y - 1, 'stone', 4);
   }
+  // High ground is worth holding: every plateau carries a little ore.
+  hills.forEach((hill, i) => {
+    for (const [j, spot] of hill.interior.slice(0, 3).entries()) {
+      const kind = (i + j) % 2 === 0 ? 'gold' : 'stone';
+      tryAddNode(kind, spot.tx, spot.ty, AMOUNT[kind]);
+    }
+  });
 
   return {
     size: N,
