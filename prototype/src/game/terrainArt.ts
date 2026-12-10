@@ -1,10 +1,8 @@
-import { frontierLedge, frontierRiver, frontierRoad, onFrontierBridge } from './frontierLayout';
 import { HILL_FACE_ROWS, isRaisedTile } from './realms';
 import type { CampaignRealmConfig, TileType } from './types';
 
 type Biome = CampaignRealmConfig['biome'];
 type Tile = (tx: number, ty: number) => TileType;
-type Point = { x: number; y: number };
 
 const grassTones: Record<Biome, string[]> = {
   meadow: ['#608855', '#6a9454', '#759d56', '#7ca359', '#85a85c'],
@@ -188,102 +186,60 @@ function paintHillFace(ctx: CanvasRenderingContext2D, tx: number, ty: number, px
   });
 }
 
-export function paintTile(
-  ctx: CanvasRenderingContext2D, tx: number, ty: number, px: number, py: number,
-  tile: Tile, biome: Biome, home: Point | null,
-) {
+/**
+ * Paints one 16x16 base-ground tile straight from the tile map. Rivers, shores,
+ * roads, cobbles and grass are all resolved from this tile and its neighbours,
+ * so the baked `TileType[][]` is the single source of truth for the whole realm.
+ */
+function paintBaseTile(ctx: CanvasRenderingContext2D, tx: number, ty: number, px: number, py: number, tile: Tile, biome: Biome) {
   const kind = tile(tx, ty);
-  if (kind === 'void') {
-    ctx.fillStyle = TILE_INK.void;
-    ctx.fillRect(px, py, 16, 16);
-    return;
-  }
-  if (isRaisedTile(kind)) {
-    paintHillTop(ctx, tx, ty, px, py, tile, biome);
-    return;
-  }
-  const faceRow = hillFaceRow(tile, tx, ty);
-  if (faceRow >= 0) {
-    paintHillFace(ctx, tx, ty, px, py, tile, biome, faceRow);
-    return;
-  }
-
-  const hx = tx + 0.5 - (home?.x ?? 0);
-  const hy = ty + 0.5 - (home?.y ?? 0);
-  const authored = home !== null && Math.abs(hx) < 17.45 && hy > -9.55 && hy < 10.55 &&
-    (kind !== 'cliff' || Math.abs(hy - frontierLedge(hx)) < 1.25);
-  const riverCenter = authored ? frontierRiver(hx, hy) : Infinity;
-  const pathCenter = authored ? frontierRoad(hx, hy) : Infinity;
+  const grass = grassTones[biome];
+  const dryGrass = new Uint8Array(256);
   const some = (test: (t: TileType) => boolean) => {
     for (let yy = -1; yy <= 1; yy++) for (let xx = -1; xx <= 1; xx++) if (test(tile(tx + xx, ty + yy))) return true;
     return false;
   };
-  const nearWet = authored ? riverCenter < 1.25 : some(wet);
-  const nearDusty = authored ? pathCenter < 0.8 : some(dusty);
-  const dryGrass: boolean[] = [];
-  const grass = grassTones[biome];
-  for (let y = 0; y < 16; y++) {
-    let previous = '';
-    let run = 0;
-    for (let x = 0; x <= 16; x++) {
-      let color = '';
-      if (x < 16) {
-        const gx = tx * 16 + x;
-        const gy = ty * 16 + y;
-        const wx = (gx + 0.5) / 16;
-        const wy = (gy + 0.5) / 16;
-        const dx = wx - (home?.x ?? 0);
-        const dy = wy - (home?.y ?? 0);
-        const hash = pixelHash(gx, gy);
-        const erode = Math.sin(gx * 0.318 + gy * 0.12) * 0.04 + Math.cos(gy * 0.29) * 0.024 + (hash % 5) * 0.007;
-        const wave = Math.sin(wx * 1.01 + wy * 0.38) + Math.sin(wy * 1.2 - wx * 0.48) * 0.63 + Math.sin(wx * 2.52 + wy * 2.35) * 0.17;
-        const ledge = authored ? frontierLedge(dx) : -Infinity;
-        const river = nearWet ? authored ? frontierRiver(dx, dy) + erode
-          : 0.53 - coverage(tile, wx, wy, wet) + erode : Infinity;
-        const bridge = authored && onFrontierBridge(dx, dy);
-        const road = nearDusty ? authored ? frontierRoad(dx, dy) + erode
-          : 0.56 - coverage(tile, wx, wy, dusty) + erode : Infinity;
-        const cliff = authored && dy >= ledge && dy < ledge + 0.94 && road > 0.18 && river > 0.18;
-        const raised = authored && dy < ledge;
-        const deep = authored ? -0.83 : -0.34;
-        if (river < 0.02 || (bridge && river < 0.15)) {
-          color = river > -0.079 ? '#8eb5a0' : river > -0.24 ? '#5d9e9d' : river > deep ? '#41899a' : '#39788e';
-          if (hash % 39 === 0) color = river > -0.24 ? '#83b1a5' : '#48899a';
-        } else if (river < (authored ? 0.15 : 0.095)) {
-          color = river < 0.07 ? '#768a66' : '#acaa72';
-        } else if (cliff) {
-          color = stoneFace(dy, ledge, gx, gy);
-        } else if (kind === 'cliff' && !authored) {
-          color = stoneFace(y / 16, -0.02, gx, gy);
-        } else if (kind === 'corrupted') {
-          color = wave > 0.15 ? '#695163' : '#5c485b';
-          if (hash % 37 === 0) color = '#846b72';
-        } else if (road < 0 || (!authored && kind === 'sand')) {
-          color = road > -0.075 ? '#a89258' : wave > 0.68 ? '#c5a367' : '#bb985d';
-          if (hash % 29 === 0) color = '#cfb077';
-          if (hash % 46 === 0) color = '#a78355';
-          const paving = kind === 'cobble' || (authored && Math.hypot(dx / 1.95, dy / 1.22) < 1 && (Math.floor(gx / 6) + Math.floor(gy / 4)) % 4 !== 0);
-          if (paving && (gx + 2 * Math.floor(gy / 4)) % 6 > 0 && gy % 4 > 0) {
-            color = hash % 8 === 0 ? '#cebd96' : wave > 0.2 ? '#bfb08c' : '#b2a283';
-          }
-        } else {
-          const shade = Math.max(0, Math.min(4, Math.round((raised ? 1 : 2.65) + wave * 0.83 + (kind === 'meadow' ? 0.33 : 0))));
-          color = grass[shade];
-          if (hash % 45 === 0) color = grass[Math.max(0, shade - 1)];
-          if (hash % 65 === 0) color = grass[Math.min(4, shade + 1)];
-          dryGrass[y * 16 + x] = true;
-        }
-      }
-      if (color === previous) continue;
-      if (previous) {
-        ctx.fillStyle = previous;
-        ctx.fillRect(px + run, py + y, x - run, 1);
-      }
-      previous = color;
-      run = x;
-    }
-  }
+  const nearWet = some(wet);
+  const nearDusty = some(dusty);
 
+  fillTile(ctx, px, py, (x, y) => {
+    const gx = tx * 16 + x;
+    const gy = ty * 16 + y;
+    const wx = (gx + 0.5) / 16;
+    const wy = (gy + 0.5) / 16;
+    const hash = pixelHash(gx, gy);
+    const erode = Math.sin(gx * 0.318 + gy * 0.12) * 0.04 + Math.cos(gy * 0.29) * 0.024 + (hash % 5) * 0.007;
+    const wave = Math.sin(wx * 1.01 + wy * 0.38) + Math.sin(wy * 1.2 - wx * 0.48) * 0.63 + Math.sin(wx * 2.52 + wy * 2.35) * 0.17;
+    const river = nearWet ? 0.53 - coverage(tile, wx, wy, wet) + erode : Infinity;
+    const road = nearDusty ? 0.56 - coverage(tile, wx, wy, dusty) + erode : Infinity;
+
+    if (river < 0.02) {
+      return river > -0.079 ? '#8eb5a0' : river > -0.24 ? '#5d9e9d' : river > -0.34 ? '#41899a' : '#39788e';
+    }
+    if (river < 0.1) return river < 0.07 ? '#768a66' : '#acaa72';
+    if (kind === 'cliff') return stoneFace(y / 16, -0.02, gx, gy);
+    if (kind === 'corrupted') {
+      if (hash % 37 === 0) return '#846b72';
+      return wave > 0.15 ? '#695163' : '#5c485b';
+    }
+    if (road < 0 || kind === 'sand') {
+      let color = road > -0.075 ? '#a89258' : wave > 0.68 ? '#c5a367' : '#bb985d';
+      if (hash % 29 === 0) color = '#cfb077';
+      if (hash % 46 === 0) color = '#a78355';
+      if (kind === 'cobble' && (gx + 2 * Math.floor(gy / 4)) % 6 > 0 && gy % 4 > 0) {
+        color = hash % 8 === 0 ? '#cebd96' : wave > 0.2 ? '#bfb08c' : '#b2a283';
+      }
+      return color;
+    }
+    const shade = Math.max(0, Math.min(4, Math.round(2.65 + wave * 0.83 + (kind === 'meadow' ? 0.33 : 0))));
+    let color = grass[shade];
+    if (hash % 45 === 0) color = grass[Math.max(0, shade - 1)];
+    if (hash % 65 === 0) color = grass[Math.min(4, shade + 1)];
+    dryGrass[y * 16 + x] = 1;
+    return color;
+  });
+
+  // Sparse grass tufts and meadow flowers seeded by the tile coordinates.
   const seed = pixelHash(tx, ty);
   const fleck = (x: number, y: number, color: string, w = 1, h = 1) => {
     ctx.fillStyle = color;
@@ -304,9 +260,32 @@ export function paintTile(
       if (bit % 4 === 0) fleck(x + 1, y - 2, grass[4]);
     }
   }
+}
 
-  // Hills cast shadows to the east (light comes from the north-west) ...
-  if (isRaisedTile(tile(tx - 1, ty)) || hillFaceRow(tile, tx - 1, ty) >= 0) {
+export function paintTile(
+  ctx: CanvasRenderingContext2D, tx: number, ty: number, px: number, py: number,
+  tile: Tile, biome: Biome,
+) {
+  const kind = tile(tx, ty);
+  if (kind === 'void') {
+    ctx.fillStyle = TILE_INK.void;
+    ctx.fillRect(px, py, 16, 16);
+    return;
+  }
+  if (isRaisedTile(kind)) {
+    paintHillTop(ctx, tx, ty, px, py, tile, biome);
+  } else if (hillFaceRow(tile, tx, ty) >= 0) {
+    paintHillFace(ctx, tx, ty, px, py, tile, biome, hillFaceRow(tile, tx, ty));
+  } else {
+    paintBaseTile(ctx, tx, ty, px, py, tile, biome);
+  }
+
+  // Hills cast shadows to the east (light comes from the north-west). Only
+  // lower ground beside a raised rim/face receives the strip — two plateau
+  // tiles on the same level must not stripe one another.
+  const westFace = hillFaceRow(tile, tx - 1, ty) >= 0;
+  const westRaised = isRaisedTile(tile(tx - 1, ty));
+  if (westFace || (westRaised && !isRaisedTile(kind))) {
     ctx.fillStyle = 'rgba(24, 28, 40, 0.3)';
     ctx.fillRect(px, py, 3, 16);
     ctx.fillStyle = 'rgba(24, 28, 40, 0.14)';
