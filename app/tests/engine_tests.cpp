@@ -74,6 +74,7 @@ int main() {
   assert(restored.researched(Technology::Archery));
   assert(restored.resources().wood == game.resources().wood);
   assert(restored.units().size() == game.units().size());
+  for (size_t i = 0; i < game.units().size(); ++i) assert(restored.units()[i].carryKind == game.units()[i].carryKind);
   assert(restored.campsRazed() == game.campsRazed());
   assert(restored.trainedSoldiers() == game.trainedSoldiers());
   assert(restored.builtLumberCamp() == game.builtLumberCamp());
@@ -106,6 +107,17 @@ int main() {
   assert(resumed.load("/tmp/radiant-realms-dynamic.save"));
   assert(resumed.width() == 72 && resumed.height() == 72);
 
+  Engine waveTest(56, 40, 8);
+  auto enemyCount = [&] { return std::count_if(waveTest.units().begin(), waveTest.units().end(), [](const Unit& u) { return u.faction == Faction::Enemy; }); };
+  const auto enemiesBeforeWave = enemyCount();
+  waveTest.callWaveEarly(); waveTest.update(.05);
+  assert(waveTest.waveNumber() == 1 && enemyCount() == enemiesBeforeWave + 3);
+  waveTest.callWaveEarly(); waveTest.update(.05);
+  waveTest.callWaveEarly(); waveTest.update(.05);
+  waveTest.callWaveEarly(); waveTest.update(.05);
+  const auto warlord = std::find_if(waveTest.units().begin(), waveTest.units().end(), [](const Unit& u) { return u.kind == UnitKind::DreadWarlord; });
+  assert(waveTest.waveNumber() == 4 && warlord != waveTest.units().end() && warlord->maxHp >= 1088);
+
   Engine tutorial(56, 40, 12);
   tutorial.reveal(tutorial.width() * TileSize / 2.0, tutorial.height() * TileSize / 2.0, 20);
   double campX = 0, campY = 0; bool campSiteFound = false;
@@ -116,6 +128,7 @@ int main() {
   assert(campSiteFound && tutorial.place(BuildingKind::LumberCamp, campX, campY));
   for (int i = 0; i < 600; ++i) tutorial.update(.05);
   assert(tutorial.builtLumberCamp());
+  assert(tutorial.resources().food > 220);
   assert(tutorial.save("/tmp/radiant-realms-tutorial.save"));
   Engine tutorialResumed(56, 40, 12);
   assert(tutorialResumed.load("/tmp/radiant-realms-tutorial.save"));
