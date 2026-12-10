@@ -5,7 +5,7 @@ set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
-add_library(radiant_engine src/engine.cpp)
+add_library(radiant_engine src/engine.cpp src/save.cpp)
 target_include_directories(radiant_engine PUBLIC include)
 target_compile_options(radiant_engine PRIVATE -Wall -Wextra -Wpedantic)
 

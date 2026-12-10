@@ -1,45 +1,75 @@
 #pragma once
 
+#include <array>
 #include <cstdint>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace radiant {
 
 constexpr int TileSize = 32;
-enum class Terrain { Grass, Meadow, Dirt, Water, Hill, Cliff, Sand };
+enum class Terrain { Grass, Meadow, Dirt, Cobble, Water, Hill, Cliff, Ramp, Sand, Corrupted, Void };
 enum class Weather { Clear, Rain, Snow };
 enum class NodeKind { Tree, Stone, Berry, Gold };
 enum class Faction { Player, Enemy };
-enum class UnitKind { Villager, Warden, Spearman, Raider };
-enum class BuildingKind { Keep, Cottage, LumberCamp, Barracks, Watchtower, Stronghold };
+enum class UnitKind { Villager, Warden, Spearman, Swordsman, Archer, Sunweaver, PrismPaladin, Raider, OrcBrute, ShadowArcher, DreadWarlord };
+enum class BuildingKind { Keep, Cottage, LumberCamp, Quarry, Windmill, Barracks, ArcheryRange, Watchtower, Blacksmith, SunSanctum, StoneWall, Stronghold, EnemyHut, EnemyTower };
 enum class Resource { Wood, Stone, Food, Gold };
+enum class WorkerRole { Auto, Wood, Stone, Gold, Food, Build };
+enum class ArmyStance { Defend, Hold, Aggressive };
+enum class UnitOrder { Idle, Move, Gather, Build, Attack };
+enum class Technology { Archery, WatchtowerBlueprint, BlacksmithBlueprint, KnightTraining, SanctumBlueprint, TemperedBlades, PlateArmor, ForesterAxes, PrismaticRites };
+enum class Relic { VanguardBanner, SunfeatherQuiver, GoldenHarvest, Hearthstone, LionheartCrest, ArclandsConduit, RadiantPrism };
 
 struct Tile { Terrain terrain{Terrain::Grass}; bool seen{false}; bool visible{false}; };
 struct Node { NodeKind kind; double x{}, y{}; int amount{}; };
 struct Unit {
   int id{}; UnitKind kind{UnitKind::Villager}; Faction faction{Faction::Player};
-  double x{}, y{}, hp{}, maxHp{}; double targetX{}, targetY{}; int targetId{-1};
-  double attackTimer{}, gatherTimer{}; bool selected{false};
+  double x{}, y{}, hp{}, maxHp{}, damage{}, armor{}, speed{}, range{};
+  double targetX{}, targetY{}; int targetId{-1};
+  double attackTimer{}, gatherTimer{}, abilityTimer{}, carry{}, pathGoalX{}, pathGoalY{};
+  std::vector<std::pair<double,double>> path;
+  size_t pathIndex{};
+  WorkerRole role{WorkerRole::Auto}; ArmyStance stance{ArmyStance::Defend}; UnitOrder order{UnitOrder::Idle};
+  bool selected{false}, ranged{false}, attackMove{false};
 };
+struct TrainingOrder { UnitKind kind; double remaining; };
+struct Projectile { int targetId{-1}; int sourceId{-1}; Faction faction{Faction::Player}; UnitKind kind{UnitKind::Archer}; double x{}, y{}, targetX{}, targetY{}, speed{340}, damage{}, splash{}; };
 struct Building {
   int id{}; BuildingKind kind{BuildingKind::Keep}; Faction faction{Faction::Player};
-  double x{}, y{}, hp{}, maxHp{}, buildProgress{1.0}, timer{};
-  int width{3}, height{3};
+  double x{}, y{}, hp{}, maxHp{}, buildProgress{1.0}, timer{}, attackTimer{};
+  int width{3}, height{3}, tier{1};
+  std::vector<TrainingOrder> queue;
 };
 struct Resources { int wood{120}, stone{80}, food{100}, gold{35}; };
+struct RelicDef { Relic id; const char* title; const char* text; };
 
 class Engine {
  public:
-  Engine(int width = 56, int height = 40, std::uint32_t seed = 245);
+  Engine(int width = 84, int height = 64, std::uint32_t seed = 245);
   void update(double dt);
   bool place(BuildingKind kind, double x, double y);
   bool recruit(UnitKind kind);
+  bool queueTraining(int buildingId, UnitKind kind);
+  bool research(Technology technology);
+  bool upgradeKeep();
+  void assignWorkerRole(WorkerRole role, int delta);
+  void adjustWorkerRole(WorkerRole role, int delta);
+  void setArmyStance(ArmyStance stance);
+  bool solarFlare(double x, double y);
+  void callWaveEarly();
+  void chooseRelic(Relic relic);
   void selectAt(double x, double y, bool add = false);
+  void selectRectangle(double x1, double y1, double x2, double y2, bool add = false);
   void command(double x, double y, bool attack = false);
   void selectArmy();
   void togglePause();
+  void toggleSpeed();
   void restart();
+  void startRealm(int id);
+  bool save(const std::string& path) const;
+  bool load(const std::string& path);
 
   int width() const { return width_; }
   int height() const { return height_; }
@@ -47,6 +77,7 @@ class Engine {
   const std::vector<Node>& nodes() const { return nodes_; }
   const std::vector<Unit>& units() const { return units_; }
   const std::vector<Building>& buildings() const { return buildings_; }
+  const std::vector<Projectile>& projectiles() const { return projectiles_; }
   const Resources& resources() const { return resources_; }
   int selectedCount() const;
   double elapsed() const { return elapsed_; }
@@ -54,24 +85,52 @@ class Engine {
   bool winter() const { return winter_; }
   Weather weather() const { return weather_; }
   bool paused() const { return paused_; }
+  int speed() const { return speed_; }
   bool defeated() const { return defeated_; }
   bool won() const { return won_; }
   int wave() const { return wave_; }
   int keepId() const { return keepId_; }
+  int selectedBuildingId() const { return selectedBuildingId_; }
+  int realmId() const { return realmId_; }
+  int unlockedRealm() const { return unlockedRealm_; }
+  int kills() const { return kills_; }
+  double heroReviveTimer() const { return heroReviveTimer_; }
+  const std::string& realmName() const { return realmName_; }
+  int keepTier() const { return keepTier_; }
+  int population() const;
+  int populationCap() const;
+  int waveNumber() const { return wave_; }
+  double waveTimer() const { return raidTimer_; }
+  double heroCooldown() const;
+  int enemyBuildingsRemaining() const;
+  bool researched(Technology technology) const;
+  bool relicChoicePending() const { return relicChoicePending_; }
+  const std::vector<Relic>& relicChoices() const { return relicChoices_; }
+  const std::vector<Relic>& relics() const { return relics_; }
+  const std::string& banner() const { return banner_; }
   bool canPlace(BuildingKind kind, double x, double y) const;
   void reveal(double x, double y, int radius);
 
  private:
-  int width_, height_, nextId_{1}, keepId_{-1};
+  int width_, height_, nextId_{1}, keepId_{-1}, selectedBuildingId_{-1}, realmId_{1}, keepTier_{1}, unlockedRealm_{1};
+  std::string realmName_{"Sunlit Meadowlands"}, banner_;
   std::uint32_t seed_;
   std::vector<Tile> tiles_;
   std::vector<Node> nodes_;
   std::vector<Unit> units_;
   std::vector<Building> buildings_;
+  std::vector<Projectile> projectiles_;
   Resources resources_;
-  double elapsed_{}, seasonTimer_{180.0}, weatherTimer_{32.0}, raidTimer_{45.0}, passiveTimer_{};
+  double elapsed_{}, seasonTimer_{180.0}, weatherTimer_{32.0}, raidTimer_{45.0}, passiveTimer_{}, bannerTimer_{};
   int wave_{}, kills_{};
   Weather weather_{Weather::Clear};
+  std::vector<Technology> techs_;
+  std::vector<Relic> relics_, relicChoices_;
+  std::array<int, 6> workerRoles_{};
+  bool relicChoicePending_{false};
+  double heroReviveTimer_{};
+  ArmyStance stance_{ArmyStance::Defend};
+  int speed_{1};
   bool winter_{false}, paused_{false}, defeated_{false}, won_{false};
   void generateWorld();
   void addBuilding(BuildingKind kind, Faction faction, double x, double y, double progress = 1.0);
@@ -80,11 +139,18 @@ class Engine {
   void updateUnits(double dt);
   void updateBuildings(double dt);
   void updateEconomy(double dt);
+  void updateProjectiles(double dt);
   void updateFog();
   void spawnRaid();
+  void move(Unit& unit, double x, double y, double dt);
+  bool findPath(Unit& unit, double x, double y);
+  void offerRelics();
+  void showBanner(std::string text, double seconds = 4.0);
+  bool hasRelic(Relic relic) const;
 };
 
 std::string name(BuildingKind kind);
 std::string name(UnitKind kind);
+std::string relicName(Relic relic);
 
 }  // namespace radiant

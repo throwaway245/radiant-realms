@@ -1,50 +1,77 @@
 #include "radiant/engine.hpp"
 
+#include <algorithm>
 #include <cassert>
+#include <cmath>
 #include <iostream>
 
 using namespace radiant;
 
 int main() {
   Engine game(56, 40, 7);
+  const int homeX = game.width() / 2, homeY = game.height() / 2;
   assert(game.width() == 56 && game.height() == 40);
   assert(game.units().size() >= 6);
-  assert(game.buildings().size() >= 3);
+  assert(game.buildings().size() >= 5);
+  assert(game.populationCap() == 22);
   assert(!game.nodes().empty());
-  assert(game.resources().wood == 120);
+  assert(game.tile(0, 0).terrain == Terrain::Void);
+  assert(game.tile(homeX + 6, homeY + 4).terrain == Terrain::Cobble); // Authored Azure Ford bridge.
+  assert(game.tile(homeX, homeY - 8).terrain == Terrain::Hill); // Raised northern terrace.
+  assert(game.resources().wood == 240);
   assert(!game.canPlace(BuildingKind::Cottage, game.width() * TileSize / 2.0, game.height() * TileSize / 2.0));
 
-  // Find a valid footprint rather than relying on a particular procedural map tile.
+  // Tech-gated structures stay locked until the blueprint is researched.
+  assert(!game.canPlace(BuildingKind::ArcheryRange, 300, 300));
+  assert(game.research(Technology::Archery));
+
+  // Find a valid, reachable footprint near the Keep rather than relying on a specific map tile.
   double px = 0, py = 0;
   bool found = false;
-  for (int y = 3; y < game.height() - 3 && !found; ++y) for (int x = 3; x < game.width() - 3; ++x) {
-    const double wx = (x + .5) * TileSize, wy = (y + .5) * TileSize;
-    if (game.canPlace(BuildingKind::Cottage, wx, wy)) { px = wx; py = wy; found = true; break; }
+  for (int radius = 3; radius <= 9 && !found; ++radius) {
+    for (int y = homeY - radius; y <= homeY + radius && !found; ++y) for (int x = homeX - radius; x <= homeX + radius; ++x) {
+      const double wx = (x + .5) * TileSize, wy = (y + .5) * TileSize;
+      if (game.canPlace(BuildingKind::Cottage, wx, wy)) { px = wx; py = wy; found = true; break; }
+    }
   }
   assert(found);
   const int beforeWood = game.resources().wood;
   assert(game.place(BuildingKind::Cottage, px, py));
-  assert(game.resources().wood == beforeWood - 45);
+  assert(game.resources().wood == beforeWood - 65);
   assert(!game.canPlace(BuildingKind::Cottage, px, py));
+  const auto hero = std::find_if(game.units().begin(), game.units().end(), [](const Unit& u) { return u.kind == UnitKind::Warden; });
+  assert(hero != game.units().end());
+  assert(game.solarFlare(hero->x, hero->y));
+  assert(game.heroCooldown() > 0);
 
   const auto unitCount = game.units().size();
   assert(game.recruit(UnitKind::Spearman));
-  assert(game.units().size() == unitCount + 1);
+  assert(game.units().size() == unitCount);
   assert(game.selectedCount() == 0);
   game.selectArmy();
   assert(game.selectedCount() >= 2);
   game.command(px, py);
   const auto before = game.elapsed();
-  game.update(.5);
+  for (int i = 0; i < 140; ++i) game.update(.05);
   assert(game.elapsed() > before);
+  assert(game.units().size() == unitCount + 1);
+  const auto cottage = std::find_if(game.buildings().begin(), game.buildings().end(), [&](const Building& b) { return b.kind == BuildingKind::Cottage && std::abs(b.x - px) < 2 && std::abs(b.y - py) < 2; });
+  assert(cottage != game.buildings().end() && cottage->buildProgress > 0);
   game.togglePause();
   const auto pausedAt = game.elapsed();
   game.update(1.0);
   assert(game.elapsed() == pausedAt);
   game.togglePause();
+  assert(game.save("/tmp/radiant-realms-test.save"));
+  Engine restored(56, 40, 7);
+  assert(restored.load("/tmp/radiant-realms-test.save"));
+  assert(restored.realmId() == game.realmId());
+  assert(restored.researched(Technology::Archery));
+  assert(restored.resources().wood == game.resources().wood);
+  assert(restored.units().size() == game.units().size());
   game.restart();
   assert(game.elapsed() == 0);
-  assert(game.resources().wood == 120);
+  assert(game.resources().wood == 240);
   Engine climate(28, 20, 91);
   for (int i = 0; i < 650; ++i) climate.update(.05);
   assert(climate.weather() == Weather::Rain);

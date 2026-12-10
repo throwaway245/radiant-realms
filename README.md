@@ -8,9 +8,9 @@ From the repository root, run `npm install` and `npm run dev`. The game opens di
 
 The redesigned browser entry point is `src/App.tsx`. It uses the strategy engine in `prototype/src/game/`; the original prototype shell remains in `prototype/` for reference.
 
-## C++ game foundation
+## Native C++ port
 
-A new native C++17 application and lightweight simulation engine live in [`app/`](app/), alongside the web prototype. Build it with CMake:
+The native C++17 game lives in [`app/`](app/) alongside the browser prototype. Build and test it with CMake:
 
 ```sh
 cmake -S app -B app/build -DCMAKE_BUILD_TYPE=Release
@@ -19,9 +19,9 @@ ctest --test-dir app/build --output-on-failure
 ./app/build/radiant-realms
 ```
 
-On Linux with X11 development libraries installed, the executable opens a small pixel-art RTS sandbox. The engine is separate from the renderer and includes a procedurally seeded tile world, continuous unit movement, finite resource deposits, construction, recruitment, combat, fog of war, periodic raids, and seasonal weather; rainy/snowy fronts reduce vision, and winter freezes lakes. This is the playable C++ starting point; the existing browser campaign remains intact while the native version grows toward its full campaign scope. On systems without X11, CMake builds a headless terminal frontend so the core simulation and tests remain available.
+With X11 development libraries installed, this opens the native RTS campaign. The C++ engine now includes all player/enemy unit and building classes, continuous movement with tile pathfinding, finite resource nodes and worker roles, construction and training queues, tech unlocks, Keep upgrades, combat/stances, the Warden's Solar Flare, relic choices, enemy camps and waves, three unlockable realms, saves, fog of war, biomes, hills, rain/snow, and frozen winter lakes. The compact native renderer uses original X11-drawn pixel shapes rather than the browser game's detailed sprite renderer, so this is a gameplay-system port, not a pixel-for-pixel visual clone. On systems without X11, CMake builds a headless frontend so the core engine and tests remain available.
 
-Native controls: WASD/arrows pan, mouse wheel zooms, left-click selects or places, and right-click moves selected units. Press 1–4 to place a Cottage, Lumber Camp, Barracks, or Watchtower; V/R recruit Villagers/Spearmen; F selects the army; X arms an attack order; Space pauses; H recenters on the Keep; Escape cancels placement; N restarts after a win or defeat.
+Native controls: WASD/arrows pan; mouse wheel zooms; left-click selects, box-selects, places, or casts; right-click moves/attacks. **1–0** select buildings; **V/R/K/E/M/P** queue units; **F** selects the army; **X** toggles attack-move; **Q** aims Solar Flare; **T/U/C/J** open research, Keep upgrade, campaign, and guide; **Space** pauses; **+/-** changes speed; **Y** calls the next raid early; **F1–F5** assign worker roles (Shift removes one); **H** returns to the Keep. Saves are written to `~/.radiant-realms-save`.
 
 ## Play the first chapter
 
