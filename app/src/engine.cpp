@@ -164,6 +164,10 @@ void Engine::generateWorld(){
     }
     tiles_[static_cast<size_t>((cyi-hy)*width_+cxi)].terrain=Terrain::Ramp;
   }
+  // Long diagonal river with authored cobble fords, plus biome ponds (matching campaign traversal lanes).
+  for(int y=0;y<height_;++y)for(int x=0;x<width_;++x){auto&t=tiles_[static_cast<size_t>(y*width_+x)].terrain;if(t==Terrain::Cliff||t==Terrain::Void)continue;const double dx=x+.5-cx,dy=y+.5-cy,along=(dx+dy)/std::sqrt(2.0),cross=(dy-dx)/std::sqrt(2.0),wobble=std::sin(along*.14+seed_*.01)*radius*.07,d=std::abs(cross+wobble);const bool ford=(along>=-.12*radius&&along<=.12*radius)||(along>=-.58*radius&&along<=-.42*radius)||(along>=.42*radius&&along<=.58*radius);if(ford&&d<2.4)t=Terrain::Cobble;else if(d<1.35)t=Terrain::Water;else if(d<2.5&&(t==Terrain::Grass||t==Terrain::Meadow))t=Terrain::Sand;}
+  const int pondCount=static_cast<int>(std::round(radius/7.0));
+  for(int i=0;i<pondCount;++i){const double fraction=.22+r(rng)*.62,angle=r(rng)*2*Pi,px=cx+fraction*radius*std::cos(angle),py=cy+fraction*radius*std::sin(angle),pondRadius=2+r(rng)*2;if(dist(px*TileSize,py*TileSize,homeX_,homeY_)<15*TileSize)continue;const double sx=radius+radius*.66*std::cos(-Pi/4),sy=radius+radius*.66*std::sin(-Pi/4);if(dist(px,py,sx,sy)<15)continue;for(int ty=std::max(0,static_cast<int>(py-pondRadius-1));ty<=std::min(height_-1,static_cast<int>(py+pondRadius+1));++ty)for(int tx=std::max(0,static_cast<int>(px-pondRadius-1));tx<=std::min(width_-1,static_cast<int>(px+pondRadius+1));++tx){auto&t=tiles_[static_cast<size_t>(ty*width_+tx)].terrain;if(t==Terrain::Cliff||t==Terrain::Void)continue;const double d=std::hypot(tx+.5-px,ty+.5-py);if(d<pondRadius)t=Terrain::Water;else if(d<pondRadius+1.3&&(t==Terrain::Grass||t==Terrain::Meadow))t=Terrain::Sand;}}
   // Keep clearing, the Azure Ford river strokes, roads/plaza, and raised opening mesas.
   for(int y=0;y<height_;++y)for(int x=0;x<width_;++x){
     const double wx=(x+.5)*TileSize,wy=(y+.5)*TileSize,dd=dist(wx,wy,homeX_,homeY_);

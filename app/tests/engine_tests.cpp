@@ -78,6 +78,14 @@ int main() {
   assert(campaignMapDiameter(2) == 88 && campaignMapDiameter(3) == 104);
   assert(campaign.tile(0, 0).terrain == Terrain::Void);
   assert(campaign.tile(71, 36).terrain == Terrain::Cliff);
+  int campaignWater = 0, campaignCobble = 0, campaignSand = 0;
+  for (int y = 0; y < campaign.height(); ++y) for (int x = 0; x < campaign.width(); ++x) {
+    const auto terrain = campaign.tile(x, y).terrain;
+    campaignWater += terrain == Terrain::Water;
+    campaignCobble += terrain == Terrain::Cobble;
+    campaignSand += terrain == Terrain::Sand;
+  }
+  assert(campaignWater > 0 && campaignCobble > 0 && campaignSand > 0);
   const auto campaignKeep = std::find_if(campaign.buildings().begin(), campaign.buildings().end(), [](const Building& b) { return b.kind == BuildingKind::Keep; });
   const auto campaignStronghold = std::find_if(campaign.buildings().begin(), campaign.buildings().end(), [](const Building& b) { return b.kind == BuildingKind::Stronghold; });
   assert(campaignKeep != campaign.buildings().end() && campaignStronghold != campaign.buildings().end());
