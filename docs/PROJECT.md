@@ -46,4 +46,7 @@ Slotbound has a similar and also quite charming art style, although there are di
 
 # UI
 
+The entire game window, meaning the world/level and the UI, is pixel perfect. Basically, you can think of the entire game window as a canvas of NxM pixels, where each of these game pixels takes up multiple screen pixels (its a pixel art game of course). You can however zoom in with the 2D camera onto the level/world but that only scales up the world/level by an integer scaling.
+So zoom in once and then each pixel of the level takes up e.g. 2x2 game pixel, and thus maybe 8x8 screen pixels. Zoom in again and it scales to 3x or maybe 4x scaling.
+
 The game window is designed to be 16x9 aspect ratio. Both taller and wider aspect ratios are allowed and supported by both the 2D camera and the UI but it has to be made sure that a player does not gain any unfair advantage from that during play: e.g. it should not be the case that the player can see more of the world at once due to a different aspect ratio.
