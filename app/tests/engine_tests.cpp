@@ -212,6 +212,8 @@ int main() {
   const auto arrivedHero = std::find_if(attackMoveTest.units().begin(), attackMoveTest.units().end(), [&](const Unit& u) { return u.id == movingHeroId; });
   assert(arrivedHero != attackMoveTest.units().end() && arrivedHero->order == UnitOrder::Idle && !arrivedHero->attackMove);
 
+  Engine obstaclePathTest(56,40,99);const auto pathHero=std::find_if(obstaclePathTest.units().begin(),obstaclePathTest.units().end(),[](const Unit&u){return u.kind==UnitKind::Warden&&u.faction==Faction::Player;});const auto pathKeep=std::find_if(obstaclePathTest.buildings().begin(),obstaclePathTest.buildings().end(),[](const Building&b){return b.kind==BuildingKind::Keep&&b.faction==Faction::Player;});assert(pathHero!=obstaclePathTest.units().end()&&pathKeep!=obstaclePathTest.buildings().end());const int pathHeroId=pathHero->id;const double pathGoalX=pathHero->x,pathGoalY=pathHero->y-160;assert(std::abs(pathGoalX-pathKeep->x)<24&&pathGoalY<pathKeep->y-pathKeep->height*TileSize*.5-7);obstaclePathTest.selectAt(pathHero->x,pathHero->y);obstaclePathTest.command(pathGoalX,pathGoalY);for(int i=0;i<200;++i)obstaclePathTest.update(.05);const auto pathArrived=std::find_if(obstaclePathTest.units().begin(),obstaclePathTest.units().end(),[&](const Unit&u){return u.id==pathHeroId;});assert(pathArrived!=obstaclePathTest.units().end()&&std::hypot(pathArrived->x-pathGoalX,pathArrived->y-pathGoalY)<24);
+
   Engine commandTest(56, 40, 96);
   const auto testKeep = std::find_if(commandTest.buildings().begin(), commandTest.buildings().end(), [](const Building& b) { return b.kind == BuildingKind::Keep && b.faction == Faction::Player; });
   assert(testKeep != commandTest.buildings().end());

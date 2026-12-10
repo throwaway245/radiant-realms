@@ -433,7 +433,7 @@ void Engine::move(Unit&u,double x,double y,double dt){
   if(clear){u.path.clear();u.pathIndex=0;u.x=nx;u.y=ny;return;}
   if(u.path.empty()||dist(u.pathGoalX,u.pathGoalY,x,y)>TileSize*1.5||u.pathIndex>=u.path.size()){if(!findPath(u,x,y)){if(!blocked(nx,u.y))u.x=nx;else if(!blocked(u.x,ny))u.y=ny;return;}}
   while(u.pathIndex<u.path.size()&&dist(u.x,u.y,u.path[u.pathIndex].first,u.path[u.pathIndex].second)<8)++u.pathIndex;
-  const double tx=u.pathIndex<u.path.size()?u.path[u.pathIndex].first:x,ty=u.pathIndex<u.path.size()?u.path[u.pathIndex].second:y;const double pd=dist(u.x,u.y,tx,ty);if(pd>0){const double ps=std::min(u.speed*dt,pd);const double px=u.x+(tx-u.x)/pd*ps,py=u.y+(ty-u.y)/pd*ps;if(!blocked(px,py)){u.x=px;u.y=py;}}
+  const double tx=u.pathIndex<u.path.size()?u.path[u.pathIndex].first:x,ty=u.pathIndex<u.path.size()?u.path[u.pathIndex].second:y;const double dx=tx-u.x,dy=ty-u.y,pd=std::hypot(dx,dy);if(pd>0){const double ps=std::min(u.speed*dt,pd),sx=dx/pd*ps,sy=dy/pd*ps;auto attempt=[&](double ox,double oy){if(blocked(u.x+ox,u.y+oy))return false;u.x+=ox;u.y+=oy;return true;};if(!attempt(sx,sy)&&!attempt(sx,0)&&!attempt(0,sy)){const double px=-dy/pd*ps,py=dx/pd*ps;if(!attempt(px,py)&&!attempt(-px,-py)){u.path.clear();u.pathIndex=0;}}}
 }
 
 void Engine::spawnRaid(){
