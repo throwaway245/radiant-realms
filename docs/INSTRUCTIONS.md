@@ -8,3 +8,4 @@ Complete all the items listed above during this turn.
 After you are done, create a pull request to https://github.com/throwaway245/radiant-realms using the github token provided to you.
 
 Make sure that your pr only includes the changes you want to commit and that any change is inline with the task at hand.
+End your turn by replying in the chat with a link to the pr you just created.
