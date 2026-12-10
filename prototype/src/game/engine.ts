@@ -9,6 +9,9 @@ import {
   CAMPAIGN_REALMS,
   CHUNK_TILES,
   generateRealmMap,
+  HIGH_GROUND_DAMAGE_MULT,
+  HIGH_GROUND_RANGE_BONUS,
+  HIGH_GROUND_VISION_BONUS,
   isBlockingTile,
   PIXEL_SCALE,
   RELIC_CORES,
@@ -19,7 +22,7 @@ import {
 } from './realms';
 import { sfx } from './sound';
 import { getSpriteAtlas, SpriteAtlas } from './sprites';
-import { paintTile, pixelHash, TILE_INK } from './terrainArt';
+import { getMinimapTileInk, paintTile, pixelHash } from './terrainArt';
 import {
   ArmyStance,
   Building,
@@ -86,6 +89,7 @@ export class RadiantRealmsEngine {
   public realm: CampaignRealmConfig = CAMPAIGN_REALMS[0];
   public tiles: TileType[][] = [];
   public tileVariants: number[][] = [];
+  public elevation: number[][] = [];
   public nodes: ResourceNode[] = [];
   public buildings: Building[] = [];
   public units: Unit[] = [];
@@ -188,6 +192,7 @@ export class RadiantRealmsEngine {
     this.home = mapData.playerKeep;
     this.tiles = mapData.tiles;
     this.tileVariants = mapData.tileVariants;
+    this.elevation = mapData.elevation;
     this.nodes = mapData.nodes;
     this.mapSize = mapData.size;
     this.worldRadiusTiles = mapData.radius;
@@ -469,6 +474,41 @@ export class RadiantRealmsEngine {
     return this.tiles[ty][tx];
   }
 
+  public elevationAt(x: number, y: number): number {
+    const tx = Math.floor(x / TILE_SIZE);
+    const ty = Math.floor(y / TILE_SIZE);
+    return this.elevation[ty]?.[tx] ?? 0;
+  }
+
+  public isFootprintLevel(kind: PlayerBuildingKind, x: number, y: number): boolean {
+    const def = BUILDING_DEFS[kind];
+    const hw = (def.footprintW * TILE_SIZE) / 2;
+    const hh = (def.footprintH * TILE_SIZE) / 2;
+    const tx0 = Math.floor((x - hw) / TILE_SIZE);
+    const tx1 = Math.floor((x + hw - 0.01) / TILE_SIZE);
+    const ty0 = Math.floor((y - hh) / TILE_SIZE);
+    const ty1 = Math.floor((y + hh - 0.01) / TILE_SIZE);
+    const base = this.elevation[ty0]?.[tx0];
+    if (base === undefined) return false;
+    for (let ty = ty0; ty <= ty1; ty++) {
+      for (let tx = tx0; tx <= tx1; tx++) {
+        if (this.elevation[ty]?.[tx] !== base) return false;
+      }
+    }
+    return true;
+  }
+
+  public getUnitAttackRange(u: Unit): number {
+    const def = UNIT_DEFS[u.kind];
+    return def.range + (def.isRanged && this.elevationAt(u.x, u.y) > 0 ? HIGH_GROUND_RANGE_BONUS : 0);
+  }
+
+  public getBuildingAttackRange(kind: BuildingKind, x: number, y: number): number {
+    const base = BUILDING_DEFS[kind].attackRange || 0;
+    if (!base) return 0;
+    return base + (this.elevationAt(x, y) > 0 ? HIGH_GROUND_RANGE_BONUS : 0);
+  }
+
   public terrainBlockedAt(x: number, y: number): boolean {
     const t = this.tileAt(x, y);
     if (!t) return true;
@@ -502,10 +542,13 @@ export class RadiantRealmsEngine {
       if (b.faction !== 'player') continue;
       let r = BUILDING_VISION[b.kind] + (b.kind === 'keep' ? (this.realm.id === 1 ? 9 : 3) + (b.tier >= 2 ? 2 : 0) : 0);
       if (!b.constructed) r = Math.min(r, 3);
+      else if (this.elevationAt(b.x, b.y) > 0) r += HIGH_GROUND_VISION_BONUS;
       fog.reveal(b.x, b.y, r * TILE_SIZE * this.getVisibilityMultiplier());
     }
     for (const u of this.units) {
-      if (u.faction === 'player') fog.reveal(u.x, u.y, UNIT_VISION[u.kind] * TILE_SIZE * this.getVisibilityMultiplier());
+      if (u.faction !== 'player') continue;
+      const r = UNIT_VISION[u.kind] + (this.elevationAt(u.x, u.y) > 0 ? HIGH_GROUND_VISION_BONUS : 0);
+      fog.reveal(u.x, u.y, r * TILE_SIZE * this.getVisibilityMultiplier());
     }
     fog.commit();
 
@@ -543,11 +586,12 @@ export class RadiantRealmsEngine {
     const ctx = c.getContext('2d')!;
     ctx.imageSmoothingEnabled = false;
     const sample = (x: number, y: number): TileType => this.tiles[y]?.[x] ?? 'void';
+    const sampleElev = (x: number, y: number): number => this.elevation[y]?.[x] ?? 0;
     const home = this.realm.id === 1 ? { x: this.home.x / TILE_SIZE, y: this.home.y / TILE_SIZE } : null;
     for (let ty = cy * CHUNK_TILES; ty < (cy + 1) * CHUNK_TILES; ty++) {
       for (let tx = cx * CHUNK_TILES; tx < (cx + 1) * CHUNK_TILES; tx++) {
         if (tx >= this.mapSize || ty >= this.mapSize) continue;
-        paintTile(ctx, tx, ty, (tx - cx * CHUNK_TILES) * 16, (ty - cy * CHUNK_TILES) * 16, sample, this.realm.biome, home);
+        paintTile(ctx, tx, ty, (tx - cx * CHUNK_TILES) * 16, (ty - cy * CHUNK_TILES) * 16, sample, this.realm.biome, home, sampleElev);
       }
     }
     this.chunkCache.set(key, c);
@@ -561,7 +605,7 @@ export class RadiantRealmsEngine {
     const ctx = c.getContext('2d')!;
     for (let y = 0; y < this.mapSize; y++) {
       for (let x = 0; x < this.mapSize; x++) {
-        ctx.fillStyle = TILE_INK[this.tiles[y][x]];
+        ctx.fillStyle = getMinimapTileInk(this.tiles[y][x], this.realm.biome, this.elevation[y][x] > 0);
         ctx.fillRect(x, y, 1, 1);
       }
     }
@@ -723,10 +767,13 @@ export class RadiantRealmsEngine {
     const tx1 = Math.floor((right - 0.01) / TILE_SIZE);
     const ty0 = Math.floor(top / TILE_SIZE);
     const ty1 = Math.floor((bottom - 0.01) / TILE_SIZE);
+    const baseElev = this.elevation[ty0]?.[tx0];
+    if (baseElev === undefined) return false;
     for (let ty = ty0; ty <= ty1; ty++) {
       for (let tx = tx0; tx <= tx1; tx++) {
         const t = this.tiles[ty]?.[tx];
         if (!t || isBlockingTile(t) || t === 'corrupted') return false;
+        if (this.elevation[ty]?.[tx] !== baseElev) return false;
         if (!this.fog.explored[ty * this.mapSize + tx]) return false;
       }
     }
@@ -762,7 +809,12 @@ export class RadiantRealmsEngine {
       return false;
     }
     if (!this.canPlaceBuildingAt(kind, x, y)) {
-      this.showBanner('Cannot build here — blocked, out of bounds or still hidden in the fog.', 'warning');
+      this.showBanner(
+        this.isFootprintLevel(kind, x, y)
+          ? 'Cannot build here — blocked, out of bounds or still hidden in the fog.'
+          : 'Cannot build across a slope or cliff edge — choose level ground.',
+        'warning'
+      );
       return false;
     }
 
@@ -1423,11 +1475,13 @@ export class RadiantRealmsEngine {
       if (def.attackDamage && def.attackRange && def.attackCooldown) {
         b.attackTimer -= dt;
         if (b.attackTimer <= 0) {
+          const attackRange = this.getBuildingAttackRange(b.kind, b.x, b.y);
           const target = this.findNearestEnemyUnit(
             b.x,
             b.y,
             b.faction,
-            def.attackRange
+            attackRange,
+            b.faction === 'player'
           );
           if (target) {
             const speedBoost =
@@ -1436,11 +1490,12 @@ export class RadiantRealmsEngine {
                 ? 0.8
                 : 1;
             b.attackTimer = def.attackCooldown * speedBoost;
+            const downhill = this.elevationAt(b.x, b.y) > this.elevationAt(target.x, target.y);
             const dmgMult =
-              b.faction === 'player'
+              (b.faction === 'player'
                 ? (this.unlockedTechs.has('tempered_blades') ? 1.25 : 1) *
                   (this.activeRelics.includes('prism_core') ? 1.15 : 1)
-                : 1;
+                : 1) * (downhill ? HIGH_GROUND_DAMAGE_MULT : 1);
             this.projectiles.push({
               id: this.nextId('proj'),
               kind: b.faction === 'player' ? 'tower_bolt' : 'shadow_bolt',
@@ -1455,7 +1510,7 @@ export class RadiantRealmsEngine {
               targetBuildingId: null,
               progress: 0,
               duration: 0.28,
-              arcHeight: 24,
+              arcHeight: downhill ? 36 : 24,
               damage: Math.round(def.attackDamage * dmgMult),
               splashRadius: 0,
             });
@@ -1712,6 +1767,7 @@ export class RadiantRealmsEngine {
 
   private updateCombatUnitAI(u: Unit, dt: number): void {
     const def = UNIT_DEFS[u.kind];
+    const attackRange = this.getUnitAttackRange(u);
 
     // Pure Move order (when not attackMove)
     if (
@@ -1749,7 +1805,7 @@ export class RadiantRealmsEngine {
           : u.stance === 'aggressive'
           ? 360
           : u.stance === 'hold'
-          ? def.range + 40
+          ? attackRange + 40
           : 260;
 
       // Player troops can only acquire what they can actually see (fog of war)
@@ -1768,7 +1824,7 @@ export class RadiantRealmsEngine {
 
     if (targetUnit) {
       const dist = Math.hypot(u.x - targetUnit.x, u.y - targetUnit.y);
-      if (dist > def.range) {
+      if (dist > attackRange) {
         if (u.stance !== 'hold' || u.targetUnitId) {
           this.moveTowards(u, targetUnit.x, targetUnit.y, def.speed, dt);
         }
@@ -1783,7 +1839,7 @@ export class RadiantRealmsEngine {
 
     if (targetBld) {
       const reach =
-        def.range + Math.max(targetBld.w, targetBld.h) * (TILE_SIZE * 0.45);
+        attackRange + Math.max(targetBld.w, targetBld.h) * (TILE_SIZE * 0.45);
       const dist = Math.hypot(u.x - targetBld.x, u.y - targetBld.y);
       if (dist > reach) {
         if (u.stance !== 'hold' || u.targetBuildingId) {
@@ -1855,6 +1911,10 @@ export class RadiantRealmsEngine {
         dmg = Math.round(dmg * 1.15);
       }
     }
+    const targetGroundX = targetUnit ? targetUnit.x : targetBld ? targetBld.x : attacker.x;
+    const targetGroundY = targetUnit ? targetUnit.y : targetBld ? targetBld.y : attacker.y;
+    const downhill = this.elevationAt(attacker.x, attacker.y) > this.elevationAt(targetGroundX, targetGroundY);
+    if (downhill) dmg = Math.round(dmg * HIGH_GROUND_DAMAGE_MULT);
 
     if (def.isRanged) {
       const tx = targetUnit ? targetUnit.x : targetBld!.x;
@@ -1879,7 +1939,7 @@ export class RadiantRealmsEngine {
         targetBuildingId: targetBld ? targetBld.id : null,
         progress: 0,
         duration: 0.3,
-        arcHeight: attacker.kind === 'sunweaver' ? 14 : 28,
+        arcHeight: (attacker.kind === 'sunweaver' ? 14 : 28) + (downhill ? 12 : 0),
         damage: dmg,
         splashRadius: attacker.kind === 'sunweaver' ? 48 : 0,
         healFriendly: attacker.kind === 'sunweaver' ? 14 : 0,
@@ -2437,11 +2497,21 @@ export class RadiantRealmsEngine {
         }
         const def = BUILDING_DEFS[sb.kind];
         if (def.attackRange && sb.kind !== 'keep') {
+          const elevated = this.elevationAt(sb.x, sb.y) > 0;
+          const radius = this.getBuildingAttackRange(sb.kind, sb.x, sb.y);
           ctx.save();
-          ctx.strokeStyle = 'rgba(254, 231, 97, 0.35)';
+          ctx.strokeStyle = elevated ? 'rgba(254, 231, 97, 0.58)' : 'rgba(254, 231, 97, 0.35)';
           ctx.setLineDash([6, 6]);
           ctx.beginPath();
-          ctx.arc(sb.x, sb.y, def.attackRange, 0, Math.PI * 2);
+          ctx.arc(sb.x, sb.y, radius, 0, Math.PI * 2);
+          ctx.stroke();
+          ctx.restore();
+        } else if (sb.kind === 'sun_sanctum' && sb.constructed) {
+          ctx.save();
+          ctx.strokeStyle = 'rgba(115, 239, 247, 0.38)';
+          ctx.setLineDash([6, 6]);
+          ctx.beginPath();
+          ctx.arc(sb.x, sb.y, 230, 0, Math.PI * 2);
           ctx.stroke();
           ctx.restore();
         }
@@ -2723,10 +2793,46 @@ export class RadiantRealmsEngine {
       ctx.lineWidth = 3;
       ctx.strokeRect(gx - pw / 2, gy - ph / 2, pw, ph);
 
+      const elevated = valid && this.elevationAt(gx, gy) > 0;
+      const previewRadius = def.attackRange
+        ? this.getBuildingAttackRange(this.placingBuilding, gx, gy)
+        : this.placingBuilding === 'sun_sanctum' ? 230 : 0;
+      if (previewRadius > 0) {
+        ctx.save();
+        ctx.strokeStyle = !valid
+          ? 'rgba(240, 79, 88, 0.36)'
+          : def.attackRange
+            ? elevated ? 'rgba(254, 231, 97, 0.68)' : 'rgba(254, 231, 97, 0.38)'
+            : 'rgba(115, 239, 247, 0.42)';
+        ctx.lineWidth = elevated ? 2 : 1.5;
+        ctx.setLineDash([6, 6]);
+        ctx.beginPath();
+        ctx.arc(gx, gy, previewRadius, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.restore();
+      }
+
       ctx.save();
       ctx.globalAlpha = 0.78;
       ctx.drawImage(spr, Math.round(gx - sw / 2), Math.round(footBottom - sh), sw, sh);
       ctx.restore();
+
+      if (elevated) {
+        const label = def.attackRange ? 'High ground · +range & vision' : 'High ground · +vision';
+        ctx.save();
+        ctx.font = '600 13px "Pixelify Sans", monospace';
+        const boxW = Math.ceil(ctx.measureText(label).width) + 14;
+        const boxY = Math.round(Math.min(gy - ph / 2, footBottom - sh) - 24);
+        ctx.fillStyle = '#232736';
+        ctx.fillRect(Math.round(gx - boxW / 2), boxY, boxW, 18);
+        ctx.strokeStyle = '#d4aa69';
+        ctx.lineWidth = 1;
+        ctx.strokeRect(Math.round(gx - boxW / 2) + 0.5, boxY + 0.5, boxW - 1, 17);
+        ctx.fillStyle = '#ffe5ad';
+        ctx.textAlign = 'center';
+        ctx.fillText(label, Math.round(gx), boxY + 13);
+        ctx.restore();
+      }
     }
 
     // 11. Solar Flare targeting reticle
@@ -2961,6 +3067,15 @@ export class RadiantRealmsEngine {
       selectedBuildingId: this.selectedBuildingId,
       selectedUnitIds: Array.from(this.selectedUnitIds),
       selectedNodeId: this.selectedNodeId,
+      selectedOnHighGround: (() => {
+        if (this.selectedBuildingId) {
+          const b = this.buildings.find((item) => item.id === this.selectedBuildingId);
+          return Boolean(b && this.isBuildingSeen(b) && this.elevationAt(b.x, b.y) > 0);
+        }
+        if (this.selectedUnitIds.size === 0) return false;
+        const selectedUnits = this.units.filter((u) => this.selectedUnitIds.has(u.id));
+        return selectedUnits.length > 0 && selectedUnits.every((u) => this.elevationAt(u.x, u.y) > 0);
+      })(),
       placingBuilding: this.placingBuilding,
       targetingSolarFlare: this.targetingSolarFlare,
       commandMode: this.commandMode,

@@ -334,6 +334,7 @@ export interface GameSnapshot {
   selectedBuildingId: string | null;
   selectedUnitIds: string[];
   selectedNodeId: string | null;
+  selectedOnHighGround: boolean;
   placingBuilding: PlayerBuildingKind | null;
   targetingSolarFlare: boolean;
   commandMode: 'normal' | 'move' | 'attack';

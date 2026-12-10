@@ -95,7 +95,7 @@ export function SelectionPanel({ engine, snap, atlas, onClear, onTrain, onUpgrad
   return <aside className="game-panel inspector" aria-label="Selection details">
     <div className="inspector-main">
       <div className="portrait">{preview ? <img src={preview} alt="" draggable={false} /> : <Icon name={node?.resource ?? 'home'} size={28} />}</div>
-      <div className="inspector-info"><span className="eyebrow inspector-kind">{detail}</span><h2>{name}</h2>
+      <div className="inspector-info"><span className="eyebrow inspector-kind"><span>{detail}</span>{snap.selectedOnHighGround && <span className="elevation-tag" title="High ground: +2 vision; ranged units and towers gain +42 range and +15% downhill damage.">High ground</span>}</span><h2>{name}</h2>
         {hasSelection && <div className="hitpoints"><div className="hp-track"><span style={{ width: `${Math.max(0, Math.min(progress, 1)) * 100}%` }} /></div><span>{building && !building.constructed ? `${Math.floor(progress * 100)}%` : `${Math.ceil(hp)} / ${maxHp}${node ? '' : ' HP'}`}</span></div>}
       </div>
       {hasSelection && <button className="inspector-close" aria-label="Clear selection" onClick={onClear}><Icon name="close" size={11} /></button>}
