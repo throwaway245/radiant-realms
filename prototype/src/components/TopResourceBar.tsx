@@ -151,9 +151,9 @@ export function TopResourceBar({
           <button
             onClick={onCallWaveEarly}
             className="pixel-btn bg-[#68182c] hover:bg-[#8c203b] text-[#fee761] px-2.5 py-1 text-[11px] font-bold cursor-pointer"
-            title="Summon the next Raider Wave immediately and earn +1 Free Reliquary Spin!"
+            title="Summon the next Raider Wave immediately and plunder +60 Gold!"
           >
-            Call Wave (+1 Spin!)
+            Call Wave (+60g)
           </button>
         </div>
       </div>

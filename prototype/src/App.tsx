@@ -2,18 +2,12 @@ import { Crown, RotateCcw, Skull, Trophy } from 'lucide-react';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { BottomCommandHud } from './components/BottomCommandHud';
 import { HelpModal } from './components/HelpModal';
-import { SlotReliquary } from './components/SlotReliquary';
+import { RelicChoiceModal, RelicTray } from './components/RelicChoiceModal';
 import { TechModal } from './components/TechModal';
 import { TitleScreen } from './components/TitleScreen';
 import { TopResourceBar } from './components/TopResourceBar';
 import { RadiantRealmsEngine } from './game/engine';
-import {
-  BUILDING_DEFS,
-  CAMPAIGN_REALMS,
-  MAP_H,
-  MAP_W,
-  TILE_SIZE,
-} from './game/realms';
+import { BUILDING_DEFS, CAMPAIGN_REALMS } from './game/realms';
 import { sfx } from './game/sound';
 import { getSpriteAtlas } from './game/sprites';
 import { GameSnapshot, PlayerBuildingKind } from './game/types';
@@ -28,6 +22,7 @@ const HOTKEY_BUILDINGS: Record<string, PlayerBuildingKind> = {
   '7': 'watchtower',
   '8': 'blacksmith',
   '9': 'sun_sanctum',
+  '0': 'stone_wall',
 };
 
 export default function App() {
@@ -60,12 +55,18 @@ export default function App() {
   }
   const engine = engineRef.current;
 
+  // Handy for debugging / automated playtests.
+  useEffect(() => {
+    (window as unknown as { __rr?: RadiantRealmsEngine }).__rr = engine;
+  }, [engine]);
+
   const startCampaignRealm = (realmId: number) => {
     sfx.playClick();
     setShowTechModal(false);
     setShowHelpModal(false);
     engine.startRealm(realmId);
     setScreen('game');
+    setTimeout(centerOnKeep, 0);
   };
 
   const centerOnKeep = () => {
@@ -73,14 +74,8 @@ export default function App() {
       (b) => b.faction === 'player' && b.kind === 'keep'
     );
     if (!keep) return;
-    engine.camX = Math.max(
-      0,
-      keep.x - window.innerWidth / (2 * engine.zoom)
-    );
-    engine.camY = Math.max(
-      0,
-      keep.y - window.innerHeight / (2 * engine.zoom)
-    );
+    engine.camX = keep.x - window.innerWidth / (2 * engine.zoom);
+    engine.camY = keep.y - window.innerHeight / (2 * engine.zoom) + 70;
   };
 
   // Main 60fps Game & Render Loop
@@ -114,10 +109,7 @@ export default function App() {
       // Clamp camera cleanly
       const viewW = canvasRef.current?.width || window.innerWidth;
       const viewH = canvasRef.current?.height || window.innerHeight;
-      const maxCamX = Math.max(0, MAP_W * TILE_SIZE - viewW / engine.zoom + 120);
-      const maxCamY = Math.max(0, MAP_H * TILE_SIZE - viewH / engine.zoom + 160);
-      engine.camX = Math.max(-80, Math.min(maxCamX, engine.camX));
-      engine.camY = Math.max(-60, Math.min(maxCamY, engine.camY));
+      engine.clampCamera(viewW, viewH);
 
       engine.update(dt);
 
@@ -203,6 +195,11 @@ export default function App() {
           engine.placingBuilding = null;
           engine.emitSnapshot();
         }
+      } else if (k === 'x') {
+        if (engine.selectedUnitIds.size > 0) {
+          engine.commandMode = engine.commandMode === 'attack' ? 'normal' : 'attack';
+          engine.emitSnapshot();
+        }
       } else if (HOTKEY_BUILDINGS[k]) {
         const bKind = HOTKEY_BUILDINGS[k];
         const def = BUILDING_DEFS[bKind];
@@ -286,9 +283,13 @@ export default function App() {
       }
 
       if (engine.placingBuilding) {
-        const tx = Math.floor(wx / TILE_SIZE);
-        const ty = Math.floor(wy / TILE_SIZE);
-        engine.tryPlaceBuilding(engine.placingBuilding, tx, ty);
+        // Buildings go exactly where the cursor is — no grid. Shift = keep placing.
+        const kind = engine.placingBuilding;
+        const ok = engine.tryPlaceBuilding(kind, wx, wy);
+        if (ok && e.shiftKey && engine.canAfford(BUILDING_DEFS[kind].cost)) {
+          engine.placingBuilding = kind;
+          engine.emitSnapshot();
+        }
         return;
       }
 
@@ -400,10 +401,11 @@ export default function App() {
     // 2. Building hit?
     const clickedBld = engine.buildings.find(
       (b) =>
-        wx >= b.tx * TILE_SIZE &&
-        wx <= (b.tx + b.w) * TILE_SIZE &&
-        wy >= b.ty * TILE_SIZE - 24 &&
-        wy <= (b.ty + b.h) * TILE_SIZE
+        engine.isBuildingSeen(b) &&
+        wx >= b.x - b.pw / 2 &&
+        wx <= b.x + b.pw / 2 &&
+        wy >= b.y - b.ph / 2 - 30 &&
+        wy <= b.y + b.ph / 2
     );
     if (clickedBld) {
       engine.selectedUnitIds.clear();
@@ -416,7 +418,7 @@ export default function App() {
 
     // 3. Resource Node hit?
     const clickedNode = engine.nodes.find(
-      (n) => Math.hypot(n.x - wx, n.y - wy) < 26
+      (n) => Math.hypot(n.x - wx, n.y - wy) < 26 && engine.fog.isExplored(n.x, n.y)
     );
     if (clickedNode) {
       engine.selectedUnitIds.clear();
@@ -462,7 +464,7 @@ export default function App() {
 
   return (
     <div className="relative w-screen h-screen overflow-hidden bg-[#181425]">
-      {/* Full-Viewport 45° 2.5D Pixel Art World Canvas */}
+      {/* Full-viewport top-down, front-facing pixel art world canvas */}
       <canvas
         ref={canvasRef}
         onMouseDown={handleCanvasMouseDown}
@@ -525,14 +527,8 @@ export default function App() {
                 )}
               </div>
 
-              {/* Right-Side Slotbound 3x3 Radiant Reliquary */}
-              <SlotReliquary
-                snap={snap}
-                atlas={atlas}
-                onSpin={() => engine.spinReliquary()}
-                onFuseTroops={() => engine.fuseMatchingTroops()}
-                onChooseRelic={(id) => engine.chooseRelic(id)}
-              />
+              {/* Realm exploration + claimed Relics */}
+              <RelicTray snap={snap} />
             </div>
           </div>
 
@@ -573,6 +569,14 @@ export default function App() {
             }}
           />
         </div>
+      )}
+
+      {/* Relic choice (earned by razing camps / slaying bosses) */}
+      {snap && snap.pendingRelicChoices && (
+        <RelicChoiceModal
+          choices={snap.pendingRelicChoices}
+          onChoose={(id) => engine.chooseRelic(id)}
+        />
       )}
 
       {/* Royal Codex Tech Modal */}
@@ -618,7 +622,7 @@ export default function App() {
               </p>
             </div>
 
-            <div className="grid grid-cols-3 gap-2 bg-[#181425] p-3 border-2 border-[#3a4466] text-xs">
+            <div className="grid grid-cols-4 gap-2 bg-[#181425] p-3 border-2 border-[#3a4466] text-xs">
               <div>
                 <div className="text-slate-400 text-[10px]">Time</div>
                 <div className="font-pixel text-white">
@@ -633,10 +637,14 @@ export default function App() {
                 </div>
               </div>
               <div>
-                <div className="text-slate-400 text-[10px]">Spins</div>
+                <div className="text-slate-400 text-[10px]">Camps</div>
                 <div className="font-pixel text-[#fee761]">
-                  {snap.totalSpins}
+                  {snap.campsRazed}
                 </div>
+              </div>
+              <div>
+                <div className="text-slate-400 text-[10px]">Foes slain</div>
+                <div className="font-pixel text-[#f04f58]">{snap.kills}</div>
               </div>
             </div>
 

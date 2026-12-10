@@ -3,7 +3,6 @@ import {
   BuildingKind,
   ResourceNodeKind,
   ResourceType,
-  SlotSymbol,
   UnitKind,
 } from './types';
 
@@ -15,7 +14,6 @@ export interface SpriteAtlas {
   nodes: Record<ResourceNodeKind, HTMLCanvasElement[]>;
   unitsRight: Record<UnitKind, [HTMLCanvasElement, HTMLCanvasElement]>;
   unitsLeft: Record<UnitKind, [HTMLCanvasElement, HTMLCanvasElement]>;
-  slotIcons: Record<SlotSymbol, string>;
   resourceIcons: Record<ResourceType, string>;
   buildingIcons: Record<BuildingKind, string>;
   unitIcons: Record<UnitKind, string>;
@@ -484,6 +482,17 @@ function buildBuildingSprites(): {
     p.px(13, 10, PALETTE.crimsonBright);
   });
 
+  // One-tile-thick crenellated stone wall segment
+  const stone_wall = makePixelCanvas(18, 21, (p) => {
+    drawStoneWall(p, 1, 8, 16, 11);
+    for (const x of [1, 7, 13]) {
+      p.rect(x, 4, 4, 5, PALETTE.stoneMid);
+      p.hline(x, 4, 4, PALETTE.stoneLight);
+      p.vline(x + 3, 5, 4, PALETTE.stoneDark);
+    }
+    p.hline(1, 18, 16, PALETTE.slateDark);
+  });
+
   const scaffolding = makePixelCanvas(36, 32, (p) => {
     p.rect(4, 24, 28, 5, PALETTE.stoneDark);
     for (const x of [6, 17, 29]) {
@@ -506,6 +515,7 @@ function buildBuildingSprites(): {
       watchtower,
       blacksmith,
       sun_sanctum,
+      stone_wall,
       enemy_stronghold,
       enemy_hut,
       enemy_tower,
@@ -737,7 +747,7 @@ function drawHumanoidUnit(
     }
 
     if (kind === 'prism_paladin') {
-      // Legendary winged Slotbound Jackpot unit!
+      // Elite winged champion trained at the Sun Sanctum
       // Golden wings
       p.rect(cx - 8, 7 + bob, 4, 7, PALETTE.goldBright);
       p.rect(cx - 7, 5 + bob, 3, 3, PALETTE.white);
@@ -809,70 +819,6 @@ function drawHumanoidUnit(
     p.vline(cx + 7, 2 + bob, 14, PALETTE.voidBright);
     p.vline(cx + 6, 3 + bob, 12, PALETTE.crimsonBright);
   });
-}
-
-function buildSlotIcons(): Record<SlotSymbol, string> {
-  const mk = (fn: (p: PixelPainter) => void) =>
-    toScaledDataUrl(makePixelCanvas(16, 16, fn), 3);
-
-  return {
-    spear: mk((p) => {
-      for (let i = 3; i < 13; i++) {
-        p.px(i, 15 - i, PALETTE.woodWarm);
-      }
-      p.rect(10, 2, 4, 4, PALETTE.stoneLight);
-      p.px(13, 2, PALETTE.white);
-      p.circle(6, 10, 2.5, PALETTE.royalBright);
-    }),
-    sword: mk((p) => {
-      for (let i = 4; i < 12; i++) {
-        p.px(i, 15 - i, PALETTE.white);
-        p.px(i + 1, 15 - i, PALETTE.stoneLight);
-      }
-      p.rect(3, 10, 4, 2, PALETTE.goldBright);
-      p.rect(2, 12, 2, 2, PALETTE.woodMid);
-    }),
-    bow: mk((p) => {
-      p.rect(4, 3, 6, 2, PALETTE.goldMid);
-      p.rect(10, 5, 2, 6, PALETTE.goldMid);
-      p.rect(4, 11, 6, 2, PALETTE.goldMid);
-      p.vline(5, 4, 8, PALETTE.white);
-      p.hline(3, 8, 10, PALETTE.woodWarm);
-      p.px(13, 8, PALETTE.crimsonBright);
-    }),
-    sun: mk((p) => {
-      p.circle(8, 8, 4, PALETTE.goldMid);
-      p.circle(8, 8, 2.5, PALETTE.goldBright);
-      p.px(8, 2, PALETTE.goldBright);
-      p.px(8, 14, PALETTE.goldBright);
-      p.px(2, 8, PALETTE.goldBright);
-      p.px(14, 8, PALETTE.goldBright);
-    }),
-    serf: mk((p) => {
-      p.rect(5, 9, 6, 5, PALETTE.royalBright);
-      p.rect(6, 5, 4, 4, PALETTE.skinWarm);
-      p.hline(4, 4, 8, PALETTE.goldBright);
-    }),
-    gold: mk((p) => {
-      p.rect(3, 6, 10, 7, PALETTE.woodMid);
-      p.hline(3, 8, 10, PALETTE.goldBright);
-      p.rect(7, 7, 2, 3, PALETTE.goldBright);
-      p.hline(4, 5, 8, PALETTE.goldMid);
-    }),
-    star: mk((p) => {
-      p.vline(8, 2, 12, PALETTE.goldBright);
-      p.hline(2, 8, 12, PALETTE.goldBright);
-      p.circle(8, 8, 3, PALETTE.goldMid);
-      p.circle(8, 8, 1.5, PALETTE.white);
-    }),
-    prism: mk((p) => {
-      p.circle(8, 8, 5, PALETTE.royalBright);
-      p.circle(8, 8, 3.5, PALETTE.cyanGlow);
-      p.circle(8, 8, 1.5, PALETTE.white);
-      p.px(8, 1, PALETTE.goldBright);
-      p.px(8, 15, PALETTE.goldBright);
-    }),
-  };
 }
 
 function buildResourceIcons(): Record<ResourceType, string> {
@@ -950,7 +896,6 @@ export function getSpriteAtlas(): SpriteAtlas {
     nodes,
     unitsRight,
     unitsLeft,
-    slotIcons: buildSlotIcons(),
     resourceIcons: buildResourceIcons(),
     buildingIcons,
     unitIcons,

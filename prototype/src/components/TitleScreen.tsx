@@ -40,15 +40,15 @@ export function TitleScreen({ onStartRealm }: TitleScreenProps) {
           <div className="bg-gradient-to-b from-[#193d73] via-[#2868c7] to-[#63c74d] pt-6 pb-3 px-6 relative border-b-4 border-[#181425]">
             <div className="flex flex-col items-center text-center space-y-2">
               <span className="px-3 py-0.5 bg-[#181425] text-[#fee761] font-pixel text-[10px] tracking-wider border border-[#feae34]">
-                EARLY PROTOTYPE v0.1 • CAMPAIGN RTS & RELIQUARY BUILDER
+                PROTOTYPE v0.2 • KINGDOM-BUILDING RTS
               </span>
               <h1 className="font-pixel text-3xl sm:text-5xl text-[#fee761] drop-shadow-[0_4px_0_#181425]">
                 RADIANT REALMS
               </h1>
               <p className="max-w-2xl text-xs sm:text-sm font-medium text-white drop-shadow-[0_2px_0_#181425]">
-                Build a bustling 2.5D pixel-art kingdom on an open frontier,
-                gather resources, spin the 3×3 Radiant Reliquary to ascend ★
-                Champions, and raze the Dread Stronghold!
+                Settle anywhere you like on a vast circular world, scout through
+                the fog of war, gather resources, hire an army and raze the Dread
+                Stronghold!
               </p>
             </div>
 
@@ -109,10 +109,10 @@ export function TitleScreen({ onStartRealm }: TitleScreenProps) {
               <Sparkles className="w-4 h-4 text-[#73eff7] shrink-0 mt-0.5" />
               <div>
                 <div className="font-pixel text-[10px] text-[#73eff7]">
-                  3×3 Slot Reliquary
+                  Fog of War
                 </div>
                 <div className="text-[11px] text-slate-300">
-                  Slotbound spins, Relic Cores & 1★→3★ troop fusion!
+                  Unseen land is black — scout it, then claim Relics from razed camps!
                 </div>
               </div>
             </div>

@@ -38,16 +38,23 @@ export function HelpModal({ onClose }: HelpModalProps) {
 
           <div className="bg-[#181425] p-3 border-2 border-[#3a4466] space-y-1.5">
             <div className="font-pixel text-[#fee761] text-xs">
-              2. Radiant Reliquary (3x3 Spin)
+              2. Fog, Free Building & Relics
             </div>
             <p>
-              • Spend Gold or Free Spins on the <strong>3x3 Reliquary</strong>{' '}
-              to summon bonus troops, resources, and Legendary Prism Paladins!
+              • The realm is one huge <strong>circle</strong>. Land you have
+              never seen is <strong>black</strong>; land you have seen but nobody
+              is watching is <strong>grayed out</strong> — enemies there are
+              hidden.
             </p>
             <p>
-              • Every 3 spins unlocks a <strong>Relic Core</strong>. Use{' '}
-              <strong>Ascend 3→★+</strong> to fuse 3 matching units into giant
-              2★ and 3★ Champions!
+              • Buildings go <strong>exactly where you click</strong> (no grid)
+              on explored ground. Hold <strong>Shift</strong> to chain several.
+              Troops collide with buildings and path around them — wall off your
+              Keep!
+            </p>
+            <p>
+              • Raze a <strong>Raider War-Hut</strong> (or slay Malakor) to claim
+              a permanent <strong>Relic</strong>.
             </p>
           </div>
 
@@ -76,7 +83,7 @@ export function HelpModal({ onClose }: HelpModalProps) {
                 <strong>Scroll</strong>: Zoom
               </li>
               <li>
-                <strong>1–9</strong>: Quick-build Structures
+                <strong>1–9, 0</strong>: Quick-build Structures
               </li>
               <li>
                 <strong>Q</strong>: Hero Solar Flare Spell •{' '}
@@ -84,6 +91,7 @@ export function HelpModal({ onClose }: HelpModalProps) {
               </li>
               <li>
                 <strong>T</strong>: Royal Codex Tech •{' '}
+                <strong>X</strong>: Attack-Move •{' '}
                 <strong>Space</strong>: Pause
               </li>
             </ul>

@@ -1,17 +1,19 @@
+import { FogOfWar } from './fog';
+import { NavGrid } from './nav';
 import { PALETTE } from './palette';
 import {
   BUILDING_DEFS,
+  BUILDING_VISION,
   CAMPAIGN_REALMS,
+  CHUNK_TILES,
   generateRealmMap,
-  MAP_H,
-  MAP_W,
+  isBlockingTile,
   PIXEL_SCALE,
   RELIC_CORES,
-  SLOT_PAYLINES,
-  SLOT_SYMBOL_INFO,
   TECH_DEFS,
   TILE_SIZE,
   UNIT_DEFS,
+  UNIT_VISION,
 } from './realms';
 import { sfx } from './sound';
 import { getSpriteAtlas, SpriteAtlas } from './sprites';
@@ -31,8 +33,6 @@ import {
   ResourceNode,
   Resources,
   ResourceType,
-  SlotPaylineMatch,
-  SlotSymbol,
   TechId,
   TileType,
   Unit,
@@ -40,10 +40,13 @@ import {
   WorkerRole,
 } from './types';
 
-export interface SpinResult {
-  grid: SlotSymbol[];
-  matches: SlotPaylineMatch[];
-  consolationText: string | null;
+const UNIT_RADIUS = 7; // hitbox half-extent used for collisions with buildings
+
+const COMPASS = ['east', 'southeast', 'south', 'southwest', 'west', 'northwest', 'north', 'northeast'];
+export function compassName(dx: number, dy: number): string {
+  const ang = Math.atan2(dy, dx); // screen space: +y is south
+  const idx = ((Math.round(ang / (Math.PI / 4)) % 8) + 8) % 8;
+  return COMPASS[idx];
 }
 
 export class RadiantRealmsEngine {
@@ -58,14 +61,25 @@ export class RadiantRealmsEngine {
   public floatingTexts: FloatingText[] = [];
   public groundEffects: GroundEffect[] = [];
 
+  // World geometry: a circle inscribed in a (mapSize x mapSize)-tile square.
+  public mapSize = 0;
+  public worldRadiusTiles = 0;
+  public worldCx = 0;
+  public worldCy = 0;
+  public worldR = 0;
+
+  public fog!: FogOfWar;
+  private nav!: NavGrid;
+  private navDirty = true;
+  private fogTimer = 0;
+  private visibleBuildingIds = new Set<string>();
+
   public resources: Resources = { wood: 240, stone: 150, food: 220, gold: 110 };
   public unlockedTechs = new Set<TechId>();
   public activeRelics: string[] = [];
   public pendingRelicChoices: RelicCoreDef[] | null = null;
-
-  public spinCost = 30;
-  public freeSpins = 1;
-  public totalSpins = 0;
+  public kills = 0;
+  public campsRazed = 0;
 
   public timeElapsed = 0;
   public paused = false;
@@ -77,9 +91,9 @@ export class RadiantRealmsEngine {
   public heroReviveTimer = 0;
 
   // Camera & Interaction state
-  public camX = 120;
-  public camY = 760;
-  public zoom = 1; // 0.75, 1, 1.25
+  public camX = 0;
+  public camY = 0;
+  public zoom = 1; // 0.75, 1, 1.25, 1.5
   public selectedBuildingId: string | null = null;
   public selectedUnitIds = new Set<string>();
   public selectedNodeId: string | null = null;
@@ -105,7 +119,11 @@ export class RadiantRealmsEngine {
 
   private idCounter = 1;
   private atlas: SpriteAtlas | null = null;
-  private terrainCanvas: HTMLCanvasElement | null = null;
+  private chunkCache = new Map<number, HTMLCanvasElement>();
+  private miniBase: HTMLCanvasElement | null = null;
+  private grassBase: string = PALETTE.grassMid;
+  private grassAlt: string = PALETTE.grassDark;
+  private meadowAccent: string = PALETTE.grassBright;
   private onSnapshot?: (snap: GameSnapshot) => void;
   private snapshotTimer = 0;
 
@@ -127,6 +145,39 @@ export class RadiantRealmsEngine {
     this.tiles = mapData.tiles;
     this.tileVariants = mapData.tileVariants;
     this.nodes = mapData.nodes;
+    this.mapSize = mapData.size;
+    this.worldRadiusTiles = mapData.radius;
+    this.worldCx = (mapData.size * TILE_SIZE) / 2;
+    this.worldCy = (mapData.size * TILE_SIZE) / 2;
+    this.worldR = mapData.radius * TILE_SIZE;
+
+    const biome = cfg.biome;
+    this.grassBase =
+      biome === 'amber' ? '#4f8f46' : biome === 'obsidian' ? '#355e4b' : PALETTE.grassMid;
+    this.grassAlt =
+      biome === 'amber' ? '#67ab49' : biome === 'obsidian' ? '#2b4d3e' : PALETTE.grassDark;
+    this.meadowAccent =
+      biome === 'amber'
+        ? PALETTE.amberGrassBright
+        : biome === 'obsidian'
+        ? PALETTE.ashLight
+        : PALETTE.grassBright;
+
+    this.chunkCache.clear();
+    this.buildMiniBase();
+
+    const inWorld = new Uint8Array(mapData.size * mapData.size);
+    for (let y = 0; y < mapData.size; y++) {
+      for (let x = 0; x < mapData.size; x++) {
+        inWorld[y * mapData.size + x] = this.tiles[y][x] === 'void' ? 0 : 1;
+      }
+    }
+    this.fog = new FogOfWar(mapData.size, mapData.size, inWorld);
+    this.nav = new NavGrid(mapData.size * TILE_SIZE, (x, y) =>
+      this.terrainBlockedAt(x, y)
+    );
+    this.navDirty = true;
+    this.visibleBuildingIds.clear();
 
     this.buildings = [];
     this.units = [];
@@ -139,10 +190,9 @@ export class RadiantRealmsEngine {
     this.unlockedTechs = new Set<TechId>(cfg.startingTechs);
     this.activeRelics = [];
     this.pendingRelicChoices = null;
+    this.kills = 0;
+    this.campsRazed = 0;
 
-    this.spinCost = 30;
-    this.freeSpins = 1;
-    this.totalSpins = 0;
     this.timeElapsed = 0;
     this.paused = false;
     this.speed = 1;
@@ -159,62 +209,56 @@ export class RadiantRealmsEngine {
     this.commandMode = 'normal';
     this.armyStance = 'defend';
 
-    // Spawn Player Keep + 1 Cottage
+    // Player Keep + 1 Cottage (positions are continuous world px)
     const keep = this.spawnBuilding(
       'keep',
       'player',
-      mapData.playerKeepTile.tx,
-      mapData.playerKeepTile.ty,
+      mapData.playerKeep.x,
+      mapData.playerKeep.y,
       true
     );
     this.spawnBuilding(
       'cottage',
       'player',
-      mapData.playerKeepTile.tx - 3,
-      mapData.playerKeepTile.ty + 1,
+      keep.x - TILE_SIZE * 3.5,
+      keep.y + TILE_SIZE * 0.5,
       true
     );
 
-    // Spawn starting Serfs with helpful initial roles
+    // Starting Serfs with helpful initial roles
     const initialRoles: WorkerRole[] = ['wood', 'wood', 'food', 'stone'];
     initialRoles.forEach((role, idx) => {
-      const serf = this.spawnUnit(
-        'serf',
-        'player',
-        keep.x - 45 + idx * 30,
-        keep.y + 82
-      );
+      const serf = this.spawnUnit('serf', 'player', keep.x - 45 + idx * 30, keep.y + 88);
       serf.workerRole = role;
     });
 
-    // Spawn Hero Radiant Warden + 2 Spearmen
-    this.spawnUnit('warden', 'player', keep.x + 20, keep.y + 108);
-    this.spawnUnit('spearman', 'player', keep.x - 24, keep.y + 112);
-    this.spawnUnit('spearman', 'player', keep.x + 62, keep.y + 112);
+    // Hero Radiant Warden + 2 Spearmen
+    this.spawnUnit('warden', 'player', keep.x + 20, keep.y + 112);
+    this.spawnUnit('spearman', 'player', keep.x - 24, keep.y + 116);
+    this.spawnUnit('spearman', 'player', keep.x + 62, keep.y + 116);
 
-    // Spawn Enemy Stronghold, Huts, Towers & initial guards
+    // Enemy Stronghold, Huts, Towers & initial guards
     for (const es of mapData.enemySpawns) {
-      const eb = this.spawnBuilding(es.kind, 'enemy', es.tx, es.ty, true);
+      const eb = this.spawnBuilding(es.kind, 'enemy', es.x, es.y, true);
+      const below = eb.y + eb.ph / 2;
       if (es.kind === 'enemy_stronghold') {
-        this.spawnUnit('orc_brute', 'enemy', eb.x - 45, eb.y + 90);
-        this.spawnUnit('orc_brute', 'enemy', eb.x + 45, eb.y + 90);
-        this.spawnUnit('shadow_archer', 'enemy', eb.x, eb.y + 105);
+        this.spawnUnit('orc_brute', 'enemy', eb.x - 45, below + 22);
+        this.spawnUnit('orc_brute', 'enemy', eb.x + 45, below + 22);
+        this.spawnUnit('shadow_archer', 'enemy', eb.x, below + 36);
       } else if (es.kind === 'enemy_hut') {
-        this.spawnUnit('goblin_raider', 'enemy', eb.x - 25, eb.y + 65);
-        this.spawnUnit('goblin_raider', 'enemy', eb.x + 25, eb.y + 65);
+        this.spawnUnit('goblin_raider', 'enemy', eb.x - 25, below + 20);
+        this.spawnUnit('goblin_raider', 'enemy', eb.x + 25, below + 20);
       }
     }
 
-    this.bakeTerrainCanvas();
-
-    // Center camera nicely on starting kingdom
-    this.camX = Math.max(0, keep.x - 460);
-    this.camY = Math.max(0, keep.y - 310);
+    this.updateFog();
+    this.camX = keep.x - 640;
+    this.camY = keep.y - 330;
 
     this.showBanner(
-      `${cfg.name}: Build your kingdom, spin the Reliquary & raze the Dread Stronghold!`,
+      `${cfg.name}: Build your kingdom, scout through the fog & raze the Dread Stronghold in the northeast!`,
       'gold',
-      6
+      7
     );
     this.emitSnapshot();
   }
@@ -227,160 +271,231 @@ export class RadiantRealmsEngine {
     this.eventBanner = { text, tone, timer: duration };
   }
 
-  private bakeTerrainCanvas(): void {
-    const c = document.createElement('canvas');
-    c.width = MAP_W * TILE_SIZE;
-    c.height = MAP_H * TILE_SIZE;
-    const ctx = c.getContext('2d')!;
-    ctx.imageSmoothingEnabled = false;
-
-    const biome = this.realm.biome;
-    const grassBase =
-      biome === 'amber'
-        ? '#4f8f46'
-        : biome === 'obsidian'
-        ? '#355e4b'
-        : PALETTE.grassMid;
-    const grassAlt =
-      biome === 'amber'
-        ? '#67ab49'
-        : biome === 'obsidian'
-        ? '#2b4d3e'
-        : PALETTE.grassDark;
-    const meadowAccent =
-      biome === 'amber'
-        ? PALETTE.amberGrassBright
-        : biome === 'obsidian'
-        ? PALETTE.ashLight
-        : PALETTE.grassBright;
-
-    for (let ty = 0; ty < MAP_H; ty++) {
-      for (let tx = 0; tx < MAP_W; tx++) {
-        const t = this.tiles[ty][tx];
-        const v = this.tileVariants[ty][tx];
-        const px = tx * TILE_SIZE;
-        const py = ty * TILE_SIZE;
-
-        if (t === 'grass' || t === 'meadow') {
-          ctx.fillStyle = (tx + ty) % 2 === 0 ? grassBase : grassAlt;
-          ctx.fillRect(px, py, TILE_SIZE, TILE_SIZE);
-
-          // Pixel grass blades & wildflowers
-          ctx.fillStyle = meadowAccent;
-          const ox = ((v * 7 + tx * 3) % 11) * PIXEL_SCALE;
-          const oy = ((v * 5 + ty * 7) % 11) * PIXEL_SCALE;
-          ctx.fillRect(px + ox, py + oy, PIXEL_SCALE, PIXEL_SCALE * 2);
-          ctx.fillRect(
-            px + ox + PIXEL_SCALE,
-            py + oy + PIXEL_SCALE,
-            PIXEL_SCALE,
-            PIXEL_SCALE
-          );
-          if (t === 'meadow') {
-            ctx.fillStyle =
-              v % 2 === 0 ? PALETTE.goldBright : PALETTE.white;
-            ctx.fillRect(
-              px + 24,
-              py + 15,
-              PIXEL_SCALE,
-              PIXEL_SCALE
-            );
-          }
-        } else if (t === 'dirt') {
-          ctx.fillStyle = PALETTE.sandDark;
-          ctx.fillRect(px, py, TILE_SIZE, TILE_SIZE);
-          ctx.fillStyle = PALETTE.sandMid;
-          ctx.fillRect(
-            px + PIXEL_SCALE,
-            py + PIXEL_SCALE,
-            TILE_SIZE - PIXEL_SCALE * 2,
-            TILE_SIZE - PIXEL_SCALE * 2
-          );
-          ctx.fillStyle = PALETTE.woodMid;
-          ctx.fillRect(
-            px + ((v * 9) % 30) + 6,
-            py + ((v * 13) % 30) + 6,
-            PIXEL_SCALE * 2,
-            PIXEL_SCALE
-          );
-        } else if (t === 'cobble') {
-          ctx.fillStyle = PALETTE.stoneDark;
-          ctx.fillRect(px, py, TILE_SIZE, TILE_SIZE);
-          for (let cy = 0; cy < 3; cy++) {
-            for (let cx = 0; cx < 3; cx++) {
-              ctx.fillStyle =
-                (cx + cy + v) % 2 === 0 ? PALETTE.stoneMid : PALETTE.stoneLight;
-              ctx.fillRect(
-                px + cx * 15 + 3,
-                py + cy * 15 + 3,
-                12,
-                12
-              );
-            }
-          }
-        } else if (t === 'sand') {
-          ctx.fillStyle = PALETTE.sandLight;
-          ctx.fillRect(px, py, TILE_SIZE, TILE_SIZE);
-          ctx.fillStyle = PALETTE.sandMid;
-          ctx.fillRect(px + 9, py + 21, 6, 3);
-        } else if (t === 'water') {
-          ctx.fillStyle = PALETTE.waterMid;
-          ctx.fillRect(px, py, TILE_SIZE, TILE_SIZE);
-          if (ty > 0 && this.tiles[ty - 1][tx] !== 'water') {
-            ctx.fillStyle = PALETTE.waterDeep;
-            ctx.fillRect(px, py, TILE_SIZE, 6);
-            ctx.fillStyle = PALETTE.white;
-            ctx.fillRect(px + 6, py + 6, TILE_SIZE - 12, 3);
-          }
-        } else if (t === 'cliff') {
-          // 45° front-facing rock cliff face + dark ink border
-          ctx.fillStyle = PALETTE.ink;
-          ctx.fillRect(px, py, TILE_SIZE, TILE_SIZE);
-          ctx.fillStyle = PALETTE.slateMid;
-          ctx.fillRect(px + 3, py + 3, TILE_SIZE - 6, TILE_SIZE - 15);
-          ctx.fillStyle = PALETTE.slateDark;
-          ctx.fillRect(px + 3, py + TILE_SIZE - 15, TILE_SIZE - 6, 12);
-          ctx.fillStyle = PALETTE.stoneLight;
-          ctx.fillRect(px + 6, py + 3, TILE_SIZE - 12, 3);
-        } else if (t === 'corrupted') {
-          ctx.fillStyle = PALETTE.ashDark;
-          ctx.fillRect(px, py, TILE_SIZE, TILE_SIZE);
-          ctx.fillStyle = PALETTE.ashMid;
-          ctx.fillRect(px + 6, py + 6, TILE_SIZE - 12, TILE_SIZE - 12);
-          if (v === 0) {
-            ctx.fillStyle = PALETTE.voidMid;
-            ctx.fillRect(px + 18, py + 18, 6, 6);
-          }
-        }
-      }
-    }
-
-    this.terrainCanvas = c;
+  // === WORLD GEOMETRY =====================================================
+  public clampToWorld(x: number, y: number, margin = TILE_SIZE * 2): { x: number; y: number } {
+    const dx = x - this.worldCx;
+    const dy = y - this.worldCy;
+    const d = Math.hypot(dx, dy);
+    const maxD = this.worldR - margin;
+    if (d <= maxD || d === 0) return { x, y };
+    return { x: this.worldCx + (dx / d) * maxD, y: this.worldCy + (dy / d) * maxD };
   }
 
+  public clampCamera(viewW: number, viewH: number): void {
+    const vw = viewW / this.zoom;
+    const vh = viewH / this.zoom;
+    const c = this.clampToWorld(this.camX + vw / 2, this.camY + vh / 2, 80);
+    this.camX = c.x - vw / 2;
+    this.camY = c.y - vh / 2;
+  }
+
+  private tileAt(x: number, y: number): TileType | null {
+    const tx = Math.floor(x / TILE_SIZE);
+    const ty = Math.floor(y / TILE_SIZE);
+    if (tx < 0 || ty < 0 || tx >= this.mapSize || ty >= this.mapSize) return null;
+    return this.tiles[ty][tx];
+  }
+
+  private terrainBlockedAt(x: number, y: number): boolean {
+    const t = this.tileAt(x, y);
+    if (!t || isBlockingTile(t)) return true;
+    return Math.hypot(x - this.worldCx, y - this.worldCy) > this.worldR - 30;
+  }
+
+  /** Is the point inside any building hitbox (grown by `pad`)? */
+  private insideBuilding(x: number, y: number, pad: number): boolean {
+    for (const b of this.buildings) {
+      if (
+        x > b.x - b.pw / 2 - pad &&
+        x < b.x + b.pw / 2 + pad &&
+        y > b.y - b.ph / 2 - pad &&
+        y < b.y + b.ph / 2 + pad
+      ) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  // === FOG OF WAR =========================================================
+  private updateFog(): void {
+    const fog = this.fog;
+    fog.beginFrame();
+    for (const b of this.buildings) {
+      if (b.faction !== 'player') continue;
+      let r = BUILDING_VISION[b.kind] + (b.kind === 'keep' && b.tier >= 2 ? 2 : 0);
+      if (!b.constructed) r = Math.min(r, 3);
+      fog.reveal(b.x, b.y, r * TILE_SIZE);
+    }
+    for (const u of this.units) {
+      if (u.faction === 'player') fog.reveal(u.x, u.y, UNIT_VISION[u.kind] * TILE_SIZE);
+    }
+    fog.commit();
+
+    this.visibleBuildingIds.clear();
+    for (const b of this.buildings) {
+      const hw = b.pw / 2 - 3;
+      const hh = b.ph / 2 - 3;
+      const seen =
+        b.faction === 'player' ||
+        fog.isVisible(b.x, b.y) ||
+        fog.isVisible(b.x - hw, b.y - hh) ||
+        fog.isVisible(b.x + hw, b.y - hh) ||
+        fog.isVisible(b.x - hw, b.y + hh) ||
+        fog.isVisible(b.x + hw, b.y + hh);
+      if (seen) {
+        this.visibleBuildingIds.add(b.id);
+        b.discovered = true;
+      }
+    }
+  }
+
+  public isBuildingSeen(b: Building): boolean {
+    return b.faction === 'player' || this.visibleBuildingIds.has(b.id);
+  }
+
+  // === TERRAIN (lazily baked 16x16-tile chunks) ===========================
+  private getChunk(cx: number, cy: number): HTMLCanvasElement {
+    const key = cy * 1000 + cx;
+    const cached = this.chunkCache.get(key);
+    if (cached) return cached;
+    const size = CHUNK_TILES * TILE_SIZE;
+    const c = document.createElement('canvas');
+    c.width = size;
+    c.height = size;
+    const ctx = c.getContext('2d')!;
+    ctx.imageSmoothingEnabled = false;
+    for (let ty = cy * CHUNK_TILES; ty < (cy + 1) * CHUNK_TILES; ty++) {
+      for (let tx = cx * CHUNK_TILES; tx < (cx + 1) * CHUNK_TILES; tx++) {
+        if (tx >= this.mapSize || ty >= this.mapSize) continue;
+        this.drawTile(ctx, tx, ty, (tx - cx * CHUNK_TILES) * TILE_SIZE, (ty - cy * CHUNK_TILES) * TILE_SIZE);
+      }
+    }
+    this.chunkCache.set(key, c);
+    return c;
+  }
+
+  private drawTile(ctx: CanvasRenderingContext2D, tx: number, ty: number, px: number, py: number): void {
+    const t = this.tiles[ty][tx];
+    const v = this.tileVariants[ty][tx];
+    if (t === 'void') {
+      ctx.fillStyle = '#000';
+      ctx.fillRect(px, py, TILE_SIZE, TILE_SIZE);
+    } else if (t === 'grass' || t === 'meadow') {
+      ctx.fillStyle = (tx + ty) % 2 === 0 ? this.grassBase : this.grassAlt;
+      ctx.fillRect(px, py, TILE_SIZE, TILE_SIZE);
+      ctx.fillStyle = this.meadowAccent;
+      const ox = ((v * 7 + tx * 3) % 11) * PIXEL_SCALE;
+      const oy = ((v * 5 + ty * 7) % 11) * PIXEL_SCALE;
+      ctx.fillRect(px + ox, py + oy, PIXEL_SCALE, PIXEL_SCALE * 2);
+      ctx.fillRect(px + ox + PIXEL_SCALE, py + oy + PIXEL_SCALE, PIXEL_SCALE, PIXEL_SCALE);
+      if (t === 'meadow') {
+        ctx.fillStyle = v % 2 === 0 ? PALETTE.goldBright : PALETTE.white;
+        ctx.fillRect(px + 24, py + 15, PIXEL_SCALE, PIXEL_SCALE);
+      }
+    } else if (t === 'dirt') {
+      ctx.fillStyle = PALETTE.sandDark;
+      ctx.fillRect(px, py, TILE_SIZE, TILE_SIZE);
+      ctx.fillStyle = PALETTE.sandMid;
+      ctx.fillRect(px + PIXEL_SCALE, py + PIXEL_SCALE, TILE_SIZE - PIXEL_SCALE * 2, TILE_SIZE - PIXEL_SCALE * 2);
+      ctx.fillStyle = PALETTE.woodMid;
+      ctx.fillRect(px + ((v * 9) % 30) + 6, py + ((v * 13) % 30) + 6, PIXEL_SCALE * 2, PIXEL_SCALE);
+    } else if (t === 'cobble') {
+      ctx.fillStyle = PALETTE.stoneDark;
+      ctx.fillRect(px, py, TILE_SIZE, TILE_SIZE);
+      for (let cy = 0; cy < 3; cy++) {
+        for (let cx = 0; cx < 3; cx++) {
+          ctx.fillStyle = (cx + cy + v) % 2 === 0 ? PALETTE.stoneMid : PALETTE.stoneLight;
+          ctx.fillRect(px + cx * 15 + 3, py + cy * 15 + 3, 12, 12);
+        }
+      }
+    } else if (t === 'sand') {
+      ctx.fillStyle = PALETTE.sandLight;
+      ctx.fillRect(px, py, TILE_SIZE, TILE_SIZE);
+      ctx.fillStyle = PALETTE.sandMid;
+      ctx.fillRect(px + 9, py + 21, 6, 3);
+    } else if (t === 'water') {
+      ctx.fillStyle = PALETTE.waterMid;
+      ctx.fillRect(px, py, TILE_SIZE, TILE_SIZE);
+      if (ty > 0 && this.tiles[ty - 1][tx] !== 'water') {
+        ctx.fillStyle = PALETTE.waterDeep;
+        ctx.fillRect(px, py, TILE_SIZE, 6);
+        ctx.fillStyle = PALETTE.white;
+        ctx.fillRect(px + 6, py + 6, TILE_SIZE - 12, 3);
+      }
+    } else if (t === 'cliff') {
+      // front-facing rock cliff face + thick dark ink border
+      ctx.fillStyle = PALETTE.ink;
+      ctx.fillRect(px, py, TILE_SIZE, TILE_SIZE);
+      ctx.fillStyle = PALETTE.slateMid;
+      ctx.fillRect(px + 3, py + 3, TILE_SIZE - 6, TILE_SIZE - 15);
+      ctx.fillStyle = PALETTE.slateDark;
+      ctx.fillRect(px + 3, py + TILE_SIZE - 15, TILE_SIZE - 6, 12);
+      ctx.fillStyle = PALETTE.stoneLight;
+      ctx.fillRect(px + 6, py + 3, TILE_SIZE - 12, 3);
+    } else if (t === 'corrupted') {
+      ctx.fillStyle = PALETTE.ashDark;
+      ctx.fillRect(px, py, TILE_SIZE, TILE_SIZE);
+      ctx.fillStyle = PALETTE.ashMid;
+      ctx.fillRect(px + 6, py + 6, TILE_SIZE - 12, TILE_SIZE - 12);
+      if (v === 0) {
+        ctx.fillStyle = PALETTE.voidMid;
+        ctx.fillRect(px + 18, py + 18, 6, 6);
+      }
+    }
+  }
+
+  private buildMiniBase(): void {
+    const c = document.createElement('canvas');
+    c.width = this.mapSize;
+    c.height = this.mapSize;
+    const ctx = c.getContext('2d')!;
+    const col: Record<TileType, string> = {
+      grass: '#3e8948',
+      meadow: '#63c74d',
+      dirt: '#c28d53',
+      cobble: '#8b9bb4',
+      sand: '#ead4aa',
+      water: '#0099db',
+      cliff: '#5a6988',
+      corrupted: '#5e4b75',
+      void: '#000000',
+    };
+    for (let y = 0; y < this.mapSize; y++) {
+      for (let x = 0; x < this.mapSize; x++) {
+        ctx.fillStyle = col[this.tiles[y][x]];
+        ctx.fillRect(x, y, 1, 1);
+      }
+    }
+    this.miniBase = c;
+  }
+
+  // === SPAWNING ===========================================================
+  /** Buildings live at a continuous centre position — no grid snapping. */
   public spawnBuilding(
     kind: BuildingKind,
     faction: Faction,
-    tx: number,
-    ty: number,
+    x: number,
+    y: number,
     constructed: boolean
   ): Building {
     const def = BUILDING_DEFS[kind];
     const w = def.footprintW;
     const h = def.footprintH;
-    const x = (tx + w / 2) * TILE_SIZE;
-    const y = (ty + h / 2) * TILE_SIZE;
+    const pw = w * TILE_SIZE;
+    const ph = h * TILE_SIZE;
 
     const b: Building = {
       id: this.nextId('bld'),
       kind,
       faction,
-      tx,
-      ty,
       w,
       h,
+      pw,
+      ph,
       x,
       y,
+      discovered: faction === 'player',
       hp: constructed ? def.maxHp : Math.round(def.maxHp * 0.25),
       maxHp: def.maxHp,
       constructed,
@@ -390,14 +505,12 @@ export class RadiantRealmsEngine {
       passiveTimer: 0,
       queue: [],
       rallyX: x,
-      rallyY: y + (h * TILE_SIZE) / 2 + 34,
+      rallyY: y + ph / 2 + 34,
       flashTimer: 0,
     };
 
     this.buildings.push(b);
-    if (kind === 'sun_sanctum' && constructed) {
-      this.recalcSpinCost();
-    }
+    this.navDirty = true;
     return b;
   }
 
@@ -406,30 +519,14 @@ export class RadiantRealmsEngine {
     faction: Faction,
     x: number,
     y: number,
-    stars: 1 | 2 | 3 = 1
+    hpMult = 1
   ): Unit {
     const def = UNIT_DEFS[kind];
-
-    // Check Starlight Imprint relic for player combat spawns!
-    if (
-      faction === 'player' &&
-      kind !== 'serf' &&
-      kind !== 'warden' &&
-      stars === 1 &&
-      this.activeRelics.includes('ascension_core') &&
-      Math.random() < 0.3
-    ) {
-      stars = 2;
-    }
-
-    const starMult = stars === 3 ? 2.75 : stars === 2 ? 1.8 : 1;
     const armorBonus =
-      faction === 'player' &&
-      kind !== 'serf' &&
-      this.unlockedTechs.has('plate_armor')
+      faction === 'player' && kind !== 'serf' && this.unlockedTechs.has('plate_armor')
         ? 1.25
         : 1;
-    const maxHp = Math.round(def.maxHp * starMult * armorBonus);
+    const maxHp = Math.round(def.maxHp * hpMult * armorBonus);
 
     const u: Unit = {
       id: this.nextId('unit'),
@@ -441,11 +538,16 @@ export class RadiantRealmsEngine {
       vy: 0,
       hp: maxHp,
       maxHp,
-      stars,
       facing: faction === 'player' ? 1 : -1,
       animTime: Math.random() * 5,
       attackTimer: 0,
       flashTimer: 0,
+      path: null,
+      pathIdx: 0,
+      pathGoalX: x,
+      pathGoalY: y,
+      repathTimer: Math.random() * 0.5,
+      stuckTimer: 0,
       state: 'idle',
       targetX: null,
       targetY: null,
@@ -475,6 +577,7 @@ export class RadiantRealmsEngine {
         if (b.kind === 'keep' && b.tier >= 2) max += 6;
       }
     }
+    if (this.activeRelics.includes('hearth_core')) max += 8;
     return { current, max: Math.max(10, max) };
   }
 
@@ -494,56 +597,59 @@ export class RadiantRealmsEngine {
     this.resources.gold -= cost.gold || 0;
   }
 
-  public canPlaceBuildingAt(
-    kind: PlayerBuildingKind,
-    tx: number,
-    ty: number
-  ): boolean {
+  /**
+   * Buildings can go anywhere (continuous position, centred on the cursor) as
+   * long as their hitbox is on explored, buildable ground inside the world and
+   * does not overlap terrain, resource deposits or other buildings.
+   */
+  public canPlaceBuildingAt(kind: PlayerBuildingKind, x: number, y: number): boolean {
     const def = BUILDING_DEFS[kind];
-    if (tx < 1 || ty < 1 || tx + def.footprintW >= MAP_W - 1 || ty + def.footprintH >= MAP_H - 1) {
-      return false;
-    }
+    const hw = (def.footprintW * TILE_SIZE) / 2;
+    const hh = (def.footprintH * TILE_SIZE) / 2;
+    const left = x - hw;
+    const right = x + hw;
+    const top = y - hh;
+    const bottom = y + hh;
 
-    for (let y = ty; y < ty + def.footprintH; y++) {
-      for (let x = tx; x < tx + def.footprintW; x++) {
-        const t = this.tiles[y][x];
-        if (t === 'water' || t === 'cliff' || t === 'corrupted') return false;
+    for (const [cx, cy] of [[left, top], [right, top], [left, bottom], [right, bottom]]) {
+      if (Math.hypot(cx - this.worldCx, cy - this.worldCy) > this.worldR - TILE_SIZE * 1.6) {
+        return false;
       }
     }
 
-    // Check overlap with existing buildings (with 1-tile breathing space or exact footprint)
+    const tx0 = Math.floor(left / TILE_SIZE);
+    const tx1 = Math.floor((right - 0.01) / TILE_SIZE);
+    const ty0 = Math.floor(top / TILE_SIZE);
+    const ty1 = Math.floor((bottom - 0.01) / TILE_SIZE);
+    for (let ty = ty0; ty <= ty1; ty++) {
+      for (let tx = tx0; tx <= tx1; tx++) {
+        const t = this.tiles[ty]?.[tx];
+        if (!t || isBlockingTile(t) || t === 'corrupted') return false;
+        if (!this.fog.explored[ty * this.mapSize + tx]) return false;
+      }
+    }
+
     for (const b of this.buildings) {
       if (
-        tx < b.tx + b.w &&
-        tx + def.footprintW > b.tx &&
-        ty < b.ty + b.h &&
-        ty + def.footprintH > b.ty
+        left < b.x + b.pw / 2 &&
+        right > b.x - b.pw / 2 &&
+        top < b.y + b.ph / 2 &&
+        bottom > b.y - b.ph / 2
       ) {
         return false;
       }
     }
 
-    // Check overlap with resource nodes
     for (const n of this.nodes) {
-      if (
-        n.amount > 0 &&
-        n.tx >= tx &&
-        n.tx < tx + def.footprintW &&
-        n.ty >= ty &&
-        n.ty < ty + def.footprintH
-      ) {
-        return false;
-      }
+      if (n.amount <= 0) continue;
+      const dx = Math.max(left - n.x, 0, n.x - right);
+      const dy = Math.max(top - n.y, 0, n.y - bottom);
+      if (Math.hypot(dx, dy) < 17) return false;
     }
-
     return true;
   }
 
-  public tryPlaceBuilding(
-    kind: PlayerBuildingKind,
-    tx: number,
-    ty: number
-  ): boolean {
+  public tryPlaceBuilding(kind: PlayerBuildingKind, x: number, y: number): boolean {
     const def = BUILDING_DEFS[kind];
     if (def.requiresTech && !this.unlockedTechs.has(def.requiresTech)) {
       this.showBanner('Unlock this blueprint in the Royal Codex first!', 'warning');
@@ -553,26 +659,25 @@ export class RadiantRealmsEngine {
       this.showBanner('Not enough resources to construct that building!', 'warning');
       return false;
     }
-    if (!this.canPlaceBuildingAt(kind, tx, ty)) {
-      this.showBanner('Cannot build here — blocked by terrain or structures.', 'warning');
+    if (!this.canPlaceBuildingAt(kind, x, y)) {
+      this.showBanner('Cannot build here — blocked, out of bounds or still hidden in the fog.', 'warning');
       return false;
     }
 
     this.spendResources(def.cost);
-    const b = this.spawnBuilding(kind, 'player', tx, ty, false);
+    const b = this.spawnBuilding(kind, 'player', x, y, false);
+    this.pushUnitsOutOf(b);
     sfx.playBuildPlace();
 
-    // Send nearest Serf to start building immediately!
-    const serfs = this.units.filter((u) => u.faction === 'player' && u.kind === 'serf');
+    // Send the nearest idle-ish Serf to start building immediately
     let bestSerf: Unit | null = null;
     let bestDist = Infinity;
-    for (const s of serfs) {
-      if (s.state !== 'build') {
-        const d = Math.hypot(s.x - b.x, s.y - b.y);
-        if (d < bestDist) {
-          bestDist = d;
-          bestSerf = s;
-        }
+    for (const s of this.units) {
+      if (s.faction !== 'player' || s.kind !== 'serf' || s.state === 'build') continue;
+      const d = Math.hypot(s.x - b.x, s.y - b.y);
+      if (d < bestDist) {
+        bestDist = d;
+        bestSerf = s;
       }
     }
     if (bestSerf) {
@@ -582,8 +687,25 @@ export class RadiantRealmsEngine {
     }
 
     this.placingBuilding = null;
+    this.updateFog();
     this.emitSnapshot();
     return true;
+  }
+
+  /** Nudge anyone standing inside a freshly placed hitbox out to its nearest edge. */
+  private pushUnitsOutOf(b: Building): void {
+    const pad = UNIT_RADIUS + 4;
+    for (const u of this.units) {
+      const dx = u.x - b.x;
+      const dy = u.y - b.y;
+      const ox = b.pw / 2 + pad - Math.abs(dx);
+      const oy = b.ph / 2 + pad - Math.abs(dy);
+      if (ox > 0 && oy > 0) {
+        if (ox < oy) u.x += (dx >= 0 ? 1 : -1) * ox;
+        else u.y += (dy >= 0 ? 1 : -1) * oy;
+        u.path = null;
+      }
+    }
   }
 
   public queueUnitTraining(buildingId: string, unitKind: UnitKind): boolean {
@@ -636,11 +758,10 @@ export class RadiantRealmsEngine {
     keep.tier = 2;
     keep.maxHp += 600;
     keep.hp += 600;
-    this.freeSpins += 1;
     sfx.playAscend();
     this.spawnBurst(keep.x, keep.y - 20, PALETTE.goldBright, 22);
     this.showBanner(
-      'Radiant Keep upgraded to Citadel Tier II! (+6 Pop, +1 Free Spin, Sun Sanctum available)',
+      'Radiant Keep upgraded to Citadel Tier II! (+6 Pop, +600 HP, wider vision, Sun Sanctum available)',
       'gold'
     );
     this.emitSnapshot();
@@ -686,283 +807,17 @@ export class RadiantRealmsEngine {
     return keep ? keep.tier : 1;
   }
 
-  private recalcSpinCost(): void {
-    const sanctums = this.buildings.filter(
-      (b) => b.faction === 'player' && b.kind === 'sun_sanctum' && b.constructed
-    ).length;
-    this.spinCost = Math.max(15, 30 + Math.floor(this.totalSpins / 4) * 5 - sanctums * 5);
-  }
-
-  // === SLOTBOUND 3x3 RADIANT RELIQUARY ===
-  public spinReliquary(): SpinResult | null {
-    if (this.status !== 'playing') return null;
-    if (this.freeSpins > 0) {
-      this.freeSpins -= 1;
-    } else if (this.resources.gold >= this.spinCost) {
-      this.resources.gold -= this.spinCost;
-    } else {
-      this.showBanner(`Need ${this.spinCost} Gold (or a Free Spin) to spin the Reliquary!`, 'warning');
-      return null;
-    }
-
-    this.totalSpins += 1;
-    this.recalcSpinCost();
-
-    // Golden Harvest Core passive
-    if (this.activeRelics.includes('bountiful_core')) {
-      this.resources.wood += 25;
-      this.resources.food += 25;
-    }
-
-    // Build weighted pool
-    const symbols = Object.keys(SLOT_SYMBOL_INFO) as SlotSymbol[];
-    const weights = symbols.map((sym) => {
-      let w = SLOT_SYMBOL_INFO[sym].weight;
-      for (const rId of this.activeRelics) {
-        const r = RELIC_CORES.find((c) => c.id === rId);
-        if (r?.symbolBoost === sym) {
-          w = sym === 'prism' ? w * 3 : Math.round(w * 1.5);
-        }
-      }
-      return w;
-    });
-
-    const totalWeight = weights.reduce((a, b) => a + b, 0);
-    const rollSymbol = (): SlotSymbol => {
-      let r = Math.random() * totalWeight;
-      for (let i = 0; i < symbols.length; i++) {
-        r -= weights[i];
-        if (r <= 0) return symbols[i];
-      }
-      return 'spear';
-    };
-
-    const grid: SlotSymbol[] = Array.from({ length: 9 }, () => rollSymbol());
-
-    // Gentle luck-protection: 28% nudge on center cell to create exciting matches!
-    if (Math.random() < 0.28) {
-      grid[4] = grid[0];
-    }
-
-    const matches: SlotPaylineMatch[] = [];
-    SLOT_PAYLINES.forEach((cells, lineIndex) => {
-      const [a, b, c] = cells;
-      if (grid[a] === grid[b] && grid[b] === grid[c]) {
-        const sym = grid[a];
-        const rewardText = this.applyPaylineReward(sym);
-        matches.push({ lineIndex, cells, symbol: sym, rewardText });
-      }
-    });
-
-    let consolationText: string | null = null;
-    if (matches.length === 0) {
-      // Spark Boon so every spin feels rewarding!
-      const center = grid[4];
-      consolationText = this.applyConsolationBoon(center);
-      sfx.playCommand();
-    } else {
-      if (matches.length >= 2 && this.activeRelics.includes('prism_core')) {
-        this.summonAtKeep('spearman', 1, 2);
-      }
-      sfx.playSpinWin(matches.length);
-      this.showBanner(
-        matches.length >= 2
-          ? `MEGA RELIQUARY JACKPOT (${matches.length} LINES)!`
-          : `Reliquary Match: ${matches[0].rewardText}!`,
-        'gold'
-      );
-    }
-
-    // Every 3rd spin, offer a Slotbound Relic Core choice!
-    if (
-      this.totalSpins % 3 === 0 &&
-      !this.pendingRelicChoices &&
-      this.activeRelics.length < RELIC_CORES.length
-    ) {
-      this.offerRelicChoices();
-    }
-
-    this.emitSnapshot();
-    return { grid, matches, consolationText };
-  }
-
-  private summonAtKeep(
-    kind: UnitKind,
-    count: number,
-    stars: 1 | 2 | 3 = 1
-  ): void {
-    const keep = this.buildings.find(
-      (b) => b.faction === 'player' && b.kind === 'keep'
-    );
-    const sx = keep ? keep.x : 380;
-    const sy = keep ? keep.y + 92 : 900;
-
-    for (let i = 0; i < count; i++) {
-      const angle = (i / Math.max(1, count)) * Math.PI * 2;
-      const ux = sx + Math.cos(angle) * 28;
-      const uy = sy + Math.sin(angle) * 18;
-      this.spawnUnit(kind, 'player', ux, uy, stars);
-      this.spawnBurst(ux, uy - 10, PALETTE.goldBright, 10);
-    }
-  }
-
-  private applyPaylineReward(sym: SlotSymbol): string {
-    switch (sym) {
-      case 'spear':
-        this.summonAtKeep('spearman', 2, 1);
-        return '+2 Royal Spearmen';
-      case 'bow':
-        this.summonAtKeep('archer', 2, 1);
-        return '+2 Sunbow Archers';
-      case 'sword':
-        this.summonAtKeep('swordsman', 1, 2);
-        return '+1 Veteran 2★ Knight';
-      case 'serf':
-        this.summonAtKeep('serf', 1, 1);
-        this.resources.wood += 45;
-        this.resources.stone += 45;
-        this.resources.food += 45;
-        return '+1 Serf & +45 All Goods';
-      case 'gold':
-        this.resources.gold += 85;
-        this.freeSpins += 1;
-        return '+85 Gold & +1 Free Spin';
-      case 'star':
-        this.promoteRandomUnits(2);
-        return 'Star Ascension (2 Units ★+)';
-      case 'sun':
-        this.summonAtKeep('sunweaver', 1, 1);
-        for (const u of this.units) {
-          if (u.faction === 'player') {
-            u.hp = Math.min(u.maxHp, u.hp + 60);
-          }
-        }
-        return '+1 Sunweaver & Army Healed';
-      case 'prism':
-        this.summonAtKeep('prism_paladin', 1, 2);
-        return 'LEGENDARY 2★ PRISM PALADIN!';
-    }
-  }
-
-  private applyConsolationBoon(center: SlotSymbol): string {
-    if (center === 'spear' || center === 'sword') {
-      this.summonAtKeep('spearman', 1, 1);
-      return 'Spark Boon: +1 Royal Spearman';
-    }
-    if (center === 'bow' || center === 'sun') {
-      this.summonAtKeep('archer', 1, 1);
-      return 'Spark Boon: +1 Sunbow Archer';
-    }
-    if (center === 'star') {
-      this.promoteRandomUnits(1);
-      return 'Spark Boon: 1 Unit Ascended ★+!';
-    }
-    this.resources.wood += 25;
-    this.resources.food += 25;
-    this.resources.stone += 20;
-    return 'Spark Boon: +25 Wood/Food & +20 Stone';
-  }
-
-  public promoteRandomUnits(count: number): void {
-    const candidates = this.units.filter(
-      (u) => u.faction === 'player' && u.kind !== 'serf' && u.stars < 3
-    );
-    if (candidates.length === 0) {
-      this.summonAtKeep('spearman', 1, 2);
+  // === RELICS: choose-1-of-3 boons for razing camps & slaying bosses =======
+  private offerRelicChoices(): void {
+    if (this.pendingRelicChoices) return;
+    const remaining = RELIC_CORES.filter((c) => !this.activeRelics.includes(c.id));
+    if (remaining.length === 0) {
+      this.resources.gold += 80;
       return;
     }
-    for (let i = 0; i < count && candidates.length > 0; i++) {
-      const idx = Math.floor(Math.random() * candidates.length);
-      const u = candidates.splice(idx, 1)[0];
-      this.upgradeUnitStar(u);
-    }
-  }
-
-  private upgradeUnitStar(u: Unit): void {
-    if (u.stars >= 3) return;
-    u.stars = (u.stars + 1) as 2 | 3;
-    u.maxHp = Math.round(u.maxHp * 1.65);
-    u.hp = u.maxHp;
-    this.groundEffects.push({
-      id: this.nextId('fx'),
-      kind: 'ascend_ring',
-      x: u.x,
-      y: u.y,
-      radius: 34,
-      color: PALETTE.goldBright,
-      life: 0.65,
-      maxLife: 0.65,
-    });
-    this.spawnBurst(u.x, u.y - 12, PALETTE.goldBright, 16);
-    this.addFloatingText(u.x, u.y - 28, `${u.stars}★ ASCENDED!`, PALETTE.goldBright);
-  }
-
-  /**
-   * Slotbound Manual Fusion: Sacrifice 2 weaker matching units to ascend 1 into ★+!
-   */
-  public fuseMatchingTroops(): boolean {
-    const groups = new Map<string, Unit[]>();
-    for (const u of this.units) {
-      if (
-        u.faction === 'player' &&
-        u.kind !== 'serf' &&
-        u.kind !== 'warden' &&
-        u.stars < 3
-      ) {
-        const key = `${u.kind}_${u.stars}`;
-        const arr = groups.get(key) || [];
-        arr.push(u);
-        groups.set(key, arr);
-      }
-    }
-
-    for (const [, list] of groups) {
-      if (list.length >= 3) {
-        // Keep the healthiest/closest, absorb 2 into it!
-        const survivor = list[0];
-        const sac1 = list[1];
-        const sac2 = list[2];
-        this.spawnBurst(sac1.x, sac1.y - 8, PALETTE.cyanGlow, 10);
-        this.spawnBurst(sac2.x, sac2.y - 8, PALETTE.cyanGlow, 10);
-        this.units = this.units.filter((u) => u.id !== sac1.id && u.id !== sac2.id);
-        this.selectedUnitIds.delete(sac1.id);
-        this.selectedUnitIds.delete(sac2.id);
-        this.upgradeUnitStar(survivor);
-        sfx.playAscend();
-        this.emitSnapshot();
-        return true;
-      }
-    }
-    return false;
-  }
-
-  public getAscendableGroupCount(): number {
-    const counts = new Map<string, number>();
-    for (const u of this.units) {
-      if (
-        u.faction === 'player' &&
-        u.kind !== 'serf' &&
-        u.kind !== 'warden' &&
-        u.stars < 3
-      ) {
-        const key = `${u.kind}_${u.stars}`;
-        counts.set(key, (counts.get(key) || 0) + 1);
-      }
-    }
-    let ready = 0;
-    for (const c of counts.values()) {
-      ready += Math.floor(c / 3);
-    }
-    return ready;
-  }
-
-  private offerRelicChoices(): void {
-    const remaining = RELIC_CORES.filter(
-      (c) => !this.activeRelics.includes(c.id)
-    );
-    if (remaining.length === 0) return;
     const shuffled = [...remaining].sort(() => Math.random() - 0.5);
     this.pendingRelicChoices = shuffled.slice(0, 3);
+    this.emitSnapshot();
   }
 
   public chooseRelic(relicId: string): void {
@@ -972,7 +827,7 @@ export class RadiantRealmsEngine {
     this.activeRelics.push(chosen.id);
     this.pendingRelicChoices = null;
     sfx.playAscend();
-    this.showBanner(`Relic Imprinted: ${chosen.name}!`, 'gold');
+    this.showBanner(`Relic claimed: ${chosen.name}!`, 'gold');
     this.emitSnapshot();
   }
 
@@ -1079,7 +934,7 @@ export class RadiantRealmsEngine {
 
   public callWaveEarly(): void {
     if (this.status !== 'playing') return;
-    this.freeSpins += 1;
+    this.resources.gold += 60;
     this.triggerEnemyWave();
     this.emitSnapshot();
   }
@@ -1096,66 +951,46 @@ export class RadiantRealmsEngine {
     if (spawners.length === 0) return;
 
     const origin = spawners[this.waveNumber % spawners.length];
-    const keep = this.buildings.find(
-      (b) => b.faction === 'player' && b.kind === 'keep'
-    );
-    const destX = keep ? keep.x : 350;
-    const destY = keep ? keep.y : 900;
+    const keep = this.buildings.find((b) => b.faction === 'player' && b.kind === 'keep');
+    const destX = keep ? keep.x : this.worldCx;
+    const destY = keep ? keep.y : this.worldCy;
 
     const raiderCount = 2 + this.waveNumber + (this.realm.id - 1);
     const bruteCount = Math.floor(this.waveNumber / 2);
     const archerCount = this.waveNumber >= 2 ? Math.ceil(this.waveNumber / 2) : 0;
     const isBossWave = this.waveNumber === this.realm.totalJudgementWaves;
+    const below = origin.y + origin.ph / 2;
 
     const spawned: Unit[] = [];
-    for (let i = 0; i < raiderCount; i++) {
+    const add = (kind: UnitKind, spread: number, depth: number, hpMult = 1) => {
       spawned.push(
         this.spawnUnit(
-          'goblin_raider',
+          kind,
           'enemy',
-          origin.x + (Math.random() - 0.5) * 70,
-          origin.y + 70 + Math.random() * 30
+          origin.x + (Math.random() - 0.5) * spread,
+          below + depth + Math.random() * 24,
+          hpMult
         )
       );
-    }
-    for (let i = 0; i < bruteCount; i++) {
-      spawned.push(
-        this.spawnUnit(
-          'orc_brute',
-          'enemy',
-          origin.x + (Math.random() - 0.5) * 60,
-          origin.y + 85
-        )
-      );
-    }
-    for (let i = 0; i < archerCount; i++) {
-      spawned.push(
-        this.spawnUnit(
-          'shadow_archer',
-          'enemy',
-          origin.x + (Math.random() - 0.5) * 60,
-          origin.y + 95
-        )
-      );
-    }
-    if (isBossWave) {
-      spawned.push(
-        this.spawnUnit('dread_warlord', 'enemy', origin.x, origin.y + 100, 2)
-      );
-    }
+    };
+    for (let i = 0; i < raiderCount; i++) add('goblin_raider', 80, 24);
+    for (let i = 0; i < bruteCount; i++) add('orc_brute', 70, 36);
+    for (let i = 0; i < archerCount; i++) add('shadow_archer', 70, 44);
+    if (isBossWave) add('dread_warlord', 10, 54, 1.6);
 
     for (const u of spawned) {
       u.state = 'move';
       u.attackMove = true;
-      u.targetX = destX + (Math.random() - 0.5) * 80;
-      u.targetY = destY + (Math.random() - 0.5) * 80;
+      u.targetX = destX + (Math.random() - 0.5) * 120;
+      u.targetY = destY + 90 + (Math.random() - 0.5) * 60;
     }
 
+    const dir = keep ? compassName(origin.x - keep.x, origin.y - keep.y) : 'the wilds';
     sfx.playWaveHorn();
     this.showBanner(
       isBossWave
-        ? `JUDGEMENT BOSS WAVE ${this.waveNumber}: Malakor the Dread Warlord marches!`
-        : `Raider Wave ${this.waveNumber} approaching from the northeast!`,
+        ? `JUDGEMENT BOSS WAVE ${this.waveNumber}: Malakor the Dread Warlord marches from the ${dir}!`
+        : `Raider Wave ${this.waveNumber} approaching from the ${dir}!`,
       'warning',
       5.5
     );
@@ -1169,32 +1004,36 @@ export class RadiantRealmsEngine {
     );
     if (selected.length === 0) return;
 
-    // Check if clicked on an enemy unit
+    // Only things we can actually see can be targeted (fog of war)
     const enemyUnit = this.units.find(
-      (e) => e.faction === 'enemy' && Math.hypot(e.x - wx, e.y - wy) < 28
+      (e) =>
+        e.faction === 'enemy' &&
+        Math.hypot(e.x - wx, e.y - 10 - wy) < 28 &&
+        this.fog.isVisible(e.x, e.y)
     );
-    // Check if clicked on an enemy building
     const enemyBld = this.buildings.find(
       (b) =>
         b.faction === 'enemy' &&
-        wx >= b.tx * TILE_SIZE &&
-        wx <= (b.tx + b.w) * TILE_SIZE &&
-        wy >= b.ty * TILE_SIZE &&
-        wy <= (b.ty + b.h) * TILE_SIZE
+        this.isBuildingSeen(b) &&
+        wx >= b.x - b.pw / 2 &&
+        wx <= b.x + b.pw / 2 &&
+        wy >= b.y - b.ph / 2 - 36 &&
+        wy <= b.y + b.ph / 2
     );
-    // Check if clicked on an unfinished player building
     const unfinishedBld = this.buildings.find(
       (b) =>
         b.faction === 'player' &&
         !b.constructed &&
-        wx >= b.tx * TILE_SIZE - 12 &&
-        wx <= (b.tx + b.w) * TILE_SIZE + 12 &&
-        wy >= b.ty * TILE_SIZE - 12 &&
-        wy <= (b.ty + b.h) * TILE_SIZE + 12
+        wx >= b.x - b.pw / 2 - 12 &&
+        wx <= b.x + b.pw / 2 + 12 &&
+        wy >= b.y - b.ph / 2 - 12 &&
+        wy <= b.y + b.ph / 2 + 12
     );
-    // Check if clicked on a resource node
     const node = this.nodes.find(
-      (n) => n.amount > 0 && Math.hypot(n.x - wx, n.y - wy) < 28
+      (n) =>
+        n.amount > 0 &&
+        Math.hypot(n.x - wx, n.y - wy) < 28 &&
+        this.fog.isExplored(n.x, n.y)
     );
 
     if (enemyUnit || enemyBld) {
@@ -1218,7 +1057,6 @@ export class RadiantRealmsEngine {
       return;
     }
 
-    // Serf-specific interactions (Build or Gather!)
     const serfs = selected.filter((u) => u.kind === 'serf');
     const soldiers = selected.filter((u) => u.kind !== 'serf');
 
@@ -1256,7 +1094,7 @@ export class RadiantRealmsEngine {
       }
     }
 
-    // Formation Move (or Attack-Move)
+    // Free-form formation move (or attack-move) — any point in the world
     const isAttackMove = this.commandMode === 'attack';
     const cols = Math.max(1, Math.ceil(Math.sqrt(selected.length)));
     selected.forEach((u, idx) => {
@@ -1264,13 +1102,16 @@ export class RadiantRealmsEngine {
       const row = Math.floor(idx / cols);
       const ox = (col - (cols - 1) / 2) * 28;
       const oy = row * 26;
+      const dest = this.clampToWorld(wx + ox, wy + oy);
       u.state = 'move';
       u.attackMove = isAttackMove;
-      u.targetX = Math.max(48, Math.min((MAP_W - 1) * TILE_SIZE, wx + ox));
-      u.targetY = Math.max(48, Math.min((MAP_H - 1) * TILE_SIZE, wy + oy));
+      u.targetX = dest.x;
+      u.targetY = dest.y;
       u.targetUnitId = null;
       u.targetBuildingId = null;
       u.targetNodeId = null;
+      u.path = null;
+      u.repathTimer = 0;
     });
 
     this.groundEffects.push({
@@ -1289,7 +1130,8 @@ export class RadiantRealmsEngine {
 
   // === MAIN SIMULATION LOOP ===
   public update(rawDt: number): void {
-    if (this.paused || this.status !== 'playing') return;
+    // The simulation waits while the player is choosing a relic.
+    if (this.paused || this.status !== 'playing' || this.pendingRelicChoices) return;
 
     const dt = Math.min(0.05, rawDt) * this.speed;
     this.timeElapsed += dt;
@@ -1299,13 +1141,11 @@ export class RadiantRealmsEngine {
       if (this.eventBanner.timer <= 0) this.eventBanner = null;
     }
 
-    // Wave Timer
     this.waveTimer -= dt;
     if (this.waveTimer <= 0) {
       this.triggerEnemyWave();
     }
 
-    // Hero Revive Timer
     const heroAlive = this.units.some(
       (u) => u.faction === 'player' && u.kind === 'warden'
     );
@@ -1320,8 +1160,8 @@ export class RadiantRealmsEngine {
             (b) => b.faction === 'player' && b.kind === 'keep'
           );
           if (keep) {
-            this.spawnUnit('warden', 'player', keep.x, keep.y + 92);
-            this.spawnBurst(keep.x, keep.y + 80, PALETTE.cyanGlow, 18);
+            this.spawnUnit('warden', 'player', keep.x, keep.y + keep.ph / 2 + 30);
+            this.spawnBurst(keep.x, keep.y + keep.ph / 2 + 20, PALETTE.cyanGlow, 18);
             this.showBanner('Radiant Warden has revived at the Keep!', 'info');
           }
         }
@@ -1333,7 +1173,12 @@ export class RadiantRealmsEngine {
     this.updateProjectiles(dt);
     this.updateParticles(dt);
 
-    // Check Victory / Defeat
+    this.fogTimer += rawDt;
+    if (this.fogTimer >= 0.12) {
+      this.fogTimer = 0;
+      this.updateFog();
+    }
+
     const enemyLeft = this.buildings.filter((b) => b.faction === 'enemy').length;
     if (enemyLeft === 0 && this.status === 'playing') {
       this.status = 'victory';
@@ -1343,7 +1188,7 @@ export class RadiantRealmsEngine {
         if (this.realm.id + 1 > prev) {
           localStorage.setItem(
             'radiant_realms_unlocked',
-            String(Math.min(3, this.realm.id + 1))
+            String(Math.min(CAMPAIGN_REALMS.length, this.realm.id + 1))
           );
         }
       } catch {
@@ -1427,6 +1272,30 @@ export class RadiantRealmsEngine {
         }
       }
 
+      // Enemy camps keep mustering fresh guards so they stay dangerous
+      if (
+        b.faction === 'enemy' &&
+        (b.kind === 'enemy_hut' || b.kind === 'enemy_stronghold') &&
+        b.passiveTimer >= 38
+      ) {
+        b.passiveTimer = 0;
+        const guards = this.units.filter(
+          (g) =>
+            g.faction === 'enemy' &&
+            g.state === 'idle' &&
+            Math.hypot(g.x - b.x, g.y - b.y) < 280
+        ).length;
+        if (guards < (b.kind === 'enemy_stronghold' ? 4 : 2)) {
+          const kind: UnitKind =
+            b.kind === 'enemy_stronghold'
+              ? Math.random() < 0.4
+                ? 'shadow_archer'
+                : 'orc_brute'
+              : 'goblin_raider';
+          this.spawnUnit(kind, 'enemy', b.x + (Math.random() - 0.5) * 60, b.y + b.ph / 2 + 28);
+        }
+      }
+
       // Tower / Keep / Stronghold defensive attacks
       if (def.attackDamage && def.attackRange && def.attackCooldown) {
         b.attackTimer -= dt;
@@ -1445,9 +1314,9 @@ export class RadiantRealmsEngine {
                 : 1;
             b.attackTimer = def.attackCooldown * speedBoost;
             const dmgMult =
-              b.faction === 'player' &&
-              this.unlockedTechs.has('tempered_blades')
-                ? 1.25
+              b.faction === 'player'
+                ? (this.unlockedTechs.has('tempered_blades') ? 1.25 : 1) *
+                  (this.activeRelics.includes('prism_core') ? 1.15 : 1)
                 : 1;
             this.projectiles.push({
               id: this.nextId('proj'),
@@ -1559,7 +1428,6 @@ export class RadiantRealmsEngine {
           b.hp = b.maxHp;
           sfx.playBuildComplete();
           this.spawnBurst(b.x, b.y - 16, PALETTE.goldBright, 14);
-          if (b.kind === 'sun_sanctum') this.recalcSpinCost();
           u.state = 'idle';
           u.targetBuildingId = null;
         }
@@ -1638,6 +1506,9 @@ export class RadiantRealmsEngine {
             )
           ) {
             yieldAmt = 12;
+          }
+          if (this.activeRelics.includes('bountiful_core')) {
+            yieldAmt = Math.round(yieldAmt * 1.25);
           }
           const taken = Math.min(node.amount, yieldAmt);
           node.amount -= taken;
@@ -1754,13 +1625,16 @@ export class RadiantRealmsEngine {
           ? def.range + 40
           : 260;
 
-      targetUnit = this.findNearestEnemyUnit(u.x, u.y, u.faction, scanRange);
+      // Player troops can only acquire what they can actually see (fog of war)
+      const isPlayerUnit = u.faction === 'player';
+      targetUnit = this.findNearestEnemyUnit(u.x, u.y, u.faction, scanRange, isPlayerUnit);
       if (!targetUnit) {
         targetBld = this.findNearestEnemyBuilding(
           u.x,
           u.y,
           u.faction,
-          scanRange
+          scanRange,
+          isPlayerUnit ? 'visible' : 'any'
         );
       }
     }
@@ -1815,7 +1689,8 @@ export class RadiantRealmsEngine {
         u.x,
         u.y,
         'player',
-        9999
+        9999,
+        'discovered'
       );
       if (anyEnemyBld) {
         this.moveTowards(u, anyEnemyBld.x, anyEnemyBld.y, def.speed, dt);
@@ -1838,18 +1713,19 @@ export class RadiantRealmsEngine {
     attacker.attackTimer = def.attackCooldown * speedBoost;
 
     let dmg = def.damage;
-    if (attacker.stars === 2) dmg = Math.round(dmg * 1.75);
-    if (attacker.stars === 3) dmg = Math.round(dmg * 2.65);
 
     if (attacker.faction === 'player') {
       if (
-        attacker.kind === 'spearman' &&
+        (attacker.kind === 'spearman' || attacker.kind === 'swordsman') &&
         this.activeRelics.includes('spearhead_core')
       ) {
         dmg += 5;
       }
       if (this.unlockedTechs.has('tempered_blades')) {
         dmg = Math.round(dmg * 1.25);
+      }
+      if (this.activeRelics.includes('prism_core')) {
+        dmg = Math.round(dmg * 1.15);
       }
     }
 
@@ -1940,12 +1816,12 @@ export class RadiantRealmsEngine {
             ? 14
             : 7;
         this.resources.gold += bounty;
+        this.kills += 1;
         this.addFloatingText(u.x, u.y - 20, `+${bounty}g`, PALETTE.goldBright);
         if (u.kind === 'dread_warlord') {
-          this.freeSpins += 2;
           this.offerRelicChoices();
           this.showBanner(
-            'Malakor defeated! +90 Gold, +2 Free Spins & Relic Core!',
+            'Malakor defeated! +90 Gold & a Relic of your choice!',
             'gold'
           );
         }
@@ -1965,25 +1841,27 @@ export class RadiantRealmsEngine {
 
     if (b.hp <= 0) {
       this.buildings = this.buildings.filter((x) => x.id !== b.id);
+      this.navDirty = true;
       if (this.selectedBuildingId === b.id) this.selectedBuildingId = null;
       this.spawnBurst(b.x, b.y - 12, PALETTE.crimsonBright, 24);
 
       if (b.faction === 'enemy') {
-        const goldReward = b.kind === 'enemy_stronghold' ? 150 : 50;
+        const goldReward =
+          b.kind === 'enemy_stronghold' ? 150 : b.kind === 'enemy_hut' ? 50 : 25;
         this.resources.gold += goldReward;
-        this.freeSpins += 1;
-        this.addFloatingText(
-          b.x,
-          b.y - 34,
-          `+${goldReward}g & +1 SPIN!`,
-          PALETTE.goldBright
-        );
+        this.addFloatingText(b.x, b.y - 34, `+${goldReward}g`, PALETTE.goldBright);
         sfx.playAscend();
-        if (b.kind === 'enemy_hut') {
-          this.showBanner(
-            'Raider War-Hut razed! +50 Gold & +1 Free Reliquary Spin!',
-            'gold'
-          );
+        if (b.kind === 'enemy_hut' || b.kind === 'enemy_stronghold') {
+          this.campsRazed += 1;
+          if (this.buildings.some((e) => e.faction === 'enemy')) {
+            this.showBanner(
+              b.kind === 'enemy_hut'
+                ? 'Raider War-Hut razed! +50 Gold — choose a Relic!'
+                : 'Dread Stronghold falls! +150 Gold — choose a Relic!',
+              'gold'
+            );
+            this.offerRelicChoices();
+          }
         }
       }
     }
@@ -2063,46 +1941,104 @@ export class RadiantRealmsEngine {
     });
   }
 
-  private moveTowards(
-    u: Unit,
-    tx: number,
-    ty: number,
-    speed: number,
-    dt: number
-  ): void {
-    const dx = tx - u.x;
-    const dy = ty - u.y;
-    const dist = Math.hypot(dx, dy);
+  private ensureNav(): void {
+    if (!this.navDirty) return;
+    this.navDirty = false;
+    this.nav.rebuild(
+      this.buildings.map((b) => ({
+        left: b.x - b.pw / 2,
+        right: b.x + b.pw / 2,
+        top: b.y - b.ph / 2,
+        bottom: b.y + b.ph / 2,
+      })),
+      4
+    );
+  }
+
+  /**
+   * Free-form movement toward a continuous target. Straight lines when the way
+   * is clear, A* waypoints (around buildings, rivers & cliffs) otherwise.
+   */
+  private moveTowards(u: Unit, tx: number, ty: number, speed: number, dt: number): void {
+    const dist = Math.hypot(tx - u.x, ty - u.y);
     if (dist < 1) return;
 
-    u.facing = dx >= 0 ? 1 : -1;
-    const nx = dx / dist;
-    const ny = dy / dist;
-    const step = speed * dt;
-
-    if (!this.tryMovePoint(u, nx * step, ny * step)) {
-      // Smooth slide around water/cliff obstacles!
-      if (!this.tryMovePoint(u, nx * step, 0)) {
-        if (!this.tryMovePoint(u, 0, ny * step)) {
-          // Tangential detour around river bends
-          const perpX = -ny * step;
-          const perpY = nx * step;
-          if (!this.tryMovePoint(u, perpX, perpY)) {
-            this.tryMovePoint(u, -perpX, -perpY);
-          }
-        }
+    u.repathTimer -= dt;
+    const goalMoved = Math.hypot(u.pathGoalX - tx, u.pathGoalY - ty) > 48;
+    if (u.repathTimer <= 0 || (goalMoved && u.repathTimer < 0.45)) {
+      u.repathTimer = 0.7 + Math.random() * 0.3;
+      u.pathGoalX = tx;
+      u.pathGoalY = ty;
+      this.ensureNav();
+      if (dist < 70 || this.nav.los(u.x, u.y, tx, ty)) {
+        u.path = null;
+      } else {
+        u.path = this.nav.findPath(u.x, u.y, tx, ty);
+        u.pathIdx = 0;
       }
+    }
+
+    let wx = tx;
+    let wy = ty;
+    if (u.path && u.path.length > 0) {
+      while (
+        u.pathIdx < u.path.length - 1 &&
+        Math.hypot(u.path[u.pathIdx].x - u.x, u.path[u.pathIdx].y - u.y) < 10
+      ) {
+        u.pathIdx++;
+      }
+      const wp = u.path[u.pathIdx];
+      if (
+        u.pathIdx === u.path.length - 1 &&
+        Math.hypot(wp.x - u.x, wp.y - u.y) < 10
+      ) {
+        u.path = null; // last waypoint reached → approach the real target directly
+      } else {
+        wx = wp.x;
+        wy = wp.y;
+      }
+    }
+
+    const dx = wx - u.x;
+    const dy = wy - u.y;
+    const d = Math.hypot(dx, dy);
+    if (d < 0.5) return;
+    if (Math.abs(dx) > 0.5) u.facing = dx >= 0 ? 1 : -1;
+
+    const step = Math.min(speed * dt, d);
+    const nx = dx / d;
+    const ny = dy / d;
+    let moved =
+      this.tryMovePoint(u, nx * step, ny * step) ||
+      this.tryMovePoint(u, nx * step, 0) ||
+      this.tryMovePoint(u, 0, ny * step);
+    if (!moved) {
+      const px = -ny * step;
+      const py = nx * step;
+      moved = this.tryMovePoint(u, px, py) || this.tryMovePoint(u, -px, -py);
+    }
+    if (!moved) {
+      u.stuckTimer += dt;
+      if (u.stuckTimer > 0.4) {
+        u.stuckTimer = 0;
+        u.repathTimer = 0; // force a fresh path next frame
+      }
+    } else {
+      u.stuckTimer = 0;
     }
   }
 
+  /** Units have a small hitbox: they collide with terrain and building hitboxes. */
   private tryMovePoint(u: Unit, dx: number, dy: number): boolean {
     const nx = u.x + dx;
     const ny = u.y + dy;
-    const tx = Math.floor(nx / TILE_SIZE);
-    const ty = Math.floor(ny / TILE_SIZE);
-    if (tx < 1 || ty < 1 || tx >= MAP_W - 1 || ty >= MAP_H - 1) return false;
-    const tile = this.tiles[ty][tx];
-    if (tile === 'water' || tile === 'cliff') return false;
+    if (this.terrainBlockedAt(nx, ny)) return false;
+    if (
+      this.insideBuilding(nx, ny, UNIT_RADIUS) &&
+      !this.insideBuilding(u.x, u.y, UNIT_RADIUS - 1) // already inside? let it escape
+    ) {
+      return false;
+    }
     u.x = nx;
     u.y = ny;
     return true;
@@ -2156,17 +2092,18 @@ export class RadiantRealmsEngine {
     x: number,
     y: number,
     myFaction: Faction,
-    maxRange: number
+    maxRange: number,
+    visibleOnly = false
   ): Unit | null {
     let best: Unit | null = null;
     let bestDist = maxRange;
     for (const u of this.units) {
-      if (u.faction !== myFaction) {
-        const d = Math.hypot(u.x - x, u.y - y);
-        if (d <= bestDist) {
-          bestDist = d;
-          best = u;
-        }
+      if (u.faction === myFaction) continue;
+      if (visibleOnly && !this.fog.isVisible(u.x, u.y)) continue;
+      const d = Math.hypot(u.x - x, u.y - y);
+      if (d <= bestDist) {
+        bestDist = d;
+        best = u;
       }
     }
     return best;
@@ -2176,17 +2113,19 @@ export class RadiantRealmsEngine {
     x: number,
     y: number,
     myFaction: Faction,
-    maxRange: number
+    maxRange: number,
+    mode: 'any' | 'visible' | 'discovered' = 'any'
   ): Building | null {
     let best: Building | null = null;
     let bestDist = maxRange;
     for (const b of this.buildings) {
-      if (b.faction !== myFaction) {
-        const d = Math.hypot(b.x - x, b.y - y);
-        if (d <= bestDist) {
-          bestDist = d;
-          best = b;
-        }
+      if (b.faction === myFaction) continue;
+      if (mode === 'visible' && !this.visibleBuildingIds.has(b.id)) continue;
+      if (mode === 'discovered' && !b.discovered) continue;
+      const d = Math.hypot(b.x - x, b.y - y) - Math.max(b.pw, b.ph) / 2;
+      if (d <= bestDist) {
+        bestDist = d;
+        best = b;
       }
     }
     return best;
@@ -2229,38 +2168,47 @@ export class RadiantRealmsEngine {
     });
   }
 
-  // === 45° TOP-DOWN 2.5D PIXEL ART RENDERER ===
+  // === TOP-DOWN, FRONT-FACING 2.5D PIXEL ART RENDERER ===
   public render(ctx: CanvasRenderingContext2D, viewW: number, viewH: number): void {
-    if (!this.atlas || !this.terrainCanvas) return;
+    if (!this.atlas || this.mapSize === 0) return;
+    const T = TILE_SIZE;
+    const CH = CHUNK_TILES;
 
     ctx.imageSmoothingEnabled = false;
-    ctx.fillStyle = PALETTE.ink;
+    ctx.fillStyle = '#000';
     ctx.fillRect(0, 0, viewW, viewH);
 
     ctx.save();
     ctx.scale(this.zoom, this.zoom);
-    ctx.translate(-Math.round(this.camX), -Math.round(this.camY));
+    const camX = Math.round(this.camX);
+    const camY = Math.round(this.camY);
+    ctx.translate(-camX, -camY);
+    const vw = viewW / this.zoom;
+    const vh = viewH / this.zoom;
+    const tx0 = Math.max(0, Math.floor(camX / T) - 1);
+    const ty0 = Math.max(0, Math.floor(camY / T) - 1);
+    const tx1 = Math.min(this.mapSize - 1, Math.floor((camX + vw) / T) + 1);
+    const ty1 = Math.min(this.mapSize - 1, Math.floor((camY + vh) / T) + 1);
 
-    // 1. Pre-baked crisp pixel terrain
-    ctx.drawImage(this.terrainCanvas, 0, 0);
+    // 1. Terrain chunks (baked lazily, only what is on screen)
+    for (let cy = Math.floor(ty0 / CH); cy <= Math.floor(ty1 / CH); cy++) {
+      for (let cx = Math.floor(tx0 / CH); cx <= Math.floor(tx1 / CH); cx++) {
+        ctx.drawImage(this.getChunk(cx, cy), cx * CH * T, cy * CH * T);
+      }
+    }
 
     // 2. Animated water shimmer ripples
     const shimmerPhase = Math.floor(this.timeElapsed * 3);
     ctx.fillStyle = PALETTE.waterBright;
-    for (let ty = 1; ty < MAP_H - 1; ty++) {
-      for (let tx = 1; tx < MAP_W - 1; tx++) {
+    for (let ty = ty0; ty <= ty1; ty++) {
+      for (let tx = tx0; tx <= tx1; tx++) {
         if (this.tiles[ty][tx] === 'water' && (tx + ty + shimmerPhase) % 5 === 0) {
-          ctx.fillRect(
-            tx * TILE_SIZE + 12,
-            ty * TILE_SIZE + 21,
-            PIXEL_SCALE * 3,
-            PIXEL_SCALE
-          );
+          ctx.fillRect(tx * T + 12, ty * T + 21, PIXEL_SCALE * 3, PIXEL_SCALE);
         }
       }
     }
 
-    // 3. Ground Effects (Solar Flare, Command Rings, Star Ascension Rings)
+    // 3. Ground effects
     for (const fx of this.groundEffects) {
       const t = 1 - fx.life / fx.maxLife;
       ctx.save();
@@ -2273,41 +2221,25 @@ export class RadiantRealmsEngine {
         ctx.strokeStyle = PALETTE.goldBright;
         ctx.lineWidth = 4;
         ctx.stroke();
-        // Vertical sunbeam pillar!
         ctx.fillStyle = 'rgba(255, 255, 255, 0.45)';
         ctx.fillRect(fx.x - 24 * (1 - t), fx.y - 260, 48 * (1 - t), 260);
       } else {
         ctx.strokeStyle = fx.color;
         ctx.lineWidth = 3;
         ctx.beginPath();
-        ctx.ellipse(
-          fx.x,
-          fx.y,
-          fx.radius * (0.4 + t * 0.7),
-          fx.radius * 0.65 * (0.4 + t * 0.7),
-          0,
-          0,
-          Math.PI * 2
-        );
+        ctx.ellipse(fx.x, fx.y, fx.radius * (0.4 + t * 0.7), fx.radius * 0.65 * (0.4 + t * 0.7), 0, 0, Math.PI * 2);
         ctx.stroke();
       }
       ctx.restore();
     }
 
-    // 4. Selection highlight rings under selected buildings / nodes
+    // 4. Selected building: hitbox outline (+ attack range)
     if (this.selectedBuildingId) {
       const sb = this.buildings.find((b) => b.id === this.selectedBuildingId);
-      if (sb) {
-        ctx.strokeStyle =
-          sb.faction === 'player' ? PALETTE.goldBright : PALETTE.crimsonBright;
+      if (sb && this.isBuildingSeen(sb)) {
+        ctx.strokeStyle = sb.faction === 'player' ? PALETTE.goldBright : PALETTE.crimsonBright;
         ctx.lineWidth = 3;
-        ctx.strokeRect(
-          sb.tx * TILE_SIZE + 2,
-          sb.ty * TILE_SIZE + 2,
-          sb.w * TILE_SIZE - 4,
-          sb.h * TILE_SIZE - 4
-        );
-        // Attack range preview if tower/keep
+        ctx.strokeRect(sb.x - sb.pw / 2 + 2, sb.y - sb.ph / 2 + 2, sb.pw - 4, sb.ph - 4);
         const def = BUILDING_DEFS[sb.kind];
         if (def.attackRange) {
           ctx.save();
@@ -2321,13 +2253,18 @@ export class RadiantRealmsEngine {
       }
     }
 
-    // 5. Collect Y-sorted 2.5D renderables (Resource Nodes + Buildings + Units)
+    // 5. Y-sorted renderables. Things in the fog are NOT drawn:
+    //    unexplored  -> nothing; explored-but-not-in-view -> only static scenery.
     type RenderItem = { sortY: number; draw: () => void };
     const renderList: RenderItem[] = [];
     const atlas = this.atlas;
+    const fog = this.fog;
+    const pad = 120;
+    const inView = (x: number, y: number) =>
+      x > camX - pad && x < camX + vw + pad && y > camY - pad && y < camY + vh + pad + 100;
 
-    // Resource Nodes
     for (const n of this.nodes) {
+      if (!inView(n.x, n.y) || !fog.isExplored(n.x, n.y)) continue;
       renderList.push({
         sortY: n.y + 12,
         draw: () => {
@@ -2335,15 +2272,11 @@ export class RadiantRealmsEngine {
           const spr = variants[n.variant % variants.length];
           const sw = spr.width * PIXEL_SCALE;
           const sh = spr.height * PIXEL_SCALE;
-          const shakeX =
-            n.shakeTimer > 0 ? Math.sin(this.timeElapsed * 55) * 3 : 0;
-
-          // Oval dark pixel shadow
+          const shakeX = n.shakeTimer > 0 ? Math.sin(this.timeElapsed * 55) * 3 : 0;
           ctx.fillStyle = PALETTE.shadow;
           ctx.beginPath();
           ctx.ellipse(n.x, n.y + 12, sw * 0.34, 9, 0, 0, Math.PI * 2);
           ctx.fill();
-
           if (this.selectedNodeId === n.id) {
             ctx.strokeStyle = PALETTE.goldBright;
             ctx.lineWidth = 3;
@@ -2351,20 +2284,8 @@ export class RadiantRealmsEngine {
             ctx.ellipse(n.x, n.y + 10, 22, 13, 0, 0, Math.PI * 2);
             ctx.stroke();
           }
-
-          ctx.drawImage(
-            spr,
-            Math.round(n.x - sw / 2 + shakeX),
-            Math.round(n.y + 16 - sh),
-            sw,
-            sh
-          );
-
-          // Gold crystal sparkle
-          if (
-            n.kind === 'gold' &&
-            Math.floor(this.timeElapsed * 4 + n.tx) % 5 === 0
-          ) {
+          ctx.drawImage(spr, Math.round(n.x - sw / 2 + shakeX), Math.round(n.y + 16 - sh), sw, sh);
+          if (n.kind === 'gold' && Math.floor(this.timeElapsed * 4 + n.tx) % 5 === 0) {
             ctx.fillStyle = PALETTE.white;
             ctx.fillRect(n.x - 3, n.y - 18, PIXEL_SCALE * 2, PIXEL_SCALE * 2);
           }
@@ -2372,9 +2293,9 @@ export class RadiantRealmsEngine {
       });
     }
 
-    // Buildings
     for (const b of this.buildings) {
-      const footBottom = (b.ty + b.h) * TILE_SIZE;
+      if (!this.isBuildingSeen(b) || !inView(b.x, b.y)) continue;
+      const footBottom = b.y + b.ph / 2;
       renderList.push({
         sortY: footBottom - 4,
         draw: () => {
@@ -2384,88 +2305,54 @@ export class RadiantRealmsEngine {
               : !b.constructed
               ? atlas.scaffolding
               : atlas.buildings[b.kind];
-          const sw = spr.width * PIXEL_SCALE;
-          const sh = spr.height * PIXEL_SCALE;
+          // Scaffolding is fitted to the building's hitbox (a 1-tile wall != a tower)
+          const fit = !b.constructed
+            ? Math.max(0.5, Math.min(1.5, (b.pw + 14) / (spr.width * PIXEL_SCALE)))
+            : 1;
+          const sw = Math.round(spr.width * PIXEL_SCALE * fit);
+          const sh = Math.round(spr.height * PIXEL_SCALE * fit);
 
-          // Ground shadow
           ctx.fillStyle = PALETTE.shadow;
-          ctx.fillRect(
-            b.tx * TILE_SIZE + 4,
-            footBottom - 14,
-            b.w * TILE_SIZE - 8,
-            16
-          );
+          ctx.fillRect(b.x - b.pw / 2 + 4, footBottom - 14, b.pw - 8, 16);
 
           ctx.save();
-          if (b.flashTimer > 0) {
-            ctx.filter = 'brightness(1.75)';
-          }
-          ctx.drawImage(
-            spr,
-            Math.round(b.x - sw / 2),
-            Math.round(footBottom - sh),
-            sw,
-            sh
-          );
+          if (b.flashTimer > 0) ctx.filter = 'brightness(1.75)';
+          ctx.drawImage(spr, Math.round(b.x - sw / 2), Math.round(footBottom - sh), sw, sh);
           ctx.restore();
 
-          // Live rotating pixel Windmill Sails!
           if (b.kind === 'windmill' && b.constructed) {
-            const bladeIdx = Math.floor(this.timeElapsed * 5) % 4;
-            const bladeSpr = atlas.windmillBlades[bladeIdx];
+            const bladeSpr = atlas.windmillBlades[Math.floor(this.timeElapsed * 5) % 4];
             const bw = bladeSpr.width * PIXEL_SCALE;
             const bh = bladeSpr.height * PIXEL_SCALE;
-            ctx.drawImage(
-              bladeSpr,
-              Math.round(b.x - bw / 2),
-              Math.round(footBottom - sh - 6),
-              bw,
-              bh
-            );
+            ctx.drawImage(bladeSpr, Math.round(b.x - bw / 2), Math.round(footBottom - sh - 6), bw, bh);
           }
 
-          // Construction progress or HP bar
           if (!b.constructed) {
-            this.drawPixelBar(
-              ctx,
-              b.x - 30,
-              footBottom - sh - 12,
-              60,
-              7,
-              b.buildProgress,
-              PALETTE.goldBright
-            );
+            this.drawPixelBar(ctx, b.x - 30, footBottom - sh - 12, 60, 7, b.buildProgress, PALETTE.goldBright);
           } else if (b.hp < b.maxHp || b.faction === 'enemy') {
+            const bw = Math.min(64, Math.max(34, b.pw));
             this.drawPixelBar(
               ctx,
-              b.x - 32,
+              b.x - bw / 2,
               footBottom - sh - 10,
-              64,
+              bw,
               7,
               b.hp / b.maxHp,
               b.faction === 'player' ? PALETTE.grassBright : PALETTE.crimsonBright
             );
           }
 
-          // Active training bar on player military/keep buildings
           if (b.constructed && b.queue.length > 0) {
             const q = b.queue[0];
-            this.drawPixelBar(
-              ctx,
-              b.x - 26,
-              footBottom - 4,
-              52,
-              5,
-              q.progress / q.duration,
-              PALETTE.cyanGlow
-            );
+            this.drawPixelBar(ctx, b.x - 26, footBottom - 4, 52, 5, q.progress / q.duration, PALETTE.cyanGlow);
           }
         },
       });
     }
 
-    // Units
     for (const u of this.units) {
+      if (!inView(u.x, u.y)) continue;
+      if (u.faction === 'enemy' && !fog.isVisible(u.x, u.y)) continue;
       renderList.push({
         sortY: u.y,
         draw: () => {
@@ -2473,55 +2360,32 @@ export class RadiantRealmsEngine {
             u.state === 'move' ||
             u.state === 'return_cargo' ||
             (u.state === 'gather' && u.gatherTimer < 0.2);
-          const frame: 0 | 1 =
-            isMoving && Math.floor(u.animTime) % 2 === 1 ? 1 : 0;
-          const frames =
-            u.facing >= 0 ? atlas.unitsRight[u.kind] : atlas.unitsLeft[u.kind];
+          const frame: 0 | 1 = isMoving && Math.floor(u.animTime) % 2 === 1 ? 1 : 0;
+          const frames = u.facing >= 0 ? atlas.unitsRight[u.kind] : atlas.unitsLeft[u.kind];
           const spr = frames[frame];
 
-          const starScale = u.stars === 3 ? 1.24 : u.stars === 2 ? 1.12 : 1;
-          const sw = Math.round(spr.width * PIXEL_SCALE * starScale);
-          const sh = Math.round(spr.height * PIXEL_SCALE * starScale);
+          const scale = u.kind === 'dread_warlord' ? 1.25 : 1;
+          const sw = Math.round(spr.width * PIXEL_SCALE * scale);
+          const sh = Math.round(spr.height * PIXEL_SCALE * scale);
 
-          // Ground shadow
           ctx.fillStyle = PALETTE.shadow;
           ctx.beginPath();
-          ctx.ellipse(u.x, u.y + 3, 12 * starScale, 6, 0, 0, Math.PI * 2);
+          ctx.ellipse(u.x, u.y + 3, 12 * scale, 6, 0, 0, Math.PI * 2);
           ctx.fill();
 
-          // Champion 2★ / 3★ golden ground aura
-          if (u.stars >= 2) {
-            ctx.strokeStyle =
-              u.stars === 3 ? PALETTE.cyanGlow : PALETTE.goldBright;
-            ctx.lineWidth = 2;
-            ctx.beginPath();
-            ctx.ellipse(u.x, u.y + 2, 15 * starScale, 8, 0, 0, Math.PI * 2);
-            ctx.stroke();
-          }
-
-          // Selected unit crisp green/gold ring
           if (this.selectedUnitIds.has(u.id)) {
             ctx.strokeStyle = PALETTE.grassBright;
             ctx.lineWidth = 3;
             ctx.beginPath();
-            ctx.ellipse(u.x, u.y + 2, 16 * starScale, 9, 0, 0, Math.PI * 2);
+            ctx.ellipse(u.x, u.y + 2, 16 * scale, 9, 0, 0, Math.PI * 2);
             ctx.stroke();
           }
 
           ctx.save();
-          if (u.flashTimer > 0) {
-            ctx.filter = 'brightness(1.85)';
-          }
-          ctx.drawImage(
-            spr,
-            Math.round(u.x - sw / 2),
-            Math.round(u.y + 6 - sh),
-            sw,
-            sh
-          );
+          if (u.flashTimer > 0) ctx.filter = 'brightness(1.85)';
+          ctx.drawImage(spr, Math.round(u.x - sw / 2), Math.round(u.y + 6 - sh), sw, sh);
           ctx.restore();
 
-          // Visible resource bundle carried by Serfs!
           if (u.kind === 'serf' && u.carryType) {
             const bundleCol =
               u.carryType === 'wood'
@@ -2537,19 +2401,6 @@ export class RadiantRealmsEngine {
             ctx.fillRect(Math.round(u.x - 4), Math.round(u.y - sh + 4), 8, 5);
           }
 
-          // Star Ascension ★ badges above 2★/3★ units!
-          if (u.stars >= 2) {
-            ctx.font = 'bold 11px Silkscreen, monospace';
-            ctx.textAlign = 'center';
-            ctx.fillStyle = PALETTE.ink;
-            const starsTxt = u.stars === 3 ? '★★★' : '★★';
-            ctx.fillText(starsTxt, Math.round(u.x) + 1, Math.round(u.y - sh - 6) + 1);
-            ctx.fillStyle =
-              u.stars === 3 ? PALETTE.cyanGlow : PALETTE.goldBright;
-            ctx.fillText(starsTxt, Math.round(u.x), Math.round(u.y - sh - 6));
-          }
-
-          // Health bar when injured or selected or boss
           if (
             u.hp < u.maxHp ||
             this.selectedUnitIds.has(u.id) ||
@@ -2572,18 +2423,15 @@ export class RadiantRealmsEngine {
     }
 
     renderList.sort((a, b) => a.sortY - b.sortY);
-    for (const item of renderList) {
-      item.draw();
-    }
+    for (const item of renderList) item.draw();
 
-    // 6. Ballistic Projectiles (Arrows, Sun Orbs, Tower Bolts)
+    // 6. Projectiles (only if we can see them)
     for (const p of this.projectiles) {
+      if (!fog.isVisible(p.x, p.y)) continue;
       const arc = Math.sin(p.progress * Math.PI) * p.arcHeight;
       const drawY = p.y - arc;
-      // Ground shadow under projectile
       ctx.fillStyle = PALETTE.shadow;
       ctx.fillRect(Math.round(p.x - 3), Math.round(p.y), 6, 3);
-
       ctx.fillStyle = PALETTE.ink;
       ctx.fillRect(Math.round(p.x - 5), Math.round(drawY - 5), 10, 10);
       ctx.fillStyle =
@@ -2597,69 +2445,68 @@ export class RadiantRealmsEngine {
       ctx.fillRect(Math.round(p.x - 3), Math.round(drawY - 3), 6, 6);
     }
 
-    // 7. Pixel Particles
+    // 7. Particles
     for (const pt of this.particles) {
+      if (!fog.isVisible(pt.x, pt.y)) continue;
       ctx.fillStyle = PALETTE.ink;
-      ctx.fillRect(
-        Math.round(pt.x - 1),
-        Math.round(pt.y - pt.z - 1),
-        pt.size + 2,
-        pt.size + 2
-      );
+      ctx.fillRect(Math.round(pt.x - 1), Math.round(pt.y - pt.z - 1), pt.size + 2, pt.size + 2);
       ctx.fillStyle = pt.color;
-      ctx.fillRect(
-        Math.round(pt.x),
-        Math.round(pt.y - pt.z),
-        pt.size,
-        pt.size
-      );
+      ctx.fillRect(Math.round(pt.x), Math.round(pt.y - pt.z), pt.size, pt.size);
     }
 
-    // 8. Building Placement Ghost Preview
-    if (this.placingBuilding) {
-      const def = BUILDING_DEFS[this.placingBuilding];
-      const gx = Math.floor(this.hoverWorldX / TILE_SIZE);
-      const gy = Math.floor(this.hoverWorldY / TILE_SIZE);
-      const valid =
-        this.canPlaceBuildingAt(this.placingBuilding, gx, gy) &&
-        this.canAfford(def.cost);
-      const spr = atlas.buildings[this.placingBuilding];
-      const sw = spr.width * PIXEL_SCALE;
-      const sh = spr.height * PIXEL_SCALE;
-      const footBottom = (gy + def.footprintH) * TILE_SIZE;
-      const cx = (gx + def.footprintW / 2) * TILE_SIZE;
-
-      ctx.fillStyle = valid
-        ? 'rgba(99, 199, 77, 0.35)'
-        : 'rgba(240, 79, 88, 0.42)';
-      ctx.fillRect(
-        gx * TILE_SIZE,
-        gy * TILE_SIZE,
-        def.footprintW * TILE_SIZE,
-        def.footprintH * TILE_SIZE
-      );
-      ctx.strokeStyle = valid ? PALETTE.grassBright : PALETTE.crimsonBright;
-      ctx.lineWidth = 3;
-      ctx.strokeRect(
-        gx * TILE_SIZE,
-        gy * TILE_SIZE,
-        def.footprintW * TILE_SIZE,
-        def.footprintH * TILE_SIZE
-      );
-
+    // 8. FOG OF WAR — pass 1 grays out remembered terrain, pass 2 darkens it
+    //    (and blacks out everything never seen). Drawn 1px-per-tile & smoothed.
+    {
+      const sw = tx1 - tx0 + 1;
+      const sh = ty1 - ty0 + 1;
       ctx.save();
-      ctx.globalAlpha = 0.78;
-      ctx.drawImage(
-        spr,
-        Math.round(cx - sw / 2),
-        Math.round(footBottom - sh),
-        sw,
-        sh
-      );
+      ctx.imageSmoothingEnabled = true;
+      ctx.imageSmoothingQuality = 'low';
+      ctx.globalCompositeOperation = 'saturation';
+      ctx.drawImage(fog.grayCanvas, tx0, ty0, sw, sh, tx0 * T, ty0 * T, sw * T, sh * T);
+      ctx.globalCompositeOperation = 'source-over';
+      ctx.drawImage(fog.darkCanvas, tx0, ty0, sw, sh, tx0 * T, ty0 * T, sw * T, sh * T);
       ctx.restore();
     }
 
-    // 9. Solar Flare AoE Targeting Reticle
+    // 9. The world is a circle: everything outside it is pure black
+    ctx.fillStyle = '#000';
+    ctx.beginPath();
+    ctx.rect(camX - 40, camY - 40, vw + 80, vh + 80);
+    ctx.arc(this.worldCx, this.worldCy, this.worldR, 0, Math.PI * 2, true);
+    ctx.fill('evenodd');
+    ctx.strokeStyle = PALETTE.ink;
+    ctx.lineWidth = 8;
+    ctx.beginPath();
+    ctx.arc(this.worldCx, this.worldCy, this.worldR, 0, Math.PI * 2);
+    ctx.stroke();
+
+    // 10. Building placement ghost — free-form, centred on the cursor
+    if (this.placingBuilding) {
+      const def = BUILDING_DEFS[this.placingBuilding];
+      const gx = this.hoverWorldX;
+      const gy = this.hoverWorldY;
+      const valid = this.canPlaceBuildingAt(this.placingBuilding, gx, gy) && this.canAfford(def.cost);
+      const spr = atlas.buildings[this.placingBuilding];
+      const sw = spr.width * PIXEL_SCALE;
+      const sh = spr.height * PIXEL_SCALE;
+      const pw = def.footprintW * T;
+      const ph = def.footprintH * T;
+      const footBottom = gy + ph / 2;
+
+      ctx.fillStyle = valid ? 'rgba(99, 199, 77, 0.35)' : 'rgba(240, 79, 88, 0.42)';
+      ctx.fillRect(gx - pw / 2, gy - ph / 2, pw, ph);
+      ctx.strokeStyle = valid ? PALETTE.grassBright : PALETTE.crimsonBright;
+      ctx.lineWidth = 3;
+      ctx.strokeRect(gx - pw / 2, gy - ph / 2, pw, ph);
+
+      ctx.save();
+      ctx.globalAlpha = 0.78;
+      ctx.drawImage(spr, Math.round(gx - sw / 2), Math.round(footBottom - sh), sw, sh);
+      ctx.restore();
+    }
+
+    // 11. Solar Flare targeting reticle
     if (this.targetingSolarFlare) {
       ctx.save();
       ctx.fillStyle = 'rgba(254, 231, 97, 0.2)';
@@ -2672,17 +2519,18 @@ export class RadiantRealmsEngine {
       ctx.restore();
     }
 
-    // 10. Floating Resource / Damage Numbers
+    // 12. Floating numbers
     ctx.font = 'bold 12px Silkscreen, monospace';
     ctx.textAlign = 'center';
     for (const ft of this.floatingTexts) {
+      if (!fog.isVisible(ft.x, ft.y + 20)) continue;
       ctx.fillStyle = PALETTE.ink;
       ctx.fillText(ft.text, Math.round(ft.x) + 2, Math.round(ft.y) + 2);
       ctx.fillStyle = ft.color;
       ctx.fillText(ft.text, Math.round(ft.x), Math.round(ft.y));
     }
 
-    // 11. Drag Selection Box
+    // 13. Drag selection box
     if (this.dragBox) {
       const bx = Math.min(this.dragBox.startX, this.dragBox.endX);
       const by = Math.min(this.dragBox.startY, this.dragBox.endY);
@@ -2720,6 +2568,7 @@ export class RadiantRealmsEngine {
     }
   }
 
+  /** Circular minimap that honours the fog of war. */
   public renderMinimap(
     ctx: CanvasRenderingContext2D,
     mmW: number,
@@ -2727,51 +2576,61 @@ export class RadiantRealmsEngine {
     viewW: number,
     viewH: number
   ): void {
-    if (!this.terrainCanvas) return;
+    if (!this.miniBase || this.mapSize === 0) return;
+    const worldPx = this.mapSize * TILE_SIZE;
+    const sx = mmW / worldPx;
+    const sy = mmH / worldPx;
+
+    ctx.clearRect(0, 0, mmW, mmH);
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(mmW / 2, mmH / 2, mmW / 2 - 1, 0, Math.PI * 2);
+    ctx.clip();
+    ctx.fillStyle = '#000';
+    ctx.fillRect(0, 0, mmW, mmH);
     ctx.imageSmoothingEnabled = false;
-    ctx.drawImage(this.terrainCanvas, 0, 0, mmW, mmH);
+    ctx.drawImage(this.miniBase, 0, 0, mmW, mmH);
+    ctx.imageSmoothingEnabled = true;
+    ctx.drawImage(this.fog.darkCanvas, 0, 0, mmW, mmH);
+    ctx.imageSmoothingEnabled = false;
 
-    const sx = mmW / (MAP_W * TILE_SIZE);
-    const sy = mmH / (MAP_H * TILE_SIZE);
-
-    // Resource dots
     for (const n of this.nodes) {
-      ctx.fillStyle =
-        n.resource === 'gold'
-          ? PALETTE.goldBright
-          : n.resource === 'stone'
-          ? PALETTE.stoneLight
-          : '#2d6e35';
+      if (!this.fog.isExplored(n.x, n.y)) continue;
+      if (n.resource !== 'gold' && n.resource !== 'stone') continue;
+      ctx.fillStyle = n.resource === 'gold' ? PALETTE.goldBright : PALETTE.stoneLight;
       ctx.fillRect(Math.round(n.x * sx) - 1, Math.round(n.y * sy) - 1, 2, 2);
     }
-
-    // Buildings
     for (const b of this.buildings) {
-      ctx.fillStyle =
-        b.faction === 'player' ? PALETTE.royalBright : PALETTE.crimsonBright;
+      if (!this.isBuildingSeen(b)) continue;
+      ctx.fillStyle = b.faction === 'player' ? PALETTE.royalBright : PALETTE.crimsonBright;
       ctx.fillRect(
-        Math.round(b.tx * TILE_SIZE * sx) - 1,
-        Math.round(b.ty * TILE_SIZE * sy) - 1,
-        Math.max(4, Math.round(b.w * TILE_SIZE * sx)),
-        Math.max(4, Math.round(b.h * TILE_SIZE * sy))
+        Math.round((b.x - b.pw / 2) * sx) - 1,
+        Math.round((b.y - b.ph / 2) * sy) - 1,
+        Math.max(3, Math.round(b.pw * sx)),
+        Math.max(3, Math.round(b.ph * sy))
       );
     }
-
-    // Units
     for (const u of this.units) {
-      ctx.fillStyle =
-        u.faction === 'player' ? PALETTE.goldBright : '#ff3b4e';
-      ctx.fillRect(Math.round(u.x * sx) - 1, Math.round(u.y * sy) - 1, 3, 3);
+      if (u.faction === 'enemy' && !this.fog.isVisible(u.x, u.y)) continue;
+      ctx.fillStyle = u.faction === 'player' ? PALETTE.goldBright : '#ff3b4e';
+      ctx.fillRect(Math.round(u.x * sx) - 1, Math.round(u.y * sy) - 1, 2, 2);
     }
 
-    // Camera viewport rectangle
-    const vx = this.camX * sx;
-    const vy = this.camY * sy;
-    const vw = (viewW / this.zoom) * sx;
-    const vh = (viewH / this.zoom) * sy;
     ctx.strokeStyle = PALETTE.white;
     ctx.lineWidth = 1.5;
-    ctx.strokeRect(vx, vy, vw, vh);
+    ctx.strokeRect(
+      this.camX * sx,
+      this.camY * sy,
+      (viewW / this.zoom) * sx,
+      (viewH / this.zoom) * sy
+    );
+    ctx.restore();
+
+    ctx.strokeStyle = PALETTE.ink;
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.arc(mmW / 2, mmH / 2, mmW / 2 - 1.5, 0, Math.PI * 2);
+    ctx.stroke();
   }
 
   public emitSnapshot(): void {
@@ -2822,14 +2681,9 @@ export class RadiantRealmsEngine {
       unlockedTechs: Array.from(this.unlockedTechs),
       activeRelics: [...this.activeRelics],
       pendingRelicChoices: this.pendingRelicChoices,
-      spinCost: this.spinCost,
-      freeSpins: this.freeSpins,
-      totalSpins: this.totalSpins,
       waveNumber: this.waveNumber,
       waveTimer: Math.max(0, Math.ceil(this.waveTimer)),
-      enemyBuildingsRemaining: this.buildings.filter(
-        (b) => b.faction === 'enemy'
-      ).length,
+      enemyBuildingsRemaining: this.buildings.filter((b) => b.faction === 'enemy').length,
       heroAlive: Boolean(warden),
       heroReviveTimer: Math.ceil(this.heroReviveTimer),
       heroAbilityReadyIn: warden ? Math.ceil(warden.abilityCooldown) : 0,
@@ -2840,7 +2694,10 @@ export class RadiantRealmsEngine {
       targetingSolarFlare: this.targetingSolarFlare,
       commandMode: this.commandMode,
       armyStance: this.armyStance,
-      canAscendCount: this.getAscendableGroupCount(),
+      kills: this.kills,
+      campsRazed: this.campsRazed,
+      exploredPct: this.fog ? this.fog.exploredPct : 0,
+      worldRadiusTiles: this.worldRadiusTiles,
       eventBanner: this.eventBanner
         ? { text: this.eventBanner.text, tone: this.eventBanner.tone }
         : null,

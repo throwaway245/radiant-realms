@@ -10,14 +10,7 @@ import {
 } from 'lucide-react';
 import React, { useState } from 'react';
 import { RadiantRealmsEngine } from '../game/engine';
-import {
-  BUILDING_DEFS,
-  MAP_H,
-  MAP_W,
-  TECH_DEFS,
-  TILE_SIZE,
-  UNIT_DEFS,
-} from '../game/realms';
+import { BUILDING_DEFS, TECH_DEFS, TILE_SIZE, UNIT_DEFS } from '../game/realms';
 import { SpriteAtlas } from '../game/sprites';
 import {
   ArmyStance,
@@ -55,6 +48,7 @@ const BUILDABLE_LIST: PlayerBuildingKind[] = [
   'watchtower',
   'blacksmith',
   'sun_sanctum',
+  'stone_wall',
 ];
 
 function CostBadges({
@@ -135,16 +129,10 @@ export function BottomCommandHud({
     const rect = canvas.getBoundingClientRect();
     const rx = (e.clientX - rect.left) / rect.width;
     const ry = (e.clientY - rect.top) / rect.height;
-    const worldX = rx * MAP_W * TILE_SIZE;
-    const worldY = ry * MAP_H * TILE_SIZE;
-    engine.camX = Math.max(
-      0,
-      Math.min(MAP_W * TILE_SIZE - 400, worldX - window.innerWidth / (2 * engine.zoom))
-    );
-    engine.camY = Math.max(
-      0,
-      Math.min(MAP_H * TILE_SIZE - 300, worldY - window.innerHeight / (2 * engine.zoom))
-    );
+    const worldPx = engine.mapSize * TILE_SIZE;
+    engine.camX = rx * worldPx - window.innerWidth / (2 * engine.zoom);
+    engine.camY = ry * worldPx - window.innerHeight / (2 * engine.zoom);
+    engine.clampCamera(window.innerWidth, window.innerHeight);
   };
 
   // Determine trainable units for selected player building
@@ -168,13 +156,13 @@ export function BottomCommandHud({
         <div className="relative">
           <canvas
             ref={minimapRef}
-            width={168}
-            height={124}
+            width={150}
+            height={150}
             onMouseDown={handleMinimapJump}
             onMouseMove={(e) => {
               if (e.buttons === 1) handleMinimapJump(e);
             }}
-            className="block border-2 border-[#181425] cursor-crosshair pixelated bg-[#181425]"
+            className="block cursor-crosshair pixelated"
           />
           <button
             onClick={onCenterKeep}
@@ -279,13 +267,13 @@ export function BottomCommandHud({
                     ? 'bg-[#e43b44] text-white'
                     : 'bg-[#3a4466] text-slate-100'
                 }`}
-                title="Attack-Move (Hotkey: A, then click ground — or Right-Click directly!)"
+                title="Attack-Move (Hotkey: X, then click ground — or Right-Click to simply move)"
               >
                 <Crosshair className="w-3.5 h-3.5" />
                 <span>
                   {snap.commandMode === 'attack'
                     ? 'Click Map to Attack!'
-                    : 'Attack-Move (A)'}
+                    : 'Attack-Move (X)'}
                 </span>
               </button>
             )}
@@ -483,8 +471,8 @@ export function BottomCommandHud({
                         alt={u.kind}
                         className="w-5 h-5 pixelated"
                       />
-                      <span className="text-[10px] font-bold text-[#fee761]">
-                        {'★'.repeat(u.stars)}
+                      <span className="text-[10px] font-bold text-[#99e550]">
+                        {Math.round((u.hp / u.maxHp) * 100)}%
                       </span>
                     </div>
                   ))}

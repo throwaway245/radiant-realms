@@ -43,3 +43,7 @@ The game is viewed from the top down (viewed from the front; orthogonal projecti
 To make this clear: its not isometric, its top down, front facing, as can be seen in the game Arc Lands.
 
 Slotbound has a similar and also quite charming art style, although there are differences, mainly that the Slotbound sprites do not have the thick outline.
+
+# UI
+
+The game window is designed to be 16x9 aspect ratio. Both taller and wider aspect ratios are allowed and supported by both the 2D camera and the UI but it has to be made sure that a player does not gain any unfair advantage from that during play: e.g. it should not be the case that the player can see more of the world at once due to a different aspect ratio.

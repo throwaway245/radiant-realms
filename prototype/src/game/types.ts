@@ -17,7 +17,8 @@ export type TileType =
   | 'sand'
   | 'water'
   | 'cliff'
-  | 'corrupted';
+  | 'corrupted'
+  | 'void'; // outside the circular world (rendered black)
 
 export type ResourceNodeKind = 'tree' | 'oak' | 'stone' | 'gold' | 'berry';
 
@@ -45,7 +46,8 @@ export type PlayerBuildingKind =
   | 'archery_range'
   | 'watchtower'
   | 'blacksmith'
-  | 'sun_sanctum';
+  | 'sun_sanctum'
+  | 'stone_wall';
 
 export type EnemyBuildingKind =
   | 'enemy_stronghold'
@@ -83,12 +85,13 @@ export interface Building {
   id: string;
   kind: BuildingKind;
   faction: Faction;
-  tx: number; // top-left tile x
-  ty: number; // top-left tile y
-  w: number; // tile width
-  h: number; // tile height
-  x: number; // center world x
-  y: number; // center world y
+  w: number; // footprint width in tiles
+  h: number; // footprint height in tiles
+  pw: number; // hitbox width in world px
+  ph: number; // hitbox height in world px
+  x: number; // hitbox centre, world px (continuous – never grid snapped)
+  y: number;
+  discovered: boolean; // has ever been seen through the fog
   hp: number;
   maxHp: number;
   constructed: boolean;
@@ -153,11 +156,18 @@ export interface Unit {
   vy: number;
   hp: number;
   maxHp: number;
-  stars: 1 | 2 | 3; // Slotbound Star Ascension rank!
   facing: -1 | 1;
   animTime: number;
   attackTimer: number;
   flashTimer: number;
+
+  // Navigation
+  path: { x: number; y: number }[] | null;
+  pathIdx: number;
+  pathGoalX: number;
+  pathGoalY: number;
+  repathTimer: number;
+  stuckTimer: number;
 
   // Orders & AI
   state: 'idle' | 'move' | 'gather' | 'return_cargo' | 'build' | 'attack';
@@ -226,7 +236,7 @@ export interface FloatingText {
 
 export interface GroundEffect {
   id: string;
-  kind: 'solar_flare' | 'move_ring' | 'attack_ring' | 'ascend_ring';
+  kind: 'solar_flare' | 'move_ring' | 'attack_ring';
   x: number;
   y: number;
   radius: number;
@@ -243,7 +253,8 @@ export type TechId =
   | 'sanctum_blueprint'
   | 'tempered_blades'
   | 'plate_armor'
-  | 'forester_axes';
+  | 'forester_axes'
+  | 'prismatic_rites';
 
 export interface TechDef {
   id: TechId;
@@ -255,30 +266,12 @@ export interface TechDef {
   iconSymbol: string;
 }
 
-export type SlotSymbol =
-  | 'spear'
-  | 'sword'
-  | 'bow'
-  | 'sun'
-  | 'serf'
-  | 'gold'
-  | 'star'
-  | 'prism';
-
-export interface SlotPaylineMatch {
-  lineIndex: number;
-  cells: [number, number, number]; // indices 0..8
-  symbol: SlotSymbol;
-  rewardText: string;
-}
-
 export interface RelicCoreDef {
   id: string;
   name: string;
   rarity: 'common' | 'rare' | 'radiant';
   description: string;
   accentColor: string;
-  symbolBoost?: SlotSymbol;
 }
 
 export interface CampaignRealmConfig {
@@ -293,6 +286,7 @@ export interface CampaignRealmConfig {
   totalJudgementWaves: number;
   unlockDescription: string;
   startingTechs: TechId[];
+  worldRadius: number; // radius of the circular world, in tiles
   seed: number;
 }
 
@@ -314,9 +308,6 @@ export interface GameSnapshot {
   unlockedTechs: TechId[];
   activeRelics: string[];
   pendingRelicChoices: RelicCoreDef[] | null;
-  spinCost: number;
-  freeSpins: number;
-  totalSpins: number;
   waveNumber: number;
   waveTimer: number;
   enemyBuildingsRemaining: number;
@@ -330,6 +321,9 @@ export interface GameSnapshot {
   targetingSolarFlare: boolean;
   commandMode: 'normal' | 'move' | 'attack';
   armyStance: ArmyStance;
-  canAscendCount: number;
+  kills: number;
+  campsRazed: number;
+  exploredPct: number;
+  worldRadiusTiles: number;
   eventBanner: { text: string; tone: 'info' | 'warning' | 'gold' } | null;
 }

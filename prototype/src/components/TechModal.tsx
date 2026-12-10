@@ -56,7 +56,7 @@ export function TechModal({
               <p className="text-xs text-slate-300">
                 {snap.keepTier >= 2
                   ? 'Citadel Tier II achieved! All high-tier arcane blueprints are available.'
-                  : 'Upgrade to Citadel Tier II (+600 HP, +6 Pop, +1 Free Spin) to unlock the Sun Sanctum!'}
+                  : 'Upgrade to Citadel Tier II (+600 HP, +6 Pop, wider vision) to unlock the Sun Sanctum!'}
               </p>
             </div>
           </div>
