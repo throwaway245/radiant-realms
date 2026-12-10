@@ -97,7 +97,7 @@ void Engine::startRealm(int id){
   else{homeX_=width_*TileSize/2.0;homeY_=height_*TileSize/2.0;}
   generateWorld();
   const double cx=homeX_,cy=homeY_;
-  addBuilding(BuildingKind::Keep,Faction::Player,cx,cy);keepId_=buildings_.back().id;
+  addBuilding(BuildingKind::Keep,Faction::Player,cx,cy);keepId_=buildings_.back().id;selectedBuildingId_=keepId_;
   if(id==1){
     addBuilding(BuildingKind::Cottage,Faction::Player,cx-4.25*TileSize,cy-.85*TileSize);
     addBuilding(BuildingKind::Cottage,Faction::Player,cx-4.85*TileSize,cy+2.13*TileSize);

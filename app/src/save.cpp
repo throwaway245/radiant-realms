@@ -66,6 +66,7 @@ bool Engine::load(const std::string& path) {
   projectiles_.clear();
   for(size_t i=0;i<count;++i){Projectile p;int faction,kind;if(!(in>>p.targetId>>p.sourceId>>faction>>kind>>p.x>>p.y>>p.targetX>>p.targetY>>p.speed>>p.damage>>p.splash)||(version>=10&&!(in>>p.heal)))return false;p.faction=static_cast<Faction>(std::clamp(faction,0,1));p.kind=static_cast<UnitKind>(std::clamp(kind,0,10));projectiles_.push_back(p);}
   for(auto&u:units_){auto blocked=[&](double x,double y){if(!walkable(x,y))return true;for(const auto&b:buildings_)if(std::abs(x-b.x)<b.width*TileSize*.5+7&&std::abs(y-b.y)<b.height*TileSize*.5+7)return true;return false;};if(!blocked(u.x,u.y))continue;const int ux=static_cast<int>(u.x/TileSize),uy=static_cast<int>(u.y/TileSize);double best=1e30,bx=u.x,by=u.y;for(int radius=1;radius<=18&&best==1e30;++radius)for(int dy=-radius;dy<=radius;++dy)for(int dx=-radius;dx<=radius;++dx)if(std::max(std::abs(dx),std::abs(dy))==radius){const int tx=ux+dx,ty=uy+dy;if(tx<=0||ty<=0||tx>=width_-1||ty>=height_-1)continue;const double x=(tx+.5)*TileSize,y=(ty+.5)*TileSize;if(!blocked(x,y)){const double d=std::hypot(u.x-x,u.y-y);if(d<best){best=d;bx=x;by=y;}}}if(best<1e30){u.x=bx;u.y=by;u.path.clear();u.pathIndex=0;}}
+  selectedBuildingId_=keepId_;
   updateFog();return true;
 }
 } // namespace radiant
