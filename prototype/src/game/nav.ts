@@ -41,11 +41,15 @@ export class NavGrid {
     this.parent = new Int32Array(n);
     this.seen = new Int32Array(n);
     this.closed = new Int32Array(n);
+    this.updateTerrain(terrainBlockedAt);
+  }
+
+  /** Recalculate static walkability when frozen water thaws or freezes. */
+  updateTerrain(terrainBlockedAt: (x: number, y: number) => boolean): void {
     for (let cy = 0; cy < this.rows; cy++) {
       for (let cx = 0; cx < this.cols; cx++) {
         const x = (cx + 0.5) * NAV_CELL;
         const y = (cy + 0.5) * NAV_CELL;
-        // A cell is blocked when its centre or any corner-ish sample is blocked.
         const bad =
           terrainBlockedAt(x, y) ||
           terrainBlockedAt(x - 9, y - 9) ||
@@ -81,9 +85,9 @@ export class NavGrid {
     return this.blocked[cy * this.cols + cx] === 1;
   }
 
-  nearestWalkable(x: number, y: number): Pt | null {
+  nearestWalkable(x: number, y: number, maxRadius = 5): Pt | null {
     if (!this.isBlocked(x, y)) return { x, y };
-    const index = this.nearestFree(Math.floor(x / NAV_CELL), Math.floor(y / NAV_CELL), 5);
+    const index = this.nearestFree(Math.floor(x / NAV_CELL), Math.floor(y / NAV_CELL), maxRadius);
     if (index < 0) return null;
     return { x: (index % this.cols + 0.5) * NAV_CELL, y: (Math.floor(index / this.cols) + 0.5) * NAV_CELL };
   }
