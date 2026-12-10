@@ -284,7 +284,7 @@ bool Engine::research(Technology t){if(researched(t))return false;const auto s=s
   if(t==Technology::ForesterAxes)for(auto&u:units_)if(u.kind==UnitKind::Villager)u.speed*=1.15;
   showBanner("Researched: "+std::string(s.label));return true;}
 bool Engine::upgradeKeep(){if(keepTier_>=2||resources_.wood<160||resources_.stone<140||resources_.gold<80)return false;resources_.wood-=160;resources_.stone-=140;resources_.gold-=80;keepTier_=2;for(auto&b:buildings_)if(b.id==keepId_){b.tier=2;b.maxHp+=600;b.hp+=600;}showBanner("Citadel Tier II: +6 population and expanded vision");return true;}
-void Engine::assignWorkerRole(WorkerRole role,int delta){if(role==WorkerRole::Auto)return;for(auto&u:units_)if(u.faction==Faction::Player&&u.kind==UnitKind::Villager){if(delta>0&&(u.role==WorkerRole::Auto||u.role!=role)){u.role=role;u.order=UnitOrder::Idle;u.targetId=-1;return;}if(delta<0&&u.role==role){u.role=WorkerRole::Auto;u.order=UnitOrder::Idle;u.targetId=-1;return;}}}
+void Engine::assignWorkerRole(WorkerRole role,int delta){if(role==WorkerRole::Auto)return;if(delta>0){auto candidate=std::find_if(units_.begin(),units_.end(),[](const Unit&u){return u.faction==Faction::Player&&u.kind==UnitKind::Villager&&u.role==WorkerRole::Auto;});if(candidate==units_.end())candidate=std::find_if(units_.begin(),units_.end(),[&](const Unit&u){return u.faction==Faction::Player&&u.kind==UnitKind::Villager&&u.role!=role;});if(candidate!=units_.end()){candidate->role=role;candidate->order=UnitOrder::Idle;candidate->targetId=-1;}}else if(delta<0){auto candidate=std::find_if(units_.begin(),units_.end(),[&](const Unit&u){return u.faction==Faction::Player&&u.kind==UnitKind::Villager&&u.role==role;});if(candidate!=units_.end()){candidate->role=WorkerRole::Auto;candidate->order=UnitOrder::Idle;candidate->targetId=-1;}}}
 void Engine::adjustWorkerRole(WorkerRole role,int delta){assignWorkerRole(role,delta);}
 void Engine::setArmyStance(ArmyStance stance){stance_=stance;for(auto&u:units_)if(u.faction==Faction::Player&&isMilitary(u.kind))u.stance=stance;showBanner(stance==ArmyStance::Hold?"Army stance: Hold position":stance==ArmyStance::Aggressive?"Army stance: Aggressive":"Army stance: Defend settlement");}
 
@@ -292,7 +292,7 @@ bool Engine::solarFlare(double x,double y){Unit* hero=nullptr;for(auto&u:units_)
   for(auto&u:units_)if(dist(x,y,u.x,u.y)<=118){if(u.faction==Faction::Enemy)u.hp-=std::max(2.0,85.0-u.armor);else u.hp=std::min(u.maxHp,u.hp+55);}
   for(auto&b:buildings_)if(b.faction==Faction::Enemy&&dist(x,y,b.x,b.y)<=135)b.hp-=65;
   showBanner("Solar Flare!");return true;}
-void Engine::callWaveEarly(){if(defeated_||won_)return;resources_.gold+=60;raidTimer_=0;showBanner("The horn sounds: enemy wave incoming!");}
+void Engine::callWaveEarly(){if(defeated_||won_)return;resources_.gold+=60;spawnRaid();}
 
 bool Engine::hasRelic(Relic r)const{return std::find(relics_.begin(),relics_.end(),r)!=relics_.end();}
 void Engine::offerRelics(){if(relicChoicePending_)return;std::vector<Relic> pool={Relic::VanguardBanner,Relic::SunfeatherQuiver,Relic::GoldenHarvest,Relic::Hearthstone,Relic::LionheartCrest,Relic::ArclandsConduit,Relic::RadiantPrism};pool.erase(std::remove_if(pool.begin(),pool.end(),[&](Relic r){return hasRelic(r);}),pool.end());if(pool.empty()){resources_.gold+=80;return;}std::mt19937 rng(seed_+wave_*97+kills_);std::shuffle(pool.begin(),pool.end(),rng);relicChoices_.assign(pool.begin(),pool.begin()+std::min<size_t>(3,pool.size()));relicChoicePending_=true;paused_=true;}

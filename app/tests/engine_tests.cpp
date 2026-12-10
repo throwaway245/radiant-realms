@@ -127,8 +127,10 @@ int main() {
   Engine waveTest(56, 40, 8);
   auto enemyCount = [&] { return std::count_if(waveTest.units().begin(), waveTest.units().end(), [](const Unit& u) { return u.faction == Faction::Enemy; }); };
   const auto enemiesBeforeWave = enemyCount();
-  waveTest.callWaveEarly(); waveTest.update(.05);
-  assert(waveTest.waveNumber() == 1 && enemyCount() == enemiesBeforeWave + 3);
+  waveTest.togglePause();waveTest.callWaveEarly();
+  assert(waveTest.waveNumber() == 1 && enemyCount() == enemiesBeforeWave + 3); // The prototype summons the wave synchronously, even if simulation is paused.
+  waveTest.update(.05);
+  assert(waveTest.waveNumber() == 1 && enemyCount() == enemiesBeforeWave + 3);waveTest.togglePause();
   waveTest.callWaveEarly(); waveTest.update(.05);
   waveTest.callWaveEarly(); waveTest.update(.05);
   waveTest.callWaveEarly(); waveTest.update(.05);
@@ -150,6 +152,12 @@ int main() {
   Engine tutorialResumed(56, 40, 12);
   assert(tutorialResumed.load("/tmp/radiant-realms-tutorial.save"));
   assert(tutorialResumed.builtLumberCamp());
+
+  Engine workerRoleTest(56, 40, 92);
+  int initialMaxUnitId=0;std::vector<int>initialWoodWorkers;for(const auto&u:workerRoleTest.units()){initialMaxUnitId=std::max(initialMaxUnitId,u.id);if(u.kind==UnitKind::Villager&&u.faction==Faction::Player&&u.role==WorkerRole::Wood)initialWoodWorkers.push_back(u.id);}
+  assert(workerRoleTest.recruit(UnitKind::Villager));for(int i=0;i<120;++i)workerRoleTest.update(.05);
+  const auto newWorker=std::find_if(workerRoleTest.units().begin(),workerRoleTest.units().end(),[&](const Unit&u){return u.id>initialMaxUnitId&&u.kind==UnitKind::Villager&&u.faction==Faction::Player;});assert(newWorker!=workerRoleTest.units().end()&&newWorker->role==WorkerRole::Auto);const int newWorkerId=newWorker->id;
+  workerRoleTest.assignWorkerRole(WorkerRole::Food,1);const auto assignedWorker=std::find_if(workerRoleTest.units().begin(),workerRoleTest.units().end(),[&](const Unit&u){return u.id==newWorkerId;});assert(assignedWorker!=workerRoleTest.units().end()&&assignedWorker->role==WorkerRole::Food);for(int id:initialWoodWorkers){const auto original=std::find_if(workerRoleTest.units().begin(),workerRoleTest.units().end(),[&](const Unit&u){return u.id==id;});assert(original!=workerRoleTest.units().end()&&original->role==WorkerRole::Wood);}
 
   Engine upgradeTest(56, 40, 93);
   const auto wardenBefore = std::find_if(upgradeTest.units().begin(), upgradeTest.units().end(), [](const Unit& u) { return u.kind == UnitKind::Warden; });
