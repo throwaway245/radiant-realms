@@ -84,6 +84,8 @@ export function SelectionPanel({ engine, snap, atlas, onClear, onTrain, onUpgrad
     node ? { tree: 'Fir Tree', oak: 'Oak Tree', stone: 'Stone Outcrop', gold: 'Gold Vein', berry: 'Berry Bush' }[node.kind] : 'Settlement';
   const detail = building ? building.faction === 'enemy' ? 'Dread Horde' : building.kind === 'keep' ? `Town center / Tier ${building.tier === 1 ? 'I' : 'II'}` : building.constructed ? BUILDING_DEFS[building.kind].category : 'Under construction' :
     unit ? multiple ? 'Selected units' : unit.kind === 'serf' ? `Worker / ${unit.workerRole}` : unit.kind === 'warden' ? 'Radiant champion' : 'Royal army' : node ? `${node.resource} deposit` : 'No unit selected';
+  const standing = building ?? (multiple ? undefined : unit);
+  const highGround = Boolean(standing && engine.isHighGround(standing.x, standing.y));
   const preview = building ? building.kind === 'keep' && building.tier === 2 ? atlas.keepTier2Icon : atlas.buildingIcons[building.kind] : unit ? atlas.unitIcons[unit.kind] : null;
   const hp = building?.hp ?? unit?.hp ?? node?.amount ?? 0;
   const maxHp = building?.maxHp ?? unit?.maxHp ?? node?.maxAmount ?? 1;
@@ -95,7 +97,7 @@ export function SelectionPanel({ engine, snap, atlas, onClear, onTrain, onUpgrad
   return <aside className="game-panel inspector" aria-label="Selection details">
     <div className="inspector-main">
       <div className="portrait">{preview ? <img src={preview} alt="" draggable={false} /> : <Icon name={node?.resource ?? 'home'} size={28} />}</div>
-      <div className="inspector-info"><span className="eyebrow inspector-kind">{detail}</span><h2>{name}</h2>
+      <div className="inspector-info"><span className="eyebrow inspector-kind" title={highGround ? 'On high ground: wider sight, and longer reach for archers, mages, and towers.' : undefined}>{detail}{highGround ? ' / High ground' : ''}</span><h2>{name}</h2>
         {hasSelection && <div className="hitpoints"><div className="hp-track"><span style={{ width: `${Math.max(0, Math.min(progress, 1)) * 100}%` }} /></div><span>{building && !building.constructed ? `${Math.floor(progress * 100)}%` : `${Math.ceil(hp)} / ${maxHp}${node ? '' : ' HP'}`}</span></div>}
       </div>
       {hasSelection && <button className="inspector-close" aria-label="Clear selection" onClick={onClear}><Icon name="close" size={11} /></button>}
