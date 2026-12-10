@@ -11,7 +11,7 @@ import {
   UnitKind,
 } from './types';
 
-import { FRONTIER_BUILDINGS, FRONTIER_CAMP_SITE, FRONTIER_GROVES, FRONTIER_PROPS, frontierTile } from './frontierLayout';
+import { FRONTIER_BUILDINGS, FRONTIER_CAMP_SITE, FRONTIER_GROVES, FRONTIER_PROPS, frontierTile, stampFrontierTerraces } from './frontierLayout';
 
 export const PIXEL_SCALE = 3;
 export const TILE_SIZE = 48; // 16 logical px * 3
@@ -926,13 +926,19 @@ export function generateRealmMap(config: CampaignRealmConfig): GeneratedMapData 
     }
   }
 
-  if (config.id === 1) {
-    for (let y = Math.floor(keepC.y - 10); y <= keepC.y + 11; y++) {
-      for (let x = Math.floor(keepC.x - 18); x <= keepC.x + 18; x++) {
-        if (inside(x, y)) tiles[y][x] = frontierTile(x + 0.5 - keepC.x, y + 0.5 - keepC.y, tiles[y][x]);
-      }
-    }
-  }
+  // The curated Frontier is baked into the same tile map first: river, fords,
+  // roads, plaza and the raised northern terraces (real hill/cliff/ramp tiles).
+  const frontierTerraces =
+    config.id === 1
+      ? (() => {
+          for (let y = Math.floor(keepC.y - 10); y <= keepC.y + 11; y++) {
+            for (let x = Math.floor(keepC.x - 18); x <= keepC.x + 18; x++) {
+              if (inside(x, y)) tiles[y][x] = frontierTile(x + 0.5 - keepC.x, y + 0.5 - keepC.y, tiles[y][x]);
+            }
+          }
+          return stampFrontierTerraces(tiles, keepC);
+        })()
+      : [];
 
   // --- Hills (kept clear of the home clearing, the camps and every road) ---
   const hills = raiseHills(config, tiles, (x, y) => {
@@ -940,6 +946,7 @@ export function generateRealmMap(config: CampaignRealmConfig): GeneratedMapData 
     if (config.id === 1) return Math.abs(x - keepC.x) < 20.5 && y > keepC.y - 12.5 && y < keepC.y + 13.5;
     return Math.hypot(x - keepC.x, y - keepC.y) < 10.5;
   });
+  hills.push(...frontierTerraces);
 
   // --- Resources -----------------------------------------------------------
   const occupied = new Set<string>();
@@ -992,8 +999,8 @@ export function generateRealmMap(config: CampaignRealmConfig): GeneratedMapData 
     const node = (kind: ResourceNode['kind'], dx: number, dy: number, amount: number) =>
       tryAddNode(kind, Math.floor(keepC.x + dx), Math.floor(keepC.y + dy), amount);
     for (const [dx, dy] of [[-6, -1], [-7, 1], [-1.5, 3.25], [7.6, 2.4], [8.9, 1.44], [10.2, -0.27]]) node('berry', dx, dy, 150);
-    for (const [dx, dy] of [[-1, -3.9], [-1.75, -4.6], [-0.34, -4.87], [10.3, -3.6], [11.6, -4.04], [-12.3, -4.45]]) node('stone', dx, dy, 215);
-    for (const [dx, dy] of [[8.4, -4.4], [7.35, -4.75], [9.7, -4.1]]) node('gold', dx, dy, 235);
+    for (const [dx, dy] of [[-1, -3.55], [-2.0, -3.78], [-0.2, -3.82], [10.3, -3.6], [11.6, -4.04], [-12.3, -4.45]]) node('stone', dx, dy, 215);
+    for (const [dx, dy] of [[8.4, -3.9], [7.2, -3.72], [9.7, -4.05]]) node('gold', dx, dy, 235);
     for (const [dx, dy] of [[-6.5, -1.9], [5.28, -3.06], [2.24, -3.38], [-6.98, 2.15], [9.24, 0.4]]) node('oak', dx, dy, 165);
 
     for (const [cx, cy, rx, ry] of FRONTIER_GROVES) {
