@@ -29,6 +29,7 @@ struct Unit {
   double x{}, y{}, hp{}, maxHp{}, damage{}, armor{}, speed{}, range{};
   double targetX{}, targetY{}; int targetId{-1};
   double attackTimer{}, gatherTimer{}, abilityTimer{}, carry{}, pathGoalX{}, pathGoalY{};
+  NodeKind carryKind{NodeKind::Tree};
   std::vector<std::pair<double,double>> path;
   size_t pathIndex{};
   WorkerRole role{WorkerRole::Auto}; ArmyStance stance{ArmyStance::Defend}; UnitOrder order{UnitOrder::Idle};
