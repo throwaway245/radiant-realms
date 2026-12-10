@@ -18,7 +18,7 @@ Slotbound was listed in the list of four games above mainly for the art style an
 
 However, neither a slot machine nor merging troops into one troop should be present in Radiant Realms.
 
-The world/map has fog of war of two types: terrain that has never been seen before by us is completely black and thus not visible. Terrain that we have seen before but that is currently not in view of any troop or any building of ours is dark/grayed out (we cannot see troops or buildings or anything dynamic at this part of the world/map though!).
+The world/map has fog of war of two types: terrain that has never been seen before by us is completely black and thus not visible. Terrain that we have seen before but that is currently not in view of any troop or any building of ours is dark/darkened out (reduced brightness or maybe overlaying a semi transparent black layer) (we cannot see troops or buildings or anything dynamic at this part of the world/map though!).
 
 The world is made up of terrain tiles and there is this inherent notion of things in the world being a roughly some multiple of the tile size in size. E.g. a stone wall might be 1 tile thick.
 A troop might be 1 tile wide and 2 tiles high.
