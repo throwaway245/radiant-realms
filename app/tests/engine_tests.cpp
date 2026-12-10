@@ -13,6 +13,7 @@ int main() {
   assert(game.width() == 56 && game.height() == 40);
   assert(game.selectedBuildingId() == game.keepId());
   assert(game.units().size() >= 6);
+  for (const auto& u : game.units()) { const auto terrain = game.tile(static_cast<int>(u.x/TileSize), static_cast<int>(u.y/TileSize)).terrain; assert(terrain != Terrain::Water && terrain != Terrain::Cliff && terrain != Terrain::Void); }
   assert(game.buildings().size() >= 5);
   assert(game.populationCap() == 22);
   assert(!game.builtLumberCamp() && game.trainedSoldiers() == 0 && game.campsRazed() == 0);
@@ -183,6 +184,17 @@ int main() {
   gatherCommandTest.update(.05);
   const auto movedGatherer = std::find_if(gatherCommandTest.units().begin(), gatherCommandTest.units().end(), [&](const Unit& u) { return u.id == gathererId; });
   assert(movedGatherer != gatherCommandTest.units().end() && movedGatherer->order == UnitOrder::Move);
+
+  Engine attackMoveTest(56, 40, 98);
+  const auto movingHero = std::find_if(attackMoveTest.units().begin(), attackMoveTest.units().end(), [](const Unit& u) { return u.kind == UnitKind::Warden; });
+  assert(movingHero != attackMoveTest.units().end());
+  const int movingHeroId = movingHero->id;
+  const double attackMoveX = movingHero->x - 100, attackMoveY = movingHero->y;
+  attackMoveTest.selectAt(movingHero->x, movingHero->y);
+  attackMoveTest.command(attackMoveX, attackMoveY, true);
+  for (int i = 0; i < 50; ++i) attackMoveTest.update(.05);
+  const auto arrivedHero = std::find_if(attackMoveTest.units().begin(), attackMoveTest.units().end(), [&](const Unit& u) { return u.id == movingHeroId; });
+  assert(arrivedHero != attackMoveTest.units().end() && arrivedHero->order == UnitOrder::Idle && !arrivedHero->attackMove);
 
   Engine commandTest(56, 40, 96);
   const auto testKeep = std::find_if(commandTest.buildings().begin(), commandTest.buildings().end(), [](const Building& b) { return b.kind == BuildingKind::Keep && b.faction == Faction::Player; });
