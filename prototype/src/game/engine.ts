@@ -1,0 +1,2849 @@
+import { PALETTE } from './palette';
+import {
+  BUILDING_DEFS,
+  CAMPAIGN_REALMS,
+  generateRealmMap,
+  MAP_H,
+  MAP_W,
+  PIXEL_SCALE,
+  RELIC_CORES,
+  SLOT_PAYLINES,
+  SLOT_SYMBOL_INFO,
+  TECH_DEFS,
+  TILE_SIZE,
+  UNIT_DEFS,
+} from './realms';
+import { sfx } from './sound';
+import { getSpriteAtlas, SpriteAtlas } from './sprites';
+import {
+  ArmyStance,
+  Building,
+  BuildingKind,
+  CampaignRealmConfig,
+  Faction,
+  FloatingText,
+  GameSnapshot,
+  GroundEffect,
+  Particle,
+  PlayerBuildingKind,
+  Projectile,
+  RelicCoreDef,
+  ResourceNode,
+  Resources,
+  ResourceType,
+  SlotPaylineMatch,
+  SlotSymbol,
+  TechId,
+  TileType,
+  Unit,
+  UnitKind,
+  WorkerRole,
+} from './types';
+
+export interface SpinResult {
+  grid: SlotSymbol[];
+  matches: SlotPaylineMatch[];
+  consolationText: string | null;
+}
+
+export class RadiantRealmsEngine {
+  public realm: CampaignRealmConfig = CAMPAIGN_REALMS[0];
+  public tiles: TileType[][] = [];
+  public tileVariants: number[][] = [];
+  public nodes: ResourceNode[] = [];
+  public buildings: Building[] = [];
+  public units: Unit[] = [];
+  public projectiles: Projectile[] = [];
+  public particles: Particle[] = [];
+  public floatingTexts: FloatingText[] = [];
+  public groundEffects: GroundEffect[] = [];
+
+  public resources: Resources = { wood: 240, stone: 150, food: 220, gold: 110 };
+  public unlockedTechs = new Set<TechId>();
+  public activeRelics: string[] = [];
+  public pendingRelicChoices: RelicCoreDef[] | null = null;
+
+  public spinCost = 30;
+  public freeSpins = 1;
+  public totalSpins = 0;
+
+  public timeElapsed = 0;
+  public paused = false;
+  public speed: 1 | 2 = 1;
+  public status: 'playing' | 'victory' | 'defeat' = 'playing';
+
+  public waveNumber = 0;
+  public waveTimer = 65;
+  public heroReviveTimer = 0;
+
+  // Camera & Interaction state
+  public camX = 120;
+  public camY = 760;
+  public zoom = 1; // 0.75, 1, 1.25
+  public selectedBuildingId: string | null = null;
+  public selectedUnitIds = new Set<string>();
+  public selectedNodeId: string | null = null;
+  public placingBuilding: PlayerBuildingKind | null = null;
+  public targetingSolarFlare = false;
+  public commandMode: 'normal' | 'move' | 'attack' = 'normal';
+  public armyStance: ArmyStance = 'defend';
+
+  public hoverWorldX = 0;
+  public hoverWorldY = 0;
+  public dragBox: {
+    startX: number;
+    startY: number;
+    endX: number;
+    endY: number;
+  } | null = null;
+
+  public eventBanner: {
+    text: string;
+    tone: 'info' | 'warning' | 'gold';
+    timer: number;
+  } | null = null;
+
+  private idCounter = 1;
+  private atlas: SpriteAtlas | null = null;
+  private terrainCanvas: HTMLCanvasElement | null = null;
+  private onSnapshot?: (snap: GameSnapshot) => void;
+  private snapshotTimer = 0;
+
+  constructor(onSnapshot?: (snap: GameSnapshot) => void) {
+    this.onSnapshot = onSnapshot;
+  }
+
+  private nextId(prefix: string): string {
+    return `${prefix}_${this.idCounter++}`;
+  }
+
+  public startRealm(realmId: number): void {
+    const cfg =
+      CAMPAIGN_REALMS.find((r) => r.id === realmId) || CAMPAIGN_REALMS[0];
+    this.realm = cfg;
+    this.atlas = getSpriteAtlas();
+
+    const mapData = generateRealmMap(cfg);
+    this.tiles = mapData.tiles;
+    this.tileVariants = mapData.tileVariants;
+    this.nodes = mapData.nodes;
+
+    this.buildings = [];
+    this.units = [];
+    this.projectiles = [];
+    this.particles = [];
+    this.floatingTexts = [];
+    this.groundEffects = [];
+
+    this.resources = { ...cfg.startingResources };
+    this.unlockedTechs = new Set<TechId>(cfg.startingTechs);
+    this.activeRelics = [];
+    this.pendingRelicChoices = null;
+
+    this.spinCost = 30;
+    this.freeSpins = 1;
+    this.totalSpins = 0;
+    this.timeElapsed = 0;
+    this.paused = false;
+    this.speed = 1;
+    this.status = 'playing';
+    this.waveNumber = 0;
+    this.waveTimer = cfg.waveInterval;
+    this.heroReviveTimer = 0;
+
+    this.selectedBuildingId = null;
+    this.selectedUnitIds.clear();
+    this.selectedNodeId = null;
+    this.placingBuilding = null;
+    this.targetingSolarFlare = false;
+    this.commandMode = 'normal';
+    this.armyStance = 'defend';
+
+    // Spawn Player Keep + 1 Cottage
+    const keep = this.spawnBuilding(
+      'keep',
+      'player',
+      mapData.playerKeepTile.tx,
+      mapData.playerKeepTile.ty,
+      true
+    );
+    this.spawnBuilding(
+      'cottage',
+      'player',
+      mapData.playerKeepTile.tx - 3,
+      mapData.playerKeepTile.ty + 1,
+      true
+    );
+
+    // Spawn starting Serfs with helpful initial roles
+    const initialRoles: WorkerRole[] = ['wood', 'wood', 'food', 'stone'];
+    initialRoles.forEach((role, idx) => {
+      const serf = this.spawnUnit(
+        'serf',
+        'player',
+        keep.x - 45 + idx * 30,
+        keep.y + 82
+      );
+      serf.workerRole = role;
+    });
+
+    // Spawn Hero Radiant Warden + 2 Spearmen
+    this.spawnUnit('warden', 'player', keep.x + 20, keep.y + 108);
+    this.spawnUnit('spearman', 'player', keep.x - 24, keep.y + 112);
+    this.spawnUnit('spearman', 'player', keep.x + 62, keep.y + 112);
+
+    // Spawn Enemy Stronghold, Huts, Towers & initial guards
+    for (const es of mapData.enemySpawns) {
+      const eb = this.spawnBuilding(es.kind, 'enemy', es.tx, es.ty, true);
+      if (es.kind === 'enemy_stronghold') {
+        this.spawnUnit('orc_brute', 'enemy', eb.x - 45, eb.y + 90);
+        this.spawnUnit('orc_brute', 'enemy', eb.x + 45, eb.y + 90);
+        this.spawnUnit('shadow_archer', 'enemy', eb.x, eb.y + 105);
+      } else if (es.kind === 'enemy_hut') {
+        this.spawnUnit('goblin_raider', 'enemy', eb.x - 25, eb.y + 65);
+        this.spawnUnit('goblin_raider', 'enemy', eb.x + 25, eb.y + 65);
+      }
+    }
+
+    this.bakeTerrainCanvas();
+
+    // Center camera nicely on starting kingdom
+    this.camX = Math.max(0, keep.x - 460);
+    this.camY = Math.max(0, keep.y - 310);
+
+    this.showBanner(
+      `${cfg.name}: Build your kingdom, spin the Reliquary & raze the Dread Stronghold!`,
+      'gold',
+      6
+    );
+    this.emitSnapshot();
+  }
+
+  public showBanner(
+    text: string,
+    tone: 'info' | 'warning' | 'gold' = 'info',
+    duration = 4.5
+  ) {
+    this.eventBanner = { text, tone, timer: duration };
+  }
+
+  private bakeTerrainCanvas(): void {
+    const c = document.createElement('canvas');
+    c.width = MAP_W * TILE_SIZE;
+    c.height = MAP_H * TILE_SIZE;
+    const ctx = c.getContext('2d')!;
+    ctx.imageSmoothingEnabled = false;
+
+    const biome = this.realm.biome;
+    const grassBase =
+      biome === 'amber'
+        ? '#4f8f46'
+        : biome === 'obsidian'
+        ? '#355e4b'
+        : PALETTE.grassMid;
+    const grassAlt =
+      biome === 'amber'
+        ? '#67ab49'
+        : biome === 'obsidian'
+        ? '#2b4d3e'
+        : PALETTE.grassDark;
+    const meadowAccent =
+      biome === 'amber'
+        ? PALETTE.amberGrassBright
+        : biome === 'obsidian'
+        ? PALETTE.ashLight
+        : PALETTE.grassBright;
+
+    for (let ty = 0; ty < MAP_H; ty++) {
+      for (let tx = 0; tx < MAP_W; tx++) {
+        const t = this.tiles[ty][tx];
+        const v = this.tileVariants[ty][tx];
+        const px = tx * TILE_SIZE;
+        const py = ty * TILE_SIZE;
+
+        if (t === 'grass' || t === 'meadow') {
+          ctx.fillStyle = (tx + ty) % 2 === 0 ? grassBase : grassAlt;
+          ctx.fillRect(px, py, TILE_SIZE, TILE_SIZE);
+
+          // Pixel grass blades & wildflowers
+          ctx.fillStyle = meadowAccent;
+          const ox = ((v * 7 + tx * 3) % 11) * PIXEL_SCALE;
+          const oy = ((v * 5 + ty * 7) % 11) * PIXEL_SCALE;
+          ctx.fillRect(px + ox, py + oy, PIXEL_SCALE, PIXEL_SCALE * 2);
+          ctx.fillRect(
+            px + ox + PIXEL_SCALE,
+            py + oy + PIXEL_SCALE,
+            PIXEL_SCALE,
+            PIXEL_SCALE
+          );
+          if (t === 'meadow') {
+            ctx.fillStyle =
+              v % 2 === 0 ? PALETTE.goldBright : PALETTE.white;
+            ctx.fillRect(
+              px + 24,
+              py + 15,
+              PIXEL_SCALE,
+              PIXEL_SCALE
+            );
+          }
+        } else if (t === 'dirt') {
+          ctx.fillStyle = PALETTE.sandDark;
+          ctx.fillRect(px, py, TILE_SIZE, TILE_SIZE);
+          ctx.fillStyle = PALETTE.sandMid;
+          ctx.fillRect(
+            px + PIXEL_SCALE,
+            py + PIXEL_SCALE,
+            TILE_SIZE - PIXEL_SCALE * 2,
+            TILE_SIZE - PIXEL_SCALE * 2
+          );
+          ctx.fillStyle = PALETTE.woodMid;
+          ctx.fillRect(
+            px + ((v * 9) % 30) + 6,
+            py + ((v * 13) % 30) + 6,
+            PIXEL_SCALE * 2,
+            PIXEL_SCALE
+          );
+        } else if (t === 'cobble') {
+          ctx.fillStyle = PALETTE.stoneDark;
+          ctx.fillRect(px, py, TILE_SIZE, TILE_SIZE);
+          for (let cy = 0; cy < 3; cy++) {
+            for (let cx = 0; cx < 3; cx++) {
+              ctx.fillStyle =
+                (cx + cy + v) % 2 === 0 ? PALETTE.stoneMid : PALETTE.stoneLight;
+              ctx.fillRect(
+                px + cx * 15 + 3,
+                py + cy * 15 + 3,
+                12,
+                12
+              );
+            }
+          }
+        } else if (t === 'sand') {
+          ctx.fillStyle = PALETTE.sandLight;
+          ctx.fillRect(px, py, TILE_SIZE, TILE_SIZE);
+          ctx.fillStyle = PALETTE.sandMid;
+          ctx.fillRect(px + 9, py + 21, 6, 3);
+        } else if (t === 'water') {
+          ctx.fillStyle = PALETTE.waterMid;
+          ctx.fillRect(px, py, TILE_SIZE, TILE_SIZE);
+          if (ty > 0 && this.tiles[ty - 1][tx] !== 'water') {
+            ctx.fillStyle = PALETTE.waterDeep;
+            ctx.fillRect(px, py, TILE_SIZE, 6);
+            ctx.fillStyle = PALETTE.white;
+            ctx.fillRect(px + 6, py + 6, TILE_SIZE - 12, 3);
+          }
+        } else if (t === 'cliff') {
+          // 45° front-facing rock cliff face + dark ink border
+          ctx.fillStyle = PALETTE.ink;
+          ctx.fillRect(px, py, TILE_SIZE, TILE_SIZE);
+          ctx.fillStyle = PALETTE.slateMid;
+          ctx.fillRect(px + 3, py + 3, TILE_SIZE - 6, TILE_SIZE - 15);
+          ctx.fillStyle = PALETTE.slateDark;
+          ctx.fillRect(px + 3, py + TILE_SIZE - 15, TILE_SIZE - 6, 12);
+          ctx.fillStyle = PALETTE.stoneLight;
+          ctx.fillRect(px + 6, py + 3, TILE_SIZE - 12, 3);
+        } else if (t === 'corrupted') {
+          ctx.fillStyle = PALETTE.ashDark;
+          ctx.fillRect(px, py, TILE_SIZE, TILE_SIZE);
+          ctx.fillStyle = PALETTE.ashMid;
+          ctx.fillRect(px + 6, py + 6, TILE_SIZE - 12, TILE_SIZE - 12);
+          if (v === 0) {
+            ctx.fillStyle = PALETTE.voidMid;
+            ctx.fillRect(px + 18, py + 18, 6, 6);
+          }
+        }
+      }
+    }
+
+    this.terrainCanvas = c;
+  }
+
+  public spawnBuilding(
+    kind: BuildingKind,
+    faction: Faction,
+    tx: number,
+    ty: number,
+    constructed: boolean
+  ): Building {
+    const def = BUILDING_DEFS[kind];
+    const w = def.footprintW;
+    const h = def.footprintH;
+    const x = (tx + w / 2) * TILE_SIZE;
+    const y = (ty + h / 2) * TILE_SIZE;
+
+    const b: Building = {
+      id: this.nextId('bld'),
+      kind,
+      faction,
+      tx,
+      ty,
+      w,
+      h,
+      x,
+      y,
+      hp: constructed ? def.maxHp : Math.round(def.maxHp * 0.25),
+      maxHp: def.maxHp,
+      constructed,
+      buildProgress: constructed ? 1 : 0.05,
+      tier: 1,
+      attackTimer: 0,
+      passiveTimer: 0,
+      queue: [],
+      rallyX: x,
+      rallyY: y + (h * TILE_SIZE) / 2 + 34,
+      flashTimer: 0,
+    };
+
+    this.buildings.push(b);
+    if (kind === 'sun_sanctum' && constructed) {
+      this.recalcSpinCost();
+    }
+    return b;
+  }
+
+  public spawnUnit(
+    kind: UnitKind,
+    faction: Faction,
+    x: number,
+    y: number,
+    stars: 1 | 2 | 3 = 1
+  ): Unit {
+    const def = UNIT_DEFS[kind];
+
+    // Check Starlight Imprint relic for player combat spawns!
+    if (
+      faction === 'player' &&
+      kind !== 'serf' &&
+      kind !== 'warden' &&
+      stars === 1 &&
+      this.activeRelics.includes('ascension_core') &&
+      Math.random() < 0.3
+    ) {
+      stars = 2;
+    }
+
+    const starMult = stars === 3 ? 2.75 : stars === 2 ? 1.8 : 1;
+    const armorBonus =
+      faction === 'player' &&
+      kind !== 'serf' &&
+      this.unlockedTechs.has('plate_armor')
+        ? 1.25
+        : 1;
+    const maxHp = Math.round(def.maxHp * starMult * armorBonus);
+
+    const u: Unit = {
+      id: this.nextId('unit'),
+      kind,
+      faction,
+      x,
+      y,
+      vx: 0,
+      vy: 0,
+      hp: maxHp,
+      maxHp,
+      stars,
+      facing: faction === 'player' ? 1 : -1,
+      animTime: Math.random() * 5,
+      attackTimer: 0,
+      flashTimer: 0,
+      state: 'idle',
+      targetX: null,
+      targetY: null,
+      targetUnitId: null,
+      targetBuildingId: null,
+      targetNodeId: null,
+      attackMove: false,
+      stance: this.armyStance,
+      workerRole: 'auto',
+      gatherTimer: 0,
+      carryType: null,
+      carryAmount: 0,
+      abilityCooldown: 0,
+      maxAbilityCooldown: 14,
+    };
+
+    this.units.push(u);
+    return u;
+  }
+
+  public getPopStats(): { current: number; max: number } {
+    const current = this.units.filter((u) => u.faction === 'player').length;
+    let max = 0;
+    for (const b of this.buildings) {
+      if (b.faction === 'player' && b.constructed) {
+        max += BUILDING_DEFS[b.kind].popBonus || 0;
+        if (b.kind === 'keep' && b.tier >= 2) max += 6;
+      }
+    }
+    return { current, max: Math.max(10, max) };
+  }
+
+  public canAfford(cost: Partial<Resources>): boolean {
+    return (
+      (cost.wood || 0) <= this.resources.wood &&
+      (cost.stone || 0) <= this.resources.stone &&
+      (cost.food || 0) <= this.resources.food &&
+      (cost.gold || 0) <= this.resources.gold
+    );
+  }
+
+  public spendResources(cost: Partial<Resources>): void {
+    this.resources.wood -= cost.wood || 0;
+    this.resources.stone -= cost.stone || 0;
+    this.resources.food -= cost.food || 0;
+    this.resources.gold -= cost.gold || 0;
+  }
+
+  public canPlaceBuildingAt(
+    kind: PlayerBuildingKind,
+    tx: number,
+    ty: number
+  ): boolean {
+    const def = BUILDING_DEFS[kind];
+    if (tx < 1 || ty < 1 || tx + def.footprintW >= MAP_W - 1 || ty + def.footprintH >= MAP_H - 1) {
+      return false;
+    }
+
+    for (let y = ty; y < ty + def.footprintH; y++) {
+      for (let x = tx; x < tx + def.footprintW; x++) {
+        const t = this.tiles[y][x];
+        if (t === 'water' || t === 'cliff' || t === 'corrupted') return false;
+      }
+    }
+
+    // Check overlap with existing buildings (with 1-tile breathing space or exact footprint)
+    for (const b of this.buildings) {
+      if (
+        tx < b.tx + b.w &&
+        tx + def.footprintW > b.tx &&
+        ty < b.ty + b.h &&
+        ty + def.footprintH > b.ty
+      ) {
+        return false;
+      }
+    }
+
+    // Check overlap with resource nodes
+    for (const n of this.nodes) {
+      if (
+        n.amount > 0 &&
+        n.tx >= tx &&
+        n.tx < tx + def.footprintW &&
+        n.ty >= ty &&
+        n.ty < ty + def.footprintH
+      ) {
+        return false;
+      }
+    }
+
+    return true;
+  }
+
+  public tryPlaceBuilding(
+    kind: PlayerBuildingKind,
+    tx: number,
+    ty: number
+  ): boolean {
+    const def = BUILDING_DEFS[kind];
+    if (def.requiresTech && !this.unlockedTechs.has(def.requiresTech)) {
+      this.showBanner('Unlock this blueprint in the Royal Codex first!', 'warning');
+      return false;
+    }
+    if (!this.canAfford(def.cost)) {
+      this.showBanner('Not enough resources to construct that building!', 'warning');
+      return false;
+    }
+    if (!this.canPlaceBuildingAt(kind, tx, ty)) {
+      this.showBanner('Cannot build here — blocked by terrain or structures.', 'warning');
+      return false;
+    }
+
+    this.spendResources(def.cost);
+    const b = this.spawnBuilding(kind, 'player', tx, ty, false);
+    sfx.playBuildPlace();
+
+    // Send nearest Serf to start building immediately!
+    const serfs = this.units.filter((u) => u.faction === 'player' && u.kind === 'serf');
+    let bestSerf: Unit | null = null;
+    let bestDist = Infinity;
+    for (const s of serfs) {
+      if (s.state !== 'build') {
+        const d = Math.hypot(s.x - b.x, s.y - b.y);
+        if (d < bestDist) {
+          bestDist = d;
+          bestSerf = s;
+        }
+      }
+    }
+    if (bestSerf) {
+      bestSerf.state = 'build';
+      bestSerf.targetBuildingId = b.id;
+      bestSerf.targetNodeId = null;
+    }
+
+    this.placingBuilding = null;
+    this.emitSnapshot();
+    return true;
+  }
+
+  public queueUnitTraining(buildingId: string, unitKind: UnitKind): boolean {
+    const b = this.buildings.find((x) => x.id === buildingId);
+    if (!b || b.faction !== 'player' || !b.constructed) return false;
+    if (b.queue.length >= 5) {
+      this.showBanner('Training queue is full (max 5)!', 'warning');
+      return false;
+    }
+
+    const udef = UNIT_DEFS[unitKind];
+    if (udef.requiresTech && !this.unlockedTechs.has(udef.requiresTech)) {
+      this.showBanner(`Requires ${TECH_DEFS[udef.requiresTech].name}!`, 'warning');
+      return false;
+    }
+
+    const pop = this.getPopStats();
+    if (pop.current + b.queue.length >= pop.max) {
+      this.showBanner('Population cap reached! Build a Timber Cottage (+6 Pop).', 'warning');
+      return false;
+    }
+
+    if (!this.canAfford(udef.cost)) {
+      this.showBanner('Insufficient resources to train unit!', 'warning');
+      return false;
+    }
+
+    this.spendResources(udef.cost);
+    b.queue.push({
+      unitKind,
+      progress: 0,
+      duration: udef.trainTime,
+    });
+    sfx.playClick();
+    this.emitSnapshot();
+    return true;
+  }
+
+  public upgradeKeep(): boolean {
+    const keep = this.buildings.find(
+      (b) => b.faction === 'player' && b.kind === 'keep'
+    );
+    if (!keep || keep.tier >= 2) return false;
+    const cost: Partial<Resources> = { wood: 160, stone: 140, gold: 80 };
+    if (!this.canAfford(cost)) {
+      this.showBanner('Need 160 Wood, 140 Stone, 80 Gold for Citadel Tier II!', 'warning');
+      return false;
+    }
+    this.spendResources(cost);
+    keep.tier = 2;
+    keep.maxHp += 600;
+    keep.hp += 600;
+    this.freeSpins += 1;
+    sfx.playAscend();
+    this.spawnBurst(keep.x, keep.y - 20, PALETTE.goldBright, 22);
+    this.showBanner(
+      'Radiant Keep upgraded to Citadel Tier II! (+6 Pop, +1 Free Spin, Sun Sanctum available)',
+      'gold'
+    );
+    this.emitSnapshot();
+    return true;
+  }
+
+  public unlockTech(techId: TechId): boolean {
+    if (this.unlockedTechs.has(techId)) return false;
+    const def = TECH_DEFS[techId];
+    const keepTier = this.getKeepTier();
+    if (def.requiresKeepTier && keepTier < def.requiresKeepTier) {
+      this.showBanner('Upgrade Radiant Keep to Citadel Tier II first!', 'warning');
+      return false;
+    }
+    if (!this.canAfford(def.cost)) {
+      this.showBanner('Not enough resources to unlock this technology!', 'warning');
+      return false;
+    }
+
+    this.spendResources(def.cost);
+    this.unlockedTechs.add(techId);
+    sfx.playBuildComplete();
+
+    if (techId === 'plate_armor') {
+      for (const u of this.units) {
+        if (u.faction === 'player' && u.kind !== 'serf') {
+          const boost = Math.round(u.maxHp * 0.25);
+          u.maxHp += boost;
+          u.hp += boost;
+        }
+      }
+    }
+
+    this.showBanner(`Unlocked: ${def.name}!`, 'gold');
+    this.emitSnapshot();
+    return true;
+  }
+
+  public getKeepTier(): number {
+    const keep = this.buildings.find(
+      (b) => b.faction === 'player' && b.kind === 'keep'
+    );
+    return keep ? keep.tier : 1;
+  }
+
+  private recalcSpinCost(): void {
+    const sanctums = this.buildings.filter(
+      (b) => b.faction === 'player' && b.kind === 'sun_sanctum' && b.constructed
+    ).length;
+    this.spinCost = Math.max(15, 30 + Math.floor(this.totalSpins / 4) * 5 - sanctums * 5);
+  }
+
+  // === SLOTBOUND 3x3 RADIANT RELIQUARY ===
+  public spinReliquary(): SpinResult | null {
+    if (this.status !== 'playing') return null;
+    if (this.freeSpins > 0) {
+      this.freeSpins -= 1;
+    } else if (this.resources.gold >= this.spinCost) {
+      this.resources.gold -= this.spinCost;
+    } else {
+      this.showBanner(`Need ${this.spinCost} Gold (or a Free Spin) to spin the Reliquary!`, 'warning');
+      return null;
+    }
+
+    this.totalSpins += 1;
+    this.recalcSpinCost();
+
+    // Golden Harvest Core passive
+    if (this.activeRelics.includes('bountiful_core')) {
+      this.resources.wood += 25;
+      this.resources.food += 25;
+    }
+
+    // Build weighted pool
+    const symbols = Object.keys(SLOT_SYMBOL_INFO) as SlotSymbol[];
+    const weights = symbols.map((sym) => {
+      let w = SLOT_SYMBOL_INFO[sym].weight;
+      for (const rId of this.activeRelics) {
+        const r = RELIC_CORES.find((c) => c.id === rId);
+        if (r?.symbolBoost === sym) {
+          w = sym === 'prism' ? w * 3 : Math.round(w * 1.5);
+        }
+      }
+      return w;
+    });
+
+    const totalWeight = weights.reduce((a, b) => a + b, 0);
+    const rollSymbol = (): SlotSymbol => {
+      let r = Math.random() * totalWeight;
+      for (let i = 0; i < symbols.length; i++) {
+        r -= weights[i];
+        if (r <= 0) return symbols[i];
+      }
+      return 'spear';
+    };
+
+    const grid: SlotSymbol[] = Array.from({ length: 9 }, () => rollSymbol());
+
+    // Gentle luck-protection: 28% nudge on center cell to create exciting matches!
+    if (Math.random() < 0.28) {
+      grid[4] = grid[0];
+    }
+
+    const matches: SlotPaylineMatch[] = [];
+    SLOT_PAYLINES.forEach((cells, lineIndex) => {
+      const [a, b, c] = cells;
+      if (grid[a] === grid[b] && grid[b] === grid[c]) {
+        const sym = grid[a];
+        const rewardText = this.applyPaylineReward(sym);
+        matches.push({ lineIndex, cells, symbol: sym, rewardText });
+      }
+    });
+
+    let consolationText: string | null = null;
+    if (matches.length === 0) {
+      // Spark Boon so every spin feels rewarding!
+      const center = grid[4];
+      consolationText = this.applyConsolationBoon(center);
+      sfx.playCommand();
+    } else {
+      if (matches.length >= 2 && this.activeRelics.includes('prism_core')) {
+        this.summonAtKeep('spearman', 1, 2);
+      }
+      sfx.playSpinWin(matches.length);
+      this.showBanner(
+        matches.length >= 2
+          ? `MEGA RELIQUARY JACKPOT (${matches.length} LINES)!`
+          : `Reliquary Match: ${matches[0].rewardText}!`,
+        'gold'
+      );
+    }
+
+    // Every 3rd spin, offer a Slotbound Relic Core choice!
+    if (
+      this.totalSpins % 3 === 0 &&
+      !this.pendingRelicChoices &&
+      this.activeRelics.length < RELIC_CORES.length
+    ) {
+      this.offerRelicChoices();
+    }
+
+    this.emitSnapshot();
+    return { grid, matches, consolationText };
+  }
+
+  private summonAtKeep(
+    kind: UnitKind,
+    count: number,
+    stars: 1 | 2 | 3 = 1
+  ): void {
+    const keep = this.buildings.find(
+      (b) => b.faction === 'player' && b.kind === 'keep'
+    );
+    const sx = keep ? keep.x : 380;
+    const sy = keep ? keep.y + 92 : 900;
+
+    for (let i = 0; i < count; i++) {
+      const angle = (i / Math.max(1, count)) * Math.PI * 2;
+      const ux = sx + Math.cos(angle) * 28;
+      const uy = sy + Math.sin(angle) * 18;
+      this.spawnUnit(kind, 'player', ux, uy, stars);
+      this.spawnBurst(ux, uy - 10, PALETTE.goldBright, 10);
+    }
+  }
+
+  private applyPaylineReward(sym: SlotSymbol): string {
+    switch (sym) {
+      case 'spear':
+        this.summonAtKeep('spearman', 2, 1);
+        return '+2 Royal Spearmen';
+      case 'bow':
+        this.summonAtKeep('archer', 2, 1);
+        return '+2 Sunbow Archers';
+      case 'sword':
+        this.summonAtKeep('swordsman', 1, 2);
+        return '+1 Veteran 2★ Knight';
+      case 'serf':
+        this.summonAtKeep('serf', 1, 1);
+        this.resources.wood += 45;
+        this.resources.stone += 45;
+        this.resources.food += 45;
+        return '+1 Serf & +45 All Goods';
+      case 'gold':
+        this.resources.gold += 85;
+        this.freeSpins += 1;
+        return '+85 Gold & +1 Free Spin';
+      case 'star':
+        this.promoteRandomUnits(2);
+        return 'Star Ascension (2 Units ★+)';
+      case 'sun':
+        this.summonAtKeep('sunweaver', 1, 1);
+        for (const u of this.units) {
+          if (u.faction === 'player') {
+            u.hp = Math.min(u.maxHp, u.hp + 60);
+          }
+        }
+        return '+1 Sunweaver & Army Healed';
+      case 'prism':
+        this.summonAtKeep('prism_paladin', 1, 2);
+        return 'LEGENDARY 2★ PRISM PALADIN!';
+    }
+  }
+
+  private applyConsolationBoon(center: SlotSymbol): string {
+    if (center === 'spear' || center === 'sword') {
+      this.summonAtKeep('spearman', 1, 1);
+      return 'Spark Boon: +1 Royal Spearman';
+    }
+    if (center === 'bow' || center === 'sun') {
+      this.summonAtKeep('archer', 1, 1);
+      return 'Spark Boon: +1 Sunbow Archer';
+    }
+    if (center === 'star') {
+      this.promoteRandomUnits(1);
+      return 'Spark Boon: 1 Unit Ascended ★+!';
+    }
+    this.resources.wood += 25;
+    this.resources.food += 25;
+    this.resources.stone += 20;
+    return 'Spark Boon: +25 Wood/Food & +20 Stone';
+  }
+
+  public promoteRandomUnits(count: number): void {
+    const candidates = this.units.filter(
+      (u) => u.faction === 'player' && u.kind !== 'serf' && u.stars < 3
+    );
+    if (candidates.length === 0) {
+      this.summonAtKeep('spearman', 1, 2);
+      return;
+    }
+    for (let i = 0; i < count && candidates.length > 0; i++) {
+      const idx = Math.floor(Math.random() * candidates.length);
+      const u = candidates.splice(idx, 1)[0];
+      this.upgradeUnitStar(u);
+    }
+  }
+
+  private upgradeUnitStar(u: Unit): void {
+    if (u.stars >= 3) return;
+    u.stars = (u.stars + 1) as 2 | 3;
+    u.maxHp = Math.round(u.maxHp * 1.65);
+    u.hp = u.maxHp;
+    this.groundEffects.push({
+      id: this.nextId('fx'),
+      kind: 'ascend_ring',
+      x: u.x,
+      y: u.y,
+      radius: 34,
+      color: PALETTE.goldBright,
+      life: 0.65,
+      maxLife: 0.65,
+    });
+    this.spawnBurst(u.x, u.y - 12, PALETTE.goldBright, 16);
+    this.addFloatingText(u.x, u.y - 28, `${u.stars}★ ASCENDED!`, PALETTE.goldBright);
+  }
+
+  /**
+   * Slotbound Manual Fusion: Sacrifice 2 weaker matching units to ascend 1 into ★+!
+   */
+  public fuseMatchingTroops(): boolean {
+    const groups = new Map<string, Unit[]>();
+    for (const u of this.units) {
+      if (
+        u.faction === 'player' &&
+        u.kind !== 'serf' &&
+        u.kind !== 'warden' &&
+        u.stars < 3
+      ) {
+        const key = `${u.kind}_${u.stars}`;
+        const arr = groups.get(key) || [];
+        arr.push(u);
+        groups.set(key, arr);
+      }
+    }
+
+    for (const [, list] of groups) {
+      if (list.length >= 3) {
+        // Keep the healthiest/closest, absorb 2 into it!
+        const survivor = list[0];
+        const sac1 = list[1];
+        const sac2 = list[2];
+        this.spawnBurst(sac1.x, sac1.y - 8, PALETTE.cyanGlow, 10);
+        this.spawnBurst(sac2.x, sac2.y - 8, PALETTE.cyanGlow, 10);
+        this.units = this.units.filter((u) => u.id !== sac1.id && u.id !== sac2.id);
+        this.selectedUnitIds.delete(sac1.id);
+        this.selectedUnitIds.delete(sac2.id);
+        this.upgradeUnitStar(survivor);
+        sfx.playAscend();
+        this.emitSnapshot();
+        return true;
+      }
+    }
+    return false;
+  }
+
+  public getAscendableGroupCount(): number {
+    const counts = new Map<string, number>();
+    for (const u of this.units) {
+      if (
+        u.faction === 'player' &&
+        u.kind !== 'serf' &&
+        u.kind !== 'warden' &&
+        u.stars < 3
+      ) {
+        const key = `${u.kind}_${u.stars}`;
+        counts.set(key, (counts.get(key) || 0) + 1);
+      }
+    }
+    let ready = 0;
+    for (const c of counts.values()) {
+      ready += Math.floor(c / 3);
+    }
+    return ready;
+  }
+
+  private offerRelicChoices(): void {
+    const remaining = RELIC_CORES.filter(
+      (c) => !this.activeRelics.includes(c.id)
+    );
+    if (remaining.length === 0) return;
+    const shuffled = [...remaining].sort(() => Math.random() - 0.5);
+    this.pendingRelicChoices = shuffled.slice(0, 3);
+  }
+
+  public chooseRelic(relicId: string): void {
+    if (!this.pendingRelicChoices) return;
+    const chosen = this.pendingRelicChoices.find((c) => c.id === relicId);
+    if (!chosen) return;
+    this.activeRelics.push(chosen.id);
+    this.pendingRelicChoices = null;
+    sfx.playAscend();
+    this.showBanner(`Relic Imprinted: ${chosen.name}!`, 'gold');
+    this.emitSnapshot();
+  }
+
+  // === WORKER ROLE ALLOCATION (Northgard-style 1-click +/-) ===
+  public adjustWorkerRole(role: WorkerRole, delta: number): void {
+    const serfs = this.units.filter(
+      (u) => u.faction === 'player' && u.kind === 'serf'
+    );
+    if (delta > 0) {
+      // Pull from 'auto' first, else another role
+      const candidate =
+        serfs.find((s) => s.workerRole === 'auto') ||
+        serfs.find((s) => s.workerRole !== role);
+      if (candidate) {
+        candidate.workerRole = role;
+        candidate.state = 'idle';
+        candidate.targetNodeId = null;
+        sfx.playClick();
+      }
+    } else if (delta < 0) {
+      const candidate = serfs.find((s) => s.workerRole === role);
+      if (candidate) {
+        candidate.workerRole = 'auto';
+        candidate.state = 'idle';
+        sfx.playClick();
+      }
+    }
+    this.emitSnapshot();
+  }
+
+  public setArmyStance(stance: ArmyStance): void {
+    this.armyStance = stance;
+    for (const u of this.units) {
+      if (u.faction === 'player' && u.kind !== 'serf') {
+        u.stance = stance;
+        if (stance === 'aggressive' && u.state === 'idle') {
+          u.targetX = null;
+          u.targetY = null;
+        }
+      }
+    }
+    sfx.playCommand();
+    this.emitSnapshot();
+  }
+
+  public selectAllArmy(): void {
+    this.selectedBuildingId = null;
+    this.selectedNodeId = null;
+    this.selectedUnitIds.clear();
+    for (const u of this.units) {
+      if (u.faction === 'player' && u.kind !== 'serf') {
+        this.selectedUnitIds.add(u.id);
+      }
+    }
+    sfx.playClick();
+    this.emitSnapshot();
+  }
+
+  public castSolarFlareAt(wx: number, wy: number): boolean {
+    const warden = this.units.find(
+      (u) => u.faction === 'player' && u.kind === 'warden'
+    );
+    if (!warden || warden.abilityCooldown > 0) return false;
+
+    const cdMult = this.activeRelics.includes('arcane_core') ? 0.65 : 1;
+    warden.abilityCooldown = warden.maxAbilityCooldown * cdMult;
+    this.targetingSolarFlare = false;
+
+    sfx.playSolarFlare();
+    this.groundEffects.push({
+      id: this.nextId('fx'),
+      kind: 'solar_flare',
+      x: wx,
+      y: wy,
+      radius: 118,
+      color: PALETTE.goldBright,
+      life: 0.85,
+      maxLife: 0.85,
+    });
+    this.spawnBurst(wx, wy, PALETTE.goldBright, 26);
+
+    for (const u of this.units) {
+      const d = Math.hypot(u.x - wx, u.y - wy);
+      if (d <= 118) {
+        if (u.faction === 'enemy') {
+          this.damageUnit(u, 85);
+        } else {
+          const heal = 55;
+          u.hp = Math.min(u.maxHp, u.hp + heal);
+          this.addFloatingText(u.x, u.y - 22, `+${heal}`, PALETTE.grassBright);
+        }
+      }
+    }
+
+    for (const b of this.buildings) {
+      if (b.faction === 'enemy' && Math.hypot(b.x - wx, b.y - wy) <= 135) {
+        this.damageBuilding(b, 65);
+      }
+    }
+
+    this.emitSnapshot();
+    return true;
+  }
+
+  public callWaveEarly(): void {
+    if (this.status !== 'playing') return;
+    this.freeSpins += 1;
+    this.triggerEnemyWave();
+    this.emitSnapshot();
+  }
+
+  private triggerEnemyWave(): void {
+    this.waveNumber += 1;
+    this.waveTimer = this.realm.waveInterval;
+
+    const spawners = this.buildings.filter(
+      (b) =>
+        b.faction === 'enemy' &&
+        (b.kind === 'enemy_stronghold' || b.kind === 'enemy_hut')
+    );
+    if (spawners.length === 0) return;
+
+    const origin = spawners[this.waveNumber % spawners.length];
+    const keep = this.buildings.find(
+      (b) => b.faction === 'player' && b.kind === 'keep'
+    );
+    const destX = keep ? keep.x : 350;
+    const destY = keep ? keep.y : 900;
+
+    const raiderCount = 2 + this.waveNumber + (this.realm.id - 1);
+    const bruteCount = Math.floor(this.waveNumber / 2);
+    const archerCount = this.waveNumber >= 2 ? Math.ceil(this.waveNumber / 2) : 0;
+    const isBossWave = this.waveNumber === this.realm.totalJudgementWaves;
+
+    const spawned: Unit[] = [];
+    for (let i = 0; i < raiderCount; i++) {
+      spawned.push(
+        this.spawnUnit(
+          'goblin_raider',
+          'enemy',
+          origin.x + (Math.random() - 0.5) * 70,
+          origin.y + 70 + Math.random() * 30
+        )
+      );
+    }
+    for (let i = 0; i < bruteCount; i++) {
+      spawned.push(
+        this.spawnUnit(
+          'orc_brute',
+          'enemy',
+          origin.x + (Math.random() - 0.5) * 60,
+          origin.y + 85
+        )
+      );
+    }
+    for (let i = 0; i < archerCount; i++) {
+      spawned.push(
+        this.spawnUnit(
+          'shadow_archer',
+          'enemy',
+          origin.x + (Math.random() - 0.5) * 60,
+          origin.y + 95
+        )
+      );
+    }
+    if (isBossWave) {
+      spawned.push(
+        this.spawnUnit('dread_warlord', 'enemy', origin.x, origin.y + 100, 2)
+      );
+    }
+
+    for (const u of spawned) {
+      u.state = 'move';
+      u.attackMove = true;
+      u.targetX = destX + (Math.random() - 0.5) * 80;
+      u.targetY = destY + (Math.random() - 0.5) * 80;
+    }
+
+    sfx.playWaveHorn();
+    this.showBanner(
+      isBossWave
+        ? `JUDGEMENT BOSS WAVE ${this.waveNumber}: Malakor the Dread Warlord marches!`
+        : `Raider Wave ${this.waveNumber} approaching from the northeast!`,
+      'warning',
+      5.5
+    );
+  }
+
+  public issueRightClickCommand(wx: number, wy: number): void {
+    if (this.selectedUnitIds.size === 0) return;
+
+    const selected = this.units.filter(
+      (u) => u.faction === 'player' && this.selectedUnitIds.has(u.id)
+    );
+    if (selected.length === 0) return;
+
+    // Check if clicked on an enemy unit
+    const enemyUnit = this.units.find(
+      (e) => e.faction === 'enemy' && Math.hypot(e.x - wx, e.y - wy) < 28
+    );
+    // Check if clicked on an enemy building
+    const enemyBld = this.buildings.find(
+      (b) =>
+        b.faction === 'enemy' &&
+        wx >= b.tx * TILE_SIZE &&
+        wx <= (b.tx + b.w) * TILE_SIZE &&
+        wy >= b.ty * TILE_SIZE &&
+        wy <= (b.ty + b.h) * TILE_SIZE
+    );
+    // Check if clicked on an unfinished player building
+    const unfinishedBld = this.buildings.find(
+      (b) =>
+        b.faction === 'player' &&
+        !b.constructed &&
+        wx >= b.tx * TILE_SIZE - 12 &&
+        wx <= (b.tx + b.w) * TILE_SIZE + 12 &&
+        wy >= b.ty * TILE_SIZE - 12 &&
+        wy <= (b.ty + b.h) * TILE_SIZE + 12
+    );
+    // Check if clicked on a resource node
+    const node = this.nodes.find(
+      (n) => n.amount > 0 && Math.hypot(n.x - wx, n.y - wy) < 28
+    );
+
+    if (enemyUnit || enemyBld) {
+      for (const u of selected) {
+        u.state = 'attack';
+        u.targetUnitId = enemyUnit ? enemyUnit.id : null;
+        u.targetBuildingId = !enemyUnit && enemyBld ? enemyBld.id : null;
+        u.targetNodeId = null;
+      }
+      this.groundEffects.push({
+        id: this.nextId('fx'),
+        kind: 'attack_ring',
+        x: enemyUnit ? enemyUnit.x : enemyBld!.x,
+        y: enemyUnit ? enemyUnit.y : enemyBld!.y,
+        radius: 24,
+        color: PALETTE.crimsonBright,
+        life: 0.45,
+        maxLife: 0.45,
+      });
+      sfx.playAttackCommand();
+      return;
+    }
+
+    // Serf-specific interactions (Build or Gather!)
+    const serfs = selected.filter((u) => u.kind === 'serf');
+    const soldiers = selected.filter((u) => u.kind !== 'serf');
+
+    if (unfinishedBld && serfs.length > 0) {
+      for (const s of serfs) {
+        s.state = 'build';
+        s.targetBuildingId = unfinishedBld.id;
+        s.targetNodeId = null;
+      }
+      sfx.playCommand();
+      if (soldiers.length === 0) return;
+    }
+
+    if (node && serfs.length > 0) {
+      for (const s of serfs) {
+        s.workerRole = node.resource;
+        s.state = 'gather';
+        s.targetNodeId = node.id;
+        s.targetBuildingId = null;
+      }
+      this.groundEffects.push({
+        id: this.nextId('fx'),
+        kind: 'move_ring',
+        x: node.x,
+        y: node.y,
+        radius: 22,
+        color: PALETTE.goldBright,
+        life: 0.4,
+        maxLife: 0.4,
+      });
+      sfx.playCommand();
+      if (soldiers.length === 0) {
+        this.emitSnapshot();
+        return;
+      }
+    }
+
+    // Formation Move (or Attack-Move)
+    const isAttackMove = this.commandMode === 'attack';
+    const cols = Math.max(1, Math.ceil(Math.sqrt(selected.length)));
+    selected.forEach((u, idx) => {
+      const col = idx % cols;
+      const row = Math.floor(idx / cols);
+      const ox = (col - (cols - 1) / 2) * 28;
+      const oy = row * 26;
+      u.state = 'move';
+      u.attackMove = isAttackMove;
+      u.targetX = Math.max(48, Math.min((MAP_W - 1) * TILE_SIZE, wx + ox));
+      u.targetY = Math.max(48, Math.min((MAP_H - 1) * TILE_SIZE, wy + oy));
+      u.targetUnitId = null;
+      u.targetBuildingId = null;
+      u.targetNodeId = null;
+    });
+
+    this.groundEffects.push({
+      id: this.nextId('fx'),
+      kind: isAttackMove ? 'attack_ring' : 'move_ring',
+      x: wx,
+      y: wy,
+      radius: 20,
+      color: isAttackMove ? PALETTE.crimsonBright : PALETTE.grassBright,
+      life: 0.4,
+      maxLife: 0.4,
+    });
+    this.commandMode = 'normal';
+    sfx.playCommand();
+  }
+
+  // === MAIN SIMULATION LOOP ===
+  public update(rawDt: number): void {
+    if (this.paused || this.status !== 'playing') return;
+
+    const dt = Math.min(0.05, rawDt) * this.speed;
+    this.timeElapsed += dt;
+
+    if (this.eventBanner) {
+      this.eventBanner.timer -= rawDt;
+      if (this.eventBanner.timer <= 0) this.eventBanner = null;
+    }
+
+    // Wave Timer
+    this.waveTimer -= dt;
+    if (this.waveTimer <= 0) {
+      this.triggerEnemyWave();
+    }
+
+    // Hero Revive Timer
+    const heroAlive = this.units.some(
+      (u) => u.faction === 'player' && u.kind === 'warden'
+    );
+    if (!heroAlive) {
+      if (this.heroReviveTimer <= 0) {
+        this.heroReviveTimer = 20;
+      } else {
+        this.heroReviveTimer -= dt;
+        if (this.heroReviveTimer <= 0) {
+          this.heroReviveTimer = 0;
+          const keep = this.buildings.find(
+            (b) => b.faction === 'player' && b.kind === 'keep'
+          );
+          if (keep) {
+            this.spawnUnit('warden', 'player', keep.x, keep.y + 92);
+            this.spawnBurst(keep.x, keep.y + 80, PALETTE.cyanGlow, 18);
+            this.showBanner('Radiant Warden has revived at the Keep!', 'info');
+          }
+        }
+      }
+    }
+
+    this.updateBuildings(dt);
+    this.updateUnits(dt);
+    this.updateProjectiles(dt);
+    this.updateParticles(dt);
+
+    // Check Victory / Defeat
+    const enemyLeft = this.buildings.filter((b) => b.faction === 'enemy').length;
+    if (enemyLeft === 0 && this.status === 'playing') {
+      this.status = 'victory';
+      sfx.playVictory();
+      try {
+        const prev = Number(localStorage.getItem('radiant_realms_unlocked') || '1');
+        if (this.realm.id + 1 > prev) {
+          localStorage.setItem(
+            'radiant_realms_unlocked',
+            String(Math.min(3, this.realm.id + 1))
+          );
+        }
+      } catch {
+        // ignore storage errors
+      }
+      this.emitSnapshot();
+      return;
+    }
+
+    const keepAlive = this.buildings.some(
+      (b) => b.faction === 'player' && b.kind === 'keep'
+    );
+    if (!keepAlive && this.status === 'playing') {
+      this.status = 'defeat';
+      this.emitSnapshot();
+      return;
+    }
+
+    this.snapshotTimer += rawDt;
+    if (this.snapshotTimer >= 0.18) {
+      this.snapshotTimer = 0;
+      this.emitSnapshot();
+    }
+  }
+
+  private updateBuildings(dt: number): void {
+    for (const b of this.buildings) {
+      if (b.flashTimer > 0) b.flashTimer -= dt;
+      if (!b.constructed) continue;
+
+      const def = BUILDING_DEFS[b.kind];
+
+      // Training queue
+      if (b.queue.length > 0) {
+        const item = b.queue[0];
+        item.progress += dt;
+        if (item.progress >= item.duration) {
+          b.queue.shift();
+          const u = this.spawnUnit(
+            item.unitKind,
+            b.faction,
+            b.rallyX + (Math.random() - 0.5) * 26,
+            b.rallyY + (Math.random() - 0.5) * 14
+          );
+          this.spawnBurst(u.x, u.y - 8, PALETTE.royalBright, 8);
+        }
+      }
+
+      // Passive resource & healing ticks
+      b.passiveTimer += dt;
+      if (b.faction === 'player') {
+        if (b.kind === 'cottage' && b.passiveTimer >= 8) {
+          b.passiveTimer = 0;
+          this.resources.gold += 2;
+          this.addFloatingText(b.x, b.y - 26, '+2g', PALETTE.goldBright);
+        } else if (b.kind === 'windmill' && b.passiveTimer >= 5) {
+          b.passiveTimer = 0;
+          this.resources.food += 7;
+          this.addFloatingText(b.x, b.y - 30, '+7 Food', PALETTE.grassBright);
+        } else if (b.kind === 'lumber_camp' && b.passiveTimer >= 6) {
+          b.passiveTimer = 0;
+          this.resources.wood += 4;
+        } else if (b.kind === 'quarry' && b.passiveTimer >= 6) {
+          b.passiveTimer = 0;
+          this.resources.stone += 3;
+        } else if (b.kind === 'blacksmith' && b.passiveTimer >= 8) {
+          b.passiveTimer = 0;
+          this.resources.gold += 2;
+        } else if (b.kind === 'sun_sanctum' && b.passiveTimer >= 2.2) {
+          b.passiveTimer = 0;
+          for (const u of this.units) {
+            if (
+              u.faction === 'player' &&
+              u.hp < u.maxHp &&
+              Math.hypot(u.x - b.x, u.y - b.y) <= 230
+            ) {
+              u.hp = Math.min(u.maxHp, u.hp + 10);
+              this.spawnBurst(u.x, u.y - 10, PALETTE.cyanGlow, 3);
+            }
+          }
+        }
+      }
+
+      // Tower / Keep / Stronghold defensive attacks
+      if (def.attackDamage && def.attackRange && def.attackCooldown) {
+        b.attackTimer -= dt;
+        if (b.attackTimer <= 0) {
+          const target = this.findNearestEnemyUnit(
+            b.x,
+            b.y,
+            b.faction,
+            def.attackRange
+          );
+          if (target) {
+            const speedBoost =
+              b.faction === 'player' &&
+              this.activeRelics.includes('ranger_core')
+                ? 0.8
+                : 1;
+            b.attackTimer = def.attackCooldown * speedBoost;
+            const dmgMult =
+              b.faction === 'player' &&
+              this.unlockedTechs.has('tempered_blades')
+                ? 1.25
+                : 1;
+            this.projectiles.push({
+              id: this.nextId('proj'),
+              kind: b.faction === 'player' ? 'tower_bolt' : 'shadow_bolt',
+              faction: b.faction,
+              startX: b.x,
+              startY: b.y - 34,
+              x: b.x,
+              y: b.y - 34,
+              targetX: target.x,
+              targetY: target.y - 10,
+              targetUnitId: target.id,
+              targetBuildingId: null,
+              progress: 0,
+              duration: 0.28,
+              arcHeight: 24,
+              damage: Math.round(def.attackDamage * dmgMult),
+              splashRadius: 0,
+            });
+          }
+        }
+      }
+    }
+  }
+
+  private updateUnits(dt: number): void {
+    for (const n of this.nodes) {
+      if (n.shakeTimer > 0) n.shakeTimer -= dt;
+    }
+
+    for (const u of this.units) {
+      u.animTime += dt * 7;
+      if (u.flashTimer > 0) u.flashTimer -= dt;
+      if (u.attackTimer > 0) u.attackTimer -= dt;
+      if (u.abilityCooldown > 0) u.abilityCooldown = Math.max(0, u.abilityCooldown - dt);
+
+      // Lionheart Core melee regen
+      if (
+        u.faction === 'player' &&
+        !UNIT_DEFS[u.kind].isRanged &&
+        u.kind !== 'serf' &&
+        u.hp < u.maxHp &&
+        this.activeRelics.includes('knight_core')
+      ) {
+        u.hp = Math.min(u.maxHp, u.hp + 3 * dt);
+      }
+
+      if (u.kind === 'serf') {
+        this.updateSerfAI(u, dt);
+      } else {
+        this.updateCombatUnitAI(u, dt);
+      }
+    }
+
+    // Gentle unit separation so armies spread cleanly instead of stacking on 1 pixel
+    for (let i = 0; i < this.units.length; i++) {
+      const a = this.units[i];
+      for (let j = i + 1; j < this.units.length; j++) {
+        const b = this.units[j];
+        const dx = b.x - a.x;
+        const dy = b.y - a.y;
+        const d = Math.hypot(dx, dy);
+        const minDist = 17;
+        if (d > 0.01 && d < minDist) {
+          const push = ((minDist - d) / minDist) * 32 * dt;
+          const nx = dx / d;
+          const ny = dy / d;
+          this.tryMovePoint(a, -nx * push, -ny * push);
+          this.tryMovePoint(b, nx * push, ny * push);
+        } else if (d <= 0.01) {
+          this.tryMovePoint(b, 4 * dt, 0);
+        }
+      }
+    }
+  }
+
+  private updateSerfAI(u: Unit, dt: number): void {
+    const toolBoost = this.unlockedTechs.has('forester_axes') ? 1.35 : 1;
+    const speedBoost = this.unlockedTechs.has('forester_axes') ? 1.15 : 1;
+    const moveSpeed = UNIT_DEFS.serf.speed * speedBoost;
+
+    // 1. Building construction priority
+    if (u.state === 'build' && u.targetBuildingId) {
+      const b = this.buildings.find((x) => x.id === u.targetBuildingId);
+      if (!b || b.constructed) {
+        u.state = 'idle';
+        u.targetBuildingId = null;
+        return;
+      }
+      const dist = Math.hypot(u.x - b.x, u.y - b.y);
+      const reach = Math.max(b.w, b.h) * (TILE_SIZE * 0.62) + 22;
+      if (dist > reach) {
+        this.moveTowards(u, b.x, b.y, moveSpeed, dt);
+      } else {
+        const def = BUILDING_DEFS[b.kind];
+        const rate = (1 / def.buildTime) * toolBoost * dt;
+        b.buildProgress = Math.min(1, b.buildProgress + rate);
+        b.hp = Math.min(b.maxHp, b.hp + def.maxHp * rate * 0.8);
+        if (Math.random() < 0.2) {
+          this.spawnBurst(
+            b.x + (Math.random() - 0.5) * 30,
+            b.y,
+            PALETTE.sandLight,
+            2
+          );
+        }
+        if (b.buildProgress >= 1) {
+          b.constructed = true;
+          b.hp = b.maxHp;
+          sfx.playBuildComplete();
+          this.spawnBurst(b.x, b.y - 16, PALETTE.goldBright, 14);
+          if (b.kind === 'sun_sanctum') this.recalcSpinCost();
+          u.state = 'idle';
+          u.targetBuildingId = null;
+        }
+      }
+      return;
+    }
+
+    // 2. Returning cargo to depot
+    if (u.state === 'return_cargo' && u.carryType && u.carryAmount > 0) {
+      const depot = this.findNearestDepot(u.x, u.y, u.carryType);
+      if (!depot) {
+        u.state = 'idle';
+        return;
+      }
+      const reach = Math.max(depot.w, depot.h) * (TILE_SIZE * 0.6) + 22;
+      if (Math.hypot(u.x - depot.x, u.y - depot.y) > reach) {
+        this.moveTowards(u, depot.x, depot.y, moveSpeed, dt);
+      } else {
+        this.resources[u.carryType] += u.carryAmount;
+        const col =
+          u.carryType === 'gold'
+            ? PALETTE.goldBright
+            : u.carryType === 'food'
+            ? PALETTE.grassBright
+            : PALETTE.white;
+        this.addFloatingText(
+          depot.x,
+          depot.y - 26,
+          `+${u.carryAmount}`,
+          col
+        );
+        u.carryAmount = 0;
+        u.carryType = null;
+        if (u.targetNodeId) {
+          u.state = 'gather';
+        } else {
+          u.state = 'idle';
+        }
+      }
+      return;
+    }
+
+    // 3. Gathering at a Resource Node
+    if (u.state === 'gather' && u.targetNodeId) {
+      const node = this.nodes.find((n) => n.id === u.targetNodeId);
+      if (!node || node.amount <= 0) {
+        u.targetNodeId = null;
+        u.state = 'idle';
+        return;
+      }
+      if (Math.hypot(u.x - node.x, u.y - node.y) > 30) {
+        this.moveTowards(u, node.x, node.y, moveSpeed, dt);
+      } else {
+        u.facing = node.x >= u.x ? 1 : -1;
+        u.gatherTimer += dt * toolBoost;
+        if (u.gatherTimer >= 1.65) {
+          u.gatherTimer = 0;
+          node.shakeTimer = 0.22;
+          let yieldAmt = 9;
+          if (
+            node.resource === 'wood' &&
+            this.buildings.some(
+              (b) =>
+                b.faction === 'player' &&
+                b.kind === 'lumber_camp' &&
+                b.constructed
+            )
+          ) {
+            yieldAmt = 12;
+          }
+          if (
+            (node.resource === 'stone' || node.resource === 'gold') &&
+            this.buildings.some(
+              (b) =>
+                b.faction === 'player' && b.kind === 'quarry' && b.constructed
+            )
+          ) {
+            yieldAmt = 12;
+          }
+          const taken = Math.min(node.amount, yieldAmt);
+          node.amount -= taken;
+          u.carryType = node.resource;
+          u.carryAmount = taken;
+          const pColor =
+            node.resource === 'wood'
+              ? PALETTE.woodWarm
+              : node.resource === 'gold'
+              ? PALETTE.goldBright
+              : node.resource === 'food'
+              ? PALETTE.crimsonBright
+              : PALETTE.stoneLight;
+          this.spawnBurst(node.x, node.y - 8, pColor, 5);
+          if (node.amount <= 0) {
+            this.nodes = this.nodes.filter((n) => n.id !== node.id);
+          }
+          u.state = 'return_cargo';
+        }
+      }
+      return;
+    }
+
+    // 4. Manual move
+    if (u.state === 'move' && u.targetX !== null && u.targetY !== null) {
+      if (Math.hypot(u.x - u.targetX, u.y - u.targetY) > 10) {
+        this.moveTowards(u, u.targetX, u.targetY, moveSpeed, dt);
+      } else {
+        u.state = 'idle';
+        u.targetX = null;
+        u.targetY = null;
+      }
+      return;
+    }
+
+    // 5. Idle Serf Auto-Decision (Northgard + Settlers smart worker!)
+    const unfinished = this.buildings.find(
+      (b) => b.faction === 'player' && !b.constructed
+    );
+    if (
+      unfinished &&
+      (u.workerRole === 'build' || u.workerRole === 'auto')
+    ) {
+      u.state = 'build';
+      u.targetBuildingId = unfinished.id;
+      return;
+    }
+
+    let desiredRes: ResourceType | null = null;
+    if (
+      u.workerRole === 'wood' ||
+      u.workerRole === 'stone' ||
+      u.workerRole === 'gold' ||
+      u.workerRole === 'food'
+    ) {
+      desiredRes = u.workerRole;
+    } else {
+      // 'auto': pick lowest stockpile resource that still has nodes on map!
+      const types: ResourceType[] = ['wood', 'food', 'stone', 'gold'];
+      types.sort((a, b) => this.resources[a] - this.resources[b]);
+      desiredRes =
+        types.find((t) => this.nodes.some((n) => n.resource === t && n.amount > 0)) ||
+        null;
+    }
+
+    if (desiredRes) {
+      const node = this.findNearestNode(u.x, u.y, desiredRes);
+      if (node) {
+        u.state = 'gather';
+        u.targetNodeId = node.id;
+      }
+    }
+  }
+
+  private updateCombatUnitAI(u: Unit, dt: number): void {
+    const def = UNIT_DEFS[u.kind];
+
+    // Pure Move order (when not attackMove)
+    if (
+      u.state === 'move' &&
+      !u.attackMove &&
+      u.targetX !== null &&
+      u.targetY !== null
+    ) {
+      if (Math.hypot(u.x - u.targetX, u.y - u.targetY) > 12) {
+        this.moveTowards(u, u.targetX, u.targetY, def.speed, dt);
+        return;
+      } else {
+        u.state = 'idle';
+        u.targetX = null;
+        u.targetY = null;
+      }
+    }
+
+    // Validate explicit target unit / building
+    let targetUnit = u.targetUnitId
+      ? this.units.find((e) => e.id === u.targetUnitId) || null
+      : null;
+    let targetBld = u.targetBuildingId
+      ? this.buildings.find((b) => b.id === u.targetBuildingId) || null
+      : null;
+
+    if (!targetUnit && !targetBld) {
+      u.targetUnitId = null;
+      u.targetBuildingId = null;
+
+      // Scan aggro radius
+      const scanRange =
+        u.faction === 'enemy'
+          ? 270
+          : u.stance === 'aggressive'
+          ? 360
+          : u.stance === 'hold'
+          ? def.range + 40
+          : 260;
+
+      targetUnit = this.findNearestEnemyUnit(u.x, u.y, u.faction, scanRange);
+      if (!targetUnit) {
+        targetBld = this.findNearestEnemyBuilding(
+          u.x,
+          u.y,
+          u.faction,
+          scanRange
+        );
+      }
+    }
+
+    if (targetUnit) {
+      const dist = Math.hypot(u.x - targetUnit.x, u.y - targetUnit.y);
+      if (dist > def.range) {
+        if (u.stance !== 'hold' || u.targetUnitId) {
+          this.moveTowards(u, targetUnit.x, targetUnit.y, def.speed, dt);
+        }
+      } else {
+        u.facing = targetUnit.x >= u.x ? 1 : -1;
+        if (u.attackTimer <= 0) {
+          this.performUnitAttack(u, targetUnit, null);
+        }
+      }
+      return;
+    }
+
+    if (targetBld) {
+      const reach =
+        def.range + Math.max(targetBld.w, targetBld.h) * (TILE_SIZE * 0.45);
+      const dist = Math.hypot(u.x - targetBld.x, u.y - targetBld.y);
+      if (dist > reach) {
+        if (u.stance !== 'hold' || u.targetBuildingId) {
+          this.moveTowards(u, targetBld.x, targetBld.y, def.speed, dt);
+        }
+      } else {
+        u.facing = targetBld.x >= u.x ? 1 : -1;
+        if (u.attackTimer <= 0) {
+          this.performUnitAttack(u, null, targetBld);
+        }
+      }
+      return;
+    }
+
+    // Attack-move continuation
+    if (u.state === 'move' && u.targetX !== null && u.targetY !== null) {
+      if (Math.hypot(u.x - u.targetX, u.y - u.targetY) > 16) {
+        this.moveTowards(u, u.targetX, u.targetY, def.speed, dt);
+      } else {
+        u.state = 'idle';
+        u.targetX = null;
+        u.targetY = null;
+      }
+      return;
+    }
+
+    // Aggressive stance: march toward nearest enemy building across the open map!
+    if (u.faction === 'player' && u.stance === 'aggressive') {
+      const anyEnemyBld = this.findNearestEnemyBuilding(
+        u.x,
+        u.y,
+        'player',
+        9999
+      );
+      if (anyEnemyBld) {
+        this.moveTowards(u, anyEnemyBld.x, anyEnemyBld.y, def.speed, dt);
+      }
+    }
+  }
+
+  private performUnitAttack(
+    attacker: Unit,
+    targetUnit: Unit | null,
+    targetBld: Building | null
+  ): void {
+    const def = UNIT_DEFS[attacker.kind];
+    const speedBoost =
+      attacker.faction === 'player' &&
+      def.isRanged &&
+      this.activeRelics.includes('ranger_core')
+        ? 0.8
+        : 1;
+    attacker.attackTimer = def.attackCooldown * speedBoost;
+
+    let dmg = def.damage;
+    if (attacker.stars === 2) dmg = Math.round(dmg * 1.75);
+    if (attacker.stars === 3) dmg = Math.round(dmg * 2.65);
+
+    if (attacker.faction === 'player') {
+      if (
+        attacker.kind === 'spearman' &&
+        this.activeRelics.includes('spearhead_core')
+      ) {
+        dmg += 5;
+      }
+      if (this.unlockedTechs.has('tempered_blades')) {
+        dmg = Math.round(dmg * 1.25);
+      }
+    }
+
+    if (def.isRanged) {
+      const tx = targetUnit ? targetUnit.x : targetBld!.x;
+      const ty = targetUnit ? targetUnit.y - 8 : targetBld!.y - 10;
+      sfx.playBow();
+      this.projectiles.push({
+        id: this.nextId('proj'),
+        kind:
+          attacker.kind === 'sunweaver'
+            ? 'sun_orb'
+            : attacker.faction === 'enemy'
+            ? 'shadow_bolt'
+            : 'arrow',
+        faction: attacker.faction,
+        startX: attacker.x,
+        startY: attacker.y - 14,
+        x: attacker.x,
+        y: attacker.y - 14,
+        targetX: tx,
+        targetY: ty,
+        targetUnitId: targetUnit ? targetUnit.id : null,
+        targetBuildingId: targetBld ? targetBld.id : null,
+        progress: 0,
+        duration: 0.3,
+        arcHeight: attacker.kind === 'sunweaver' ? 14 : 28,
+        damage: dmg,
+        splashRadius: attacker.kind === 'sunweaver' ? 48 : 0,
+        healFriendly: attacker.kind === 'sunweaver' ? 14 : 0,
+      });
+    } else {
+      sfx.playHit();
+      if (targetUnit) {
+        this.damageUnit(targetUnit, dmg);
+        // Prism Paladin radiant cleave!
+        if (attacker.kind === 'prism_paladin') {
+          this.spawnBurst(targetUnit.x, targetUnit.y - 10, PALETTE.cyanGlow, 8);
+          for (const extra of this.units) {
+            if (
+              extra.faction !== attacker.faction &&
+              extra.id !== targetUnit.id &&
+              Math.hypot(extra.x - targetUnit.x, extra.y - targetUnit.y) < 46
+            ) {
+              this.damageUnit(extra, Math.round(dmg * 0.5));
+            }
+          }
+        }
+      } else if (targetBld) {
+        this.damageBuilding(targetBld, dmg);
+      }
+    }
+  }
+
+  private damageUnit(u: Unit, rawDamage: number): void {
+    const def = UNIT_DEFS[u.kind];
+    const armorBonus =
+      u.faction === 'player' &&
+      u.kind !== 'serf' &&
+      this.unlockedTechs.has('plate_armor')
+        ? 3
+        : 0;
+    const actual = Math.max(2, rawDamage - (def.armor + armorBonus));
+    u.hp -= actual;
+    u.flashTimer = 0.12;
+    this.spawnBurst(
+      u.x,
+      u.y - 10,
+      u.faction === 'enemy' ? PALETTE.crimsonBright : PALETTE.goldBright,
+      3
+    );
+
+    if (u.hp <= 0) {
+      this.units = this.units.filter((x) => x.id !== u.id);
+      this.selectedUnitIds.delete(u.id);
+      this.spawnBurst(
+        u.x,
+        u.y - 8,
+        u.faction === 'enemy' ? PALETTE.crimsonBright : PALETTE.royalBright,
+        12
+      );
+
+      if (u.faction === 'enemy') {
+        const bounty =
+          u.kind === 'dread_warlord'
+            ? 90
+            : u.kind === 'orc_brute'
+            ? 14
+            : 7;
+        this.resources.gold += bounty;
+        this.addFloatingText(u.x, u.y - 20, `+${bounty}g`, PALETTE.goldBright);
+        if (u.kind === 'dread_warlord') {
+          this.freeSpins += 2;
+          this.offerRelicChoices();
+          this.showBanner(
+            'Malakor defeated! +90 Gold, +2 Free Spins & Relic Core!',
+            'gold'
+          );
+        }
+      }
+    }
+  }
+
+  private damageBuilding(b: Building, rawDamage: number): void {
+    b.hp -= rawDamage;
+    b.flashTimer = 0.12;
+    this.spawnBurst(
+      b.x + (Math.random() - 0.5) * 28,
+      b.y - 12,
+      PALETTE.stoneLight,
+      4
+    );
+
+    if (b.hp <= 0) {
+      this.buildings = this.buildings.filter((x) => x.id !== b.id);
+      if (this.selectedBuildingId === b.id) this.selectedBuildingId = null;
+      this.spawnBurst(b.x, b.y - 12, PALETTE.crimsonBright, 24);
+
+      if (b.faction === 'enemy') {
+        const goldReward = b.kind === 'enemy_stronghold' ? 150 : 50;
+        this.resources.gold += goldReward;
+        this.freeSpins += 1;
+        this.addFloatingText(
+          b.x,
+          b.y - 34,
+          `+${goldReward}g & +1 SPIN!`,
+          PALETTE.goldBright
+        );
+        sfx.playAscend();
+        if (b.kind === 'enemy_hut') {
+          this.showBanner(
+            'Raider War-Hut razed! +50 Gold & +1 Free Reliquary Spin!',
+            'gold'
+          );
+        }
+      }
+    }
+  }
+
+  private updateProjectiles(dt: number): void {
+    const alive: Projectile[] = [];
+    for (const p of this.projectiles) {
+      if (p.targetUnitId) {
+        const tu = this.units.find((u) => u.id === p.targetUnitId);
+        if (tu) {
+          p.targetX = tu.x;
+          p.targetY = tu.y - 10;
+        }
+      }
+      p.progress += dt / p.duration;
+      if (p.progress >= 1) {
+        // Impact!
+        if (p.splashRadius > 0) {
+          this.spawnBurst(p.targetX, p.targetY, PALETTE.goldBright, 10);
+          for (const u of this.units) {
+            if (Math.hypot(u.x - p.targetX, u.y - p.targetY) <= p.splashRadius) {
+              if (u.faction !== p.faction) {
+                this.damageUnit(u, p.damage);
+              } else if (p.healFriendly && u.hp < u.maxHp) {
+                u.hp = Math.min(u.maxHp, u.hp + p.healFriendly);
+                this.addFloatingText(
+                  u.x,
+                  u.y - 22,
+                  `+${p.healFriendly}`,
+                  PALETTE.grassBright
+                );
+              }
+            }
+          }
+          if (p.targetBuildingId) {
+            const tb = this.buildings.find((b) => b.id === p.targetBuildingId);
+            if (tb) this.damageBuilding(tb, p.damage);
+          }
+        } else {
+          if (p.targetUnitId) {
+            const tu = this.units.find((u) => u.id === p.targetUnitId);
+            if (tu) this.damageUnit(tu, p.damage);
+          } else if (p.targetBuildingId) {
+            const tb = this.buildings.find((b) => b.id === p.targetBuildingId);
+            if (tb) this.damageBuilding(tb, p.damage);
+          }
+        }
+      } else {
+        p.x = p.startX + (p.targetX - p.startX) * p.progress;
+        p.y = p.startY + (p.targetY - p.startY) * p.progress;
+        alive.push(p);
+      }
+    }
+    this.projectiles = alive;
+  }
+
+  private updateParticles(dt: number): void {
+    this.particles = this.particles.filter((pt) => {
+      pt.life -= dt;
+      pt.x += pt.vx * dt;
+      pt.y += pt.vy * dt;
+      pt.vz -= pt.gravity * dt;
+      pt.z = Math.max(0, pt.z + pt.vz * dt);
+      return pt.life > 0;
+    });
+
+    this.floatingTexts = this.floatingTexts.filter((ft) => {
+      ft.life -= dt;
+      ft.y -= 22 * dt;
+      return ft.life > 0;
+    });
+
+    this.groundEffects = this.groundEffects.filter((fx) => {
+      fx.life -= dt;
+      return fx.life > 0;
+    });
+  }
+
+  private moveTowards(
+    u: Unit,
+    tx: number,
+    ty: number,
+    speed: number,
+    dt: number
+  ): void {
+    const dx = tx - u.x;
+    const dy = ty - u.y;
+    const dist = Math.hypot(dx, dy);
+    if (dist < 1) return;
+
+    u.facing = dx >= 0 ? 1 : -1;
+    const nx = dx / dist;
+    const ny = dy / dist;
+    const step = speed * dt;
+
+    if (!this.tryMovePoint(u, nx * step, ny * step)) {
+      // Smooth slide around water/cliff obstacles!
+      if (!this.tryMovePoint(u, nx * step, 0)) {
+        if (!this.tryMovePoint(u, 0, ny * step)) {
+          // Tangential detour around river bends
+          const perpX = -ny * step;
+          const perpY = nx * step;
+          if (!this.tryMovePoint(u, perpX, perpY)) {
+            this.tryMovePoint(u, -perpX, -perpY);
+          }
+        }
+      }
+    }
+  }
+
+  private tryMovePoint(u: Unit, dx: number, dy: number): boolean {
+    const nx = u.x + dx;
+    const ny = u.y + dy;
+    const tx = Math.floor(nx / TILE_SIZE);
+    const ty = Math.floor(ny / TILE_SIZE);
+    if (tx < 1 || ty < 1 || tx >= MAP_W - 1 || ty >= MAP_H - 1) return false;
+    const tile = this.tiles[ty][tx];
+    if (tile === 'water' || tile === 'cliff') return false;
+    u.x = nx;
+    u.y = ny;
+    return true;
+  }
+
+  private findNearestDepot(
+    x: number,
+    y: number,
+    res: ResourceType
+  ): Building | null {
+    let best: Building | null = null;
+    let bestDist = Infinity;
+    for (const b of this.buildings) {
+      if (b.faction !== 'player' || !b.constructed) continue;
+      const valid =
+        b.kind === 'keep' ||
+        (res === 'wood' && b.kind === 'lumber_camp') ||
+        ((res === 'stone' || res === 'gold') && b.kind === 'quarry') ||
+        (res === 'food' && b.kind === 'windmill');
+      if (valid) {
+        const d = Math.hypot(b.x - x, b.y - y);
+        if (d < bestDist) {
+          bestDist = d;
+          best = b;
+        }
+      }
+    }
+    return best;
+  }
+
+  private findNearestNode(
+    x: number,
+    y: number,
+    res: ResourceType
+  ): ResourceNode | null {
+    let best: ResourceNode | null = null;
+    let bestDist = Infinity;
+    for (const n of this.nodes) {
+      if (n.resource === res && n.amount > 0) {
+        const d = Math.hypot(n.x - x, n.y - y);
+        if (d < bestDist) {
+          bestDist = d;
+          best = n;
+        }
+      }
+    }
+    return best;
+  }
+
+  private findNearestEnemyUnit(
+    x: number,
+    y: number,
+    myFaction: Faction,
+    maxRange: number
+  ): Unit | null {
+    let best: Unit | null = null;
+    let bestDist = maxRange;
+    for (const u of this.units) {
+      if (u.faction !== myFaction) {
+        const d = Math.hypot(u.x - x, u.y - y);
+        if (d <= bestDist) {
+          bestDist = d;
+          best = u;
+        }
+      }
+    }
+    return best;
+  }
+
+  private findNearestEnemyBuilding(
+    x: number,
+    y: number,
+    myFaction: Faction,
+    maxRange: number
+  ): Building | null {
+    let best: Building | null = null;
+    let bestDist = maxRange;
+    for (const b of this.buildings) {
+      if (b.faction !== myFaction) {
+        const d = Math.hypot(b.x - x, b.y - y);
+        if (d <= bestDist) {
+          bestDist = d;
+          best = b;
+        }
+      }
+    }
+    return best;
+  }
+
+  private spawnBurst(x: number, y: number, color: string, count: number): void {
+    for (let i = 0; i < count; i++) {
+      const ang = Math.random() * Math.PI * 2;
+      const spd = 25 + Math.random() * 55;
+      this.particles.push({
+        x,
+        y,
+        z: 4 + Math.random() * 10,
+        vx: Math.cos(ang) * spd,
+        vy: Math.sin(ang) * spd * 0.6,
+        vz: 45 + Math.random() * 55,
+        color,
+        size: PIXEL_SCALE * (Math.random() < 0.35 ? 2 : 1),
+        life: 0.35 + Math.random() * 0.25,
+        maxLife: 0.6,
+        gravity: 190,
+      });
+    }
+  }
+
+  private addFloatingText(
+    x: number,
+    y: number,
+    text: string,
+    color: string
+  ): void {
+    this.floatingTexts.push({
+      id: this.nextId('ft'),
+      x,
+      y,
+      text,
+      color,
+      life: 1.0,
+      maxLife: 1.0,
+    });
+  }
+
+  // === 45° TOP-DOWN 2.5D PIXEL ART RENDERER ===
+  public render(ctx: CanvasRenderingContext2D, viewW: number, viewH: number): void {
+    if (!this.atlas || !this.terrainCanvas) return;
+
+    ctx.imageSmoothingEnabled = false;
+    ctx.fillStyle = PALETTE.ink;
+    ctx.fillRect(0, 0, viewW, viewH);
+
+    ctx.save();
+    ctx.scale(this.zoom, this.zoom);
+    ctx.translate(-Math.round(this.camX), -Math.round(this.camY));
+
+    // 1. Pre-baked crisp pixel terrain
+    ctx.drawImage(this.terrainCanvas, 0, 0);
+
+    // 2. Animated water shimmer ripples
+    const shimmerPhase = Math.floor(this.timeElapsed * 3);
+    ctx.fillStyle = PALETTE.waterBright;
+    for (let ty = 1; ty < MAP_H - 1; ty++) {
+      for (let tx = 1; tx < MAP_W - 1; tx++) {
+        if (this.tiles[ty][tx] === 'water' && (tx + ty + shimmerPhase) % 5 === 0) {
+          ctx.fillRect(
+            tx * TILE_SIZE + 12,
+            ty * TILE_SIZE + 21,
+            PIXEL_SCALE * 3,
+            PIXEL_SCALE
+          );
+        }
+      }
+    }
+
+    // 3. Ground Effects (Solar Flare, Command Rings, Star Ascension Rings)
+    for (const fx of this.groundEffects) {
+      const t = 1 - fx.life / fx.maxLife;
+      ctx.save();
+      ctx.globalAlpha = Math.max(0, fx.life / fx.maxLife);
+      if (fx.kind === 'solar_flare') {
+        ctx.fillStyle = 'rgba(254, 231, 97, 0.28)';
+        ctx.beginPath();
+        ctx.arc(fx.x, fx.y, fx.radius, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = PALETTE.goldBright;
+        ctx.lineWidth = 4;
+        ctx.stroke();
+        // Vertical sunbeam pillar!
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.45)';
+        ctx.fillRect(fx.x - 24 * (1 - t), fx.y - 260, 48 * (1 - t), 260);
+      } else {
+        ctx.strokeStyle = fx.color;
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.ellipse(
+          fx.x,
+          fx.y,
+          fx.radius * (0.4 + t * 0.7),
+          fx.radius * 0.65 * (0.4 + t * 0.7),
+          0,
+          0,
+          Math.PI * 2
+        );
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+
+    // 4. Selection highlight rings under selected buildings / nodes
+    if (this.selectedBuildingId) {
+      const sb = this.buildings.find((b) => b.id === this.selectedBuildingId);
+      if (sb) {
+        ctx.strokeStyle =
+          sb.faction === 'player' ? PALETTE.goldBright : PALETTE.crimsonBright;
+        ctx.lineWidth = 3;
+        ctx.strokeRect(
+          sb.tx * TILE_SIZE + 2,
+          sb.ty * TILE_SIZE + 2,
+          sb.w * TILE_SIZE - 4,
+          sb.h * TILE_SIZE - 4
+        );
+        // Attack range preview if tower/keep
+        const def = BUILDING_DEFS[sb.kind];
+        if (def.attackRange) {
+          ctx.save();
+          ctx.strokeStyle = 'rgba(254, 231, 97, 0.35)';
+          ctx.setLineDash([6, 6]);
+          ctx.beginPath();
+          ctx.arc(sb.x, sb.y, def.attackRange, 0, Math.PI * 2);
+          ctx.stroke();
+          ctx.restore();
+        }
+      }
+    }
+
+    // 5. Collect Y-sorted 2.5D renderables (Resource Nodes + Buildings + Units)
+    type RenderItem = { sortY: number; draw: () => void };
+    const renderList: RenderItem[] = [];
+    const atlas = this.atlas;
+
+    // Resource Nodes
+    for (const n of this.nodes) {
+      renderList.push({
+        sortY: n.y + 12,
+        draw: () => {
+          const variants = atlas.nodes[n.kind];
+          const spr = variants[n.variant % variants.length];
+          const sw = spr.width * PIXEL_SCALE;
+          const sh = spr.height * PIXEL_SCALE;
+          const shakeX =
+            n.shakeTimer > 0 ? Math.sin(this.timeElapsed * 55) * 3 : 0;
+
+          // Oval dark pixel shadow
+          ctx.fillStyle = PALETTE.shadow;
+          ctx.beginPath();
+          ctx.ellipse(n.x, n.y + 12, sw * 0.34, 9, 0, 0, Math.PI * 2);
+          ctx.fill();
+
+          if (this.selectedNodeId === n.id) {
+            ctx.strokeStyle = PALETTE.goldBright;
+            ctx.lineWidth = 3;
+            ctx.beginPath();
+            ctx.ellipse(n.x, n.y + 10, 22, 13, 0, 0, Math.PI * 2);
+            ctx.stroke();
+          }
+
+          ctx.drawImage(
+            spr,
+            Math.round(n.x - sw / 2 + shakeX),
+            Math.round(n.y + 16 - sh),
+            sw,
+            sh
+          );
+
+          // Gold crystal sparkle
+          if (
+            n.kind === 'gold' &&
+            Math.floor(this.timeElapsed * 4 + n.tx) % 5 === 0
+          ) {
+            ctx.fillStyle = PALETTE.white;
+            ctx.fillRect(n.x - 3, n.y - 18, PIXEL_SCALE * 2, PIXEL_SCALE * 2);
+          }
+        },
+      });
+    }
+
+    // Buildings
+    for (const b of this.buildings) {
+      const footBottom = (b.ty + b.h) * TILE_SIZE;
+      renderList.push({
+        sortY: footBottom - 4,
+        draw: () => {
+          const spr =
+            b.kind === 'keep' && b.tier >= 2
+              ? atlas.keepTier2
+              : !b.constructed
+              ? atlas.scaffolding
+              : atlas.buildings[b.kind];
+          const sw = spr.width * PIXEL_SCALE;
+          const sh = spr.height * PIXEL_SCALE;
+
+          // Ground shadow
+          ctx.fillStyle = PALETTE.shadow;
+          ctx.fillRect(
+            b.tx * TILE_SIZE + 4,
+            footBottom - 14,
+            b.w * TILE_SIZE - 8,
+            16
+          );
+
+          ctx.save();
+          if (b.flashTimer > 0) {
+            ctx.filter = 'brightness(1.75)';
+          }
+          ctx.drawImage(
+            spr,
+            Math.round(b.x - sw / 2),
+            Math.round(footBottom - sh),
+            sw,
+            sh
+          );
+          ctx.restore();
+
+          // Live rotating pixel Windmill Sails!
+          if (b.kind === 'windmill' && b.constructed) {
+            const bladeIdx = Math.floor(this.timeElapsed * 5) % 4;
+            const bladeSpr = atlas.windmillBlades[bladeIdx];
+            const bw = bladeSpr.width * PIXEL_SCALE;
+            const bh = bladeSpr.height * PIXEL_SCALE;
+            ctx.drawImage(
+              bladeSpr,
+              Math.round(b.x - bw / 2),
+              Math.round(footBottom - sh - 6),
+              bw,
+              bh
+            );
+          }
+
+          // Construction progress or HP bar
+          if (!b.constructed) {
+            this.drawPixelBar(
+              ctx,
+              b.x - 30,
+              footBottom - sh - 12,
+              60,
+              7,
+              b.buildProgress,
+              PALETTE.goldBright
+            );
+          } else if (b.hp < b.maxHp || b.faction === 'enemy') {
+            this.drawPixelBar(
+              ctx,
+              b.x - 32,
+              footBottom - sh - 10,
+              64,
+              7,
+              b.hp / b.maxHp,
+              b.faction === 'player' ? PALETTE.grassBright : PALETTE.crimsonBright
+            );
+          }
+
+          // Active training bar on player military/keep buildings
+          if (b.constructed && b.queue.length > 0) {
+            const q = b.queue[0];
+            this.drawPixelBar(
+              ctx,
+              b.x - 26,
+              footBottom - 4,
+              52,
+              5,
+              q.progress / q.duration,
+              PALETTE.cyanGlow
+            );
+          }
+        },
+      });
+    }
+
+    // Units
+    for (const u of this.units) {
+      renderList.push({
+        sortY: u.y,
+        draw: () => {
+          const isMoving =
+            u.state === 'move' ||
+            u.state === 'return_cargo' ||
+            (u.state === 'gather' && u.gatherTimer < 0.2);
+          const frame: 0 | 1 =
+            isMoving && Math.floor(u.animTime) % 2 === 1 ? 1 : 0;
+          const frames =
+            u.facing >= 0 ? atlas.unitsRight[u.kind] : atlas.unitsLeft[u.kind];
+          const spr = frames[frame];
+
+          const starScale = u.stars === 3 ? 1.24 : u.stars === 2 ? 1.12 : 1;
+          const sw = Math.round(spr.width * PIXEL_SCALE * starScale);
+          const sh = Math.round(spr.height * PIXEL_SCALE * starScale);
+
+          // Ground shadow
+          ctx.fillStyle = PALETTE.shadow;
+          ctx.beginPath();
+          ctx.ellipse(u.x, u.y + 3, 12 * starScale, 6, 0, 0, Math.PI * 2);
+          ctx.fill();
+
+          // Champion 2★ / 3★ golden ground aura
+          if (u.stars >= 2) {
+            ctx.strokeStyle =
+              u.stars === 3 ? PALETTE.cyanGlow : PALETTE.goldBright;
+            ctx.lineWidth = 2;
+            ctx.beginPath();
+            ctx.ellipse(u.x, u.y + 2, 15 * starScale, 8, 0, 0, Math.PI * 2);
+            ctx.stroke();
+          }
+
+          // Selected unit crisp green/gold ring
+          if (this.selectedUnitIds.has(u.id)) {
+            ctx.strokeStyle = PALETTE.grassBright;
+            ctx.lineWidth = 3;
+            ctx.beginPath();
+            ctx.ellipse(u.x, u.y + 2, 16 * starScale, 9, 0, 0, Math.PI * 2);
+            ctx.stroke();
+          }
+
+          ctx.save();
+          if (u.flashTimer > 0) {
+            ctx.filter = 'brightness(1.85)';
+          }
+          ctx.drawImage(
+            spr,
+            Math.round(u.x - sw / 2),
+            Math.round(u.y + 6 - sh),
+            sw,
+            sh
+          );
+          ctx.restore();
+
+          // Visible resource bundle carried by Serfs!
+          if (u.kind === 'serf' && u.carryType) {
+            const bundleCol =
+              u.carryType === 'wood'
+                ? PALETTE.woodWarm
+                : u.carryType === 'gold'
+                ? PALETTE.goldBright
+                : u.carryType === 'food'
+                ? PALETTE.crimsonBright
+                : PALETTE.stoneLight;
+            ctx.fillStyle = PALETTE.ink;
+            ctx.fillRect(Math.round(u.x - 6), Math.round(u.y - sh + 2), 12, 9);
+            ctx.fillStyle = bundleCol;
+            ctx.fillRect(Math.round(u.x - 4), Math.round(u.y - sh + 4), 8, 5);
+          }
+
+          // Star Ascension ★ badges above 2★/3★ units!
+          if (u.stars >= 2) {
+            ctx.font = 'bold 11px Silkscreen, monospace';
+            ctx.textAlign = 'center';
+            ctx.fillStyle = PALETTE.ink;
+            const starsTxt = u.stars === 3 ? '★★★' : '★★';
+            ctx.fillText(starsTxt, Math.round(u.x) + 1, Math.round(u.y - sh - 6) + 1);
+            ctx.fillStyle =
+              u.stars === 3 ? PALETTE.cyanGlow : PALETTE.goldBright;
+            ctx.fillText(starsTxt, Math.round(u.x), Math.round(u.y - sh - 6));
+          }
+
+          // Health bar when injured or selected or boss
+          if (
+            u.hp < u.maxHp ||
+            this.selectedUnitIds.has(u.id) ||
+            u.kind === 'dread_warlord' ||
+            u.kind === 'warden'
+          ) {
+            const barW = u.kind === 'dread_warlord' ? 44 : 28;
+            this.drawPixelBar(
+              ctx,
+              u.x - barW / 2,
+              u.y - sh - 3,
+              barW,
+              5,
+              u.hp / u.maxHp,
+              u.faction === 'player' ? PALETTE.grassBright : PALETTE.crimsonBright
+            );
+          }
+        },
+      });
+    }
+
+    renderList.sort((a, b) => a.sortY - b.sortY);
+    for (const item of renderList) {
+      item.draw();
+    }
+
+    // 6. Ballistic Projectiles (Arrows, Sun Orbs, Tower Bolts)
+    for (const p of this.projectiles) {
+      const arc = Math.sin(p.progress * Math.PI) * p.arcHeight;
+      const drawY = p.y - arc;
+      // Ground shadow under projectile
+      ctx.fillStyle = PALETTE.shadow;
+      ctx.fillRect(Math.round(p.x - 3), Math.round(p.y), 6, 3);
+
+      ctx.fillStyle = PALETTE.ink;
+      ctx.fillRect(Math.round(p.x - 5), Math.round(drawY - 5), 10, 10);
+      ctx.fillStyle =
+        p.kind === 'sun_orb'
+          ? PALETTE.goldBright
+          : p.kind === 'shadow_bolt'
+          ? PALETTE.voidBright
+          : p.kind === 'tower_bolt'
+          ? PALETTE.cyanGlow
+          : PALETTE.white;
+      ctx.fillRect(Math.round(p.x - 3), Math.round(drawY - 3), 6, 6);
+    }
+
+    // 7. Pixel Particles
+    for (const pt of this.particles) {
+      ctx.fillStyle = PALETTE.ink;
+      ctx.fillRect(
+        Math.round(pt.x - 1),
+        Math.round(pt.y - pt.z - 1),
+        pt.size + 2,
+        pt.size + 2
+      );
+      ctx.fillStyle = pt.color;
+      ctx.fillRect(
+        Math.round(pt.x),
+        Math.round(pt.y - pt.z),
+        pt.size,
+        pt.size
+      );
+    }
+
+    // 8. Building Placement Ghost Preview
+    if (this.placingBuilding) {
+      const def = BUILDING_DEFS[this.placingBuilding];
+      const gx = Math.floor(this.hoverWorldX / TILE_SIZE);
+      const gy = Math.floor(this.hoverWorldY / TILE_SIZE);
+      const valid =
+        this.canPlaceBuildingAt(this.placingBuilding, gx, gy) &&
+        this.canAfford(def.cost);
+      const spr = atlas.buildings[this.placingBuilding];
+      const sw = spr.width * PIXEL_SCALE;
+      const sh = spr.height * PIXEL_SCALE;
+      const footBottom = (gy + def.footprintH) * TILE_SIZE;
+      const cx = (gx + def.footprintW / 2) * TILE_SIZE;
+
+      ctx.fillStyle = valid
+        ? 'rgba(99, 199, 77, 0.35)'
+        : 'rgba(240, 79, 88, 0.42)';
+      ctx.fillRect(
+        gx * TILE_SIZE,
+        gy * TILE_SIZE,
+        def.footprintW * TILE_SIZE,
+        def.footprintH * TILE_SIZE
+      );
+      ctx.strokeStyle = valid ? PALETTE.grassBright : PALETTE.crimsonBright;
+      ctx.lineWidth = 3;
+      ctx.strokeRect(
+        gx * TILE_SIZE,
+        gy * TILE_SIZE,
+        def.footprintW * TILE_SIZE,
+        def.footprintH * TILE_SIZE
+      );
+
+      ctx.save();
+      ctx.globalAlpha = 0.78;
+      ctx.drawImage(
+        spr,
+        Math.round(cx - sw / 2),
+        Math.round(footBottom - sh),
+        sw,
+        sh
+      );
+      ctx.restore();
+    }
+
+    // 9. Solar Flare AoE Targeting Reticle
+    if (this.targetingSolarFlare) {
+      ctx.save();
+      ctx.fillStyle = 'rgba(254, 231, 97, 0.2)';
+      ctx.beginPath();
+      ctx.arc(this.hoverWorldX, this.hoverWorldY, 118, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = PALETTE.goldBright;
+      ctx.lineWidth = 3;
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // 10. Floating Resource / Damage Numbers
+    ctx.font = 'bold 12px Silkscreen, monospace';
+    ctx.textAlign = 'center';
+    for (const ft of this.floatingTexts) {
+      ctx.fillStyle = PALETTE.ink;
+      ctx.fillText(ft.text, Math.round(ft.x) + 2, Math.round(ft.y) + 2);
+      ctx.fillStyle = ft.color;
+      ctx.fillText(ft.text, Math.round(ft.x), Math.round(ft.y));
+    }
+
+    // 11. Drag Selection Box
+    if (this.dragBox) {
+      const bx = Math.min(this.dragBox.startX, this.dragBox.endX);
+      const by = Math.min(this.dragBox.startY, this.dragBox.endY);
+      const bw = Math.abs(this.dragBox.endX - this.dragBox.startX);
+      const bh = Math.abs(this.dragBox.endY - this.dragBox.startY);
+      ctx.fillStyle = 'rgba(115, 239, 247, 0.16)';
+      ctx.fillRect(bx, by, bw, bh);
+      ctx.strokeStyle = PALETTE.cyanGlow;
+      ctx.lineWidth = 2;
+      ctx.strokeRect(bx, by, bw, bh);
+    }
+
+    ctx.restore();
+  }
+
+  private drawPixelBar(
+    ctx: CanvasRenderingContext2D,
+    x: number,
+    y: number,
+    w: number,
+    h: number,
+    ratio: number,
+    fillColor: string
+  ) {
+    const rx = Math.round(x);
+    const ry = Math.round(y);
+    ctx.fillStyle = PALETTE.ink;
+    ctx.fillRect(rx - 2, ry - 2, w + 4, h + 4);
+    ctx.fillStyle = PALETTE.slateDark;
+    ctx.fillRect(rx, ry, w, h);
+    const fillW = Math.max(0, Math.min(w, Math.round(w * ratio)));
+    if (fillW > 0) {
+      ctx.fillStyle = fillColor;
+      ctx.fillRect(rx, ry, fillW, h);
+    }
+  }
+
+  public renderMinimap(
+    ctx: CanvasRenderingContext2D,
+    mmW: number,
+    mmH: number,
+    viewW: number,
+    viewH: number
+  ): void {
+    if (!this.terrainCanvas) return;
+    ctx.imageSmoothingEnabled = false;
+    ctx.drawImage(this.terrainCanvas, 0, 0, mmW, mmH);
+
+    const sx = mmW / (MAP_W * TILE_SIZE);
+    const sy = mmH / (MAP_H * TILE_SIZE);
+
+    // Resource dots
+    for (const n of this.nodes) {
+      ctx.fillStyle =
+        n.resource === 'gold'
+          ? PALETTE.goldBright
+          : n.resource === 'stone'
+          ? PALETTE.stoneLight
+          : '#2d6e35';
+      ctx.fillRect(Math.round(n.x * sx) - 1, Math.round(n.y * sy) - 1, 2, 2);
+    }
+
+    // Buildings
+    for (const b of this.buildings) {
+      ctx.fillStyle =
+        b.faction === 'player' ? PALETTE.royalBright : PALETTE.crimsonBright;
+      ctx.fillRect(
+        Math.round(b.tx * TILE_SIZE * sx) - 1,
+        Math.round(b.ty * TILE_SIZE * sy) - 1,
+        Math.max(4, Math.round(b.w * TILE_SIZE * sx)),
+        Math.max(4, Math.round(b.h * TILE_SIZE * sy))
+      );
+    }
+
+    // Units
+    for (const u of this.units) {
+      ctx.fillStyle =
+        u.faction === 'player' ? PALETTE.goldBright : '#ff3b4e';
+      ctx.fillRect(Math.round(u.x * sx) - 1, Math.round(u.y * sy) - 1, 3, 3);
+    }
+
+    // Camera viewport rectangle
+    const vx = this.camX * sx;
+    const vy = this.camY * sy;
+    const vw = (viewW / this.zoom) * sx;
+    const vh = (viewH / this.zoom) * sy;
+    ctx.strokeStyle = PALETTE.white;
+    ctx.lineWidth = 1.5;
+    ctx.strokeRect(vx, vy, vw, vh);
+  }
+
+  public emitSnapshot(): void {
+    if (!this.onSnapshot) return;
+    const pop = this.getPopStats();
+    const roleCounts: Record<WorkerRole, number> = {
+      auto: 0,
+      wood: 0,
+      stone: 0,
+      gold: 0,
+      food: 0,
+      build: 0,
+    };
+
+    let serfCount = 0;
+    let idleSerfCount = 0;
+    let armyCount = 0;
+    let warden: Unit | undefined;
+
+    for (const u of this.units) {
+      if (u.faction === 'player') {
+        if (u.kind === 'serf') {
+          serfCount++;
+          roleCounts[u.workerRole]++;
+          if (u.state === 'idle') idleSerfCount++;
+        } else {
+          armyCount++;
+          if (u.kind === 'warden') warden = u;
+        }
+      }
+    }
+
+    this.onSnapshot({
+      realmId: this.realm.id,
+      realmName: this.realm.name,
+      timeElapsed: this.timeElapsed,
+      paused: this.paused,
+      speed: this.speed,
+      status: this.status,
+      resources: { ...this.resources },
+      popCurrent: pop.current,
+      popMax: pop.max,
+      serfCount,
+      idleSerfCount,
+      armyCount,
+      roleCounts,
+      keepTier: this.getKeepTier(),
+      unlockedTechs: Array.from(this.unlockedTechs),
+      activeRelics: [...this.activeRelics],
+      pendingRelicChoices: this.pendingRelicChoices,
+      spinCost: this.spinCost,
+      freeSpins: this.freeSpins,
+      totalSpins: this.totalSpins,
+      waveNumber: this.waveNumber,
+      waveTimer: Math.max(0, Math.ceil(this.waveTimer)),
+      enemyBuildingsRemaining: this.buildings.filter(
+        (b) => b.faction === 'enemy'
+      ).length,
+      heroAlive: Boolean(warden),
+      heroReviveTimer: Math.ceil(this.heroReviveTimer),
+      heroAbilityReadyIn: warden ? Math.ceil(warden.abilityCooldown) : 0,
+      selectedBuildingId: this.selectedBuildingId,
+      selectedUnitIds: Array.from(this.selectedUnitIds),
+      selectedNodeId: this.selectedNodeId,
+      placingBuilding: this.placingBuilding,
+      targetingSolarFlare: this.targetingSolarFlare,
+      commandMode: this.commandMode,
+      armyStance: this.armyStance,
+      canAscendCount: this.getAscendableGroupCount(),
+      eventBanner: this.eventBanner
+        ? { text: this.eventBanner.text, tone: this.eventBanner.tone }
+        : null,
+    });
+  }
+}

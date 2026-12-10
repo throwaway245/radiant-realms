@@ -18,9 +18,19 @@ Slotbound was listed in the list of four games above mainly for the art style an
 
 However, neither a slot machine nor merging troops into one troop should be present in Radiant Realms.
 
+The world/map has fog of war of two types: terrain that has never been seen before by us is completely black and thus not visible. Terrain that we have seen before but that is currently not in view of any troop or any building of ours is dark/grayed out (we cannot see troops or buildings or anything dynamic at this part of the world/map though!).
+
+The world is made up of terrain tiles and there is this inherent notion of things in the world being a roughly some multiple of the tile size in size. E.g. a stone wall might be 1 tile thick.
+A troop might be 1 tile wide and 2 tiles high.
+However, when it comes to world positions, positions are continuous, there is no grid, or regions. Troops can be at any location, and troops and buildings have hitboxes.
+Buildings can be placed whereever, as long as the position is not obstructed by terrain or by other buildings.
+
+Any world/map/level is a very large circle. Large enough to contain many kingdoms. The level size can very depending on the level though. The 2D camera can only ever see a small rectangular region of the world. The out of bounds section of the level (outside of the circular world map) appears black just like its always in the fog of war.
+
 # Art style
 
 The art style is heavily inspired by Arc Lands (pixel art, small but prominent color palette, thick dark outlines).
-The game is viewed from the top down (viewed from the front; orthogonal projection, but its not true 3D anyways its 2D that fakes being 3D), at a 45 degree vertical angle. 
+The game is viewed from the top down (viewed from the front; orthogonal projection, but its not true 3D anyways its 2D that fakes being 3D), at a 45 degree vertical angle.
+To make this clear: its not isometric, its top down, front facing, as can be seen in the game Arc Lands.
 
 Slotbound has a similar and also quite charming art style, although there are differences, mainly that the Slotbound sprites do not have the thick outline.

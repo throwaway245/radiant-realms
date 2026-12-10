@@ -1,0 +1,335 @@
+export type Faction = 'player' | 'enemy';
+
+export type ResourceType = 'wood' | 'stone' | 'food' | 'gold';
+
+export interface Resources {
+  wood: number;
+  stone: number;
+  food: number;
+  gold: number;
+}
+
+export type TileType =
+  | 'grass'
+  | 'meadow'
+  | 'dirt'
+  | 'cobble'
+  | 'sand'
+  | 'water'
+  | 'cliff'
+  | 'corrupted';
+
+export type ResourceNodeKind = 'tree' | 'oak' | 'stone' | 'gold' | 'berry';
+
+export interface ResourceNode {
+  id: string;
+  kind: ResourceNodeKind;
+  resource: ResourceType;
+  tx: number; // tile x
+  ty: number; // tile y
+  x: number; // world pixel x
+  y: number; // world pixel y
+  amount: number;
+  maxAmount: number;
+  shakeTimer: number;
+  variant: number;
+}
+
+export type PlayerBuildingKind =
+  | 'keep'
+  | 'cottage'
+  | 'lumber_camp'
+  | 'quarry'
+  | 'windmill'
+  | 'barracks'
+  | 'archery_range'
+  | 'watchtower'
+  | 'blacksmith'
+  | 'sun_sanctum';
+
+export type EnemyBuildingKind =
+  | 'enemy_stronghold'
+  | 'enemy_hut'
+  | 'enemy_tower';
+
+export type BuildingKind = PlayerBuildingKind | EnemyBuildingKind;
+
+export interface BuildingDef {
+  kind: BuildingKind;
+  name: string;
+  category: 'economy' | 'military' | 'defense' | 'enemy';
+  description: string;
+  footprintW: number; // in tiles
+  footprintH: number; // in tiles
+  maxHp: number;
+  cost: Partial<Resources>;
+  buildTime: number; // seconds
+  popBonus?: number;
+  attackDamage?: number;
+  attackRange?: number;
+  attackCooldown?: number;
+  requiresTech?: TechId;
+  requiresKeepTier?: number;
+  hotkey?: string;
+}
+
+export interface TrainingQueueItem {
+  unitKind: UnitKind;
+  progress: number;
+  duration: number;
+}
+
+export interface Building {
+  id: string;
+  kind: BuildingKind;
+  faction: Faction;
+  tx: number; // top-left tile x
+  ty: number; // top-left tile y
+  w: number; // tile width
+  h: number; // tile height
+  x: number; // center world x
+  y: number; // center world y
+  hp: number;
+  maxHp: number;
+  constructed: boolean;
+  buildProgress: number; // 0..1
+  tier: number;
+  attackTimer: number;
+  passiveTimer: number;
+  queue: TrainingQueueItem[];
+  rallyX: number;
+  rallyY: number;
+  flashTimer: number;
+}
+
+export type PlayerUnitKind =
+  | 'serf'
+  | 'warden'
+  | 'spearman'
+  | 'swordsman'
+  | 'archer'
+  | 'sunweaver'
+  | 'prism_paladin';
+
+export type EnemyUnitKind =
+  | 'goblin_raider'
+  | 'orc_brute'
+  | 'shadow_archer'
+  | 'dread_warlord';
+
+export type UnitKind = PlayerUnitKind | EnemyUnitKind;
+
+export type WorkerRole = 'auto' | 'wood' | 'stone' | 'gold' | 'food' | 'build';
+
+export type ArmyStance = 'defend' | 'hold' | 'aggressive';
+
+export interface UnitDef {
+  kind: UnitKind;
+  name: string;
+  faction: Faction;
+  description: string;
+  maxHp: number;
+  damage: number;
+  armor: number;
+  speed: number; // world px / sec
+  range: number; // world px
+  attackCooldown: number;
+  cost: Partial<Resources>;
+  trainTime: number;
+  trainedAt?: PlayerBuildingKind;
+  requiresTech?: TechId;
+  isRanged?: boolean;
+  isHealer?: boolean;
+  isHero?: boolean;
+}
+
+export interface Unit {
+  id: string;
+  kind: UnitKind;
+  faction: Faction;
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  hp: number;
+  maxHp: number;
+  stars: 1 | 2 | 3; // Slotbound Star Ascension rank!
+  facing: -1 | 1;
+  animTime: number;
+  attackTimer: number;
+  flashTimer: number;
+
+  // Orders & AI
+  state: 'idle' | 'move' | 'gather' | 'return_cargo' | 'build' | 'attack';
+  targetX: number | null;
+  targetY: number | null;
+  targetUnitId: string | null;
+  targetBuildingId: string | null;
+  targetNodeId: string | null;
+  attackMove: boolean;
+  stance: ArmyStance;
+
+  // Serf specific
+  workerRole: WorkerRole;
+  gatherTimer: number;
+  carryType: ResourceType | null;
+  carryAmount: number;
+
+  // Hero specific
+  abilityCooldown: number;
+  maxAbilityCooldown: number;
+}
+
+export interface Projectile {
+  id: string;
+  kind: 'arrow' | 'sun_orb' | 'tower_bolt' | 'shadow_bolt';
+  faction: Faction;
+  startX: number;
+  startY: number;
+  x: number;
+  y: number;
+  targetX: number;
+  targetY: number;
+  targetUnitId: string | null;
+  targetBuildingId: string | null;
+  progress: number; // 0..1
+  duration: number;
+  arcHeight: number;
+  damage: number;
+  splashRadius: number;
+  healFriendly?: number;
+}
+
+export interface Particle {
+  x: number;
+  y: number;
+  z: number;
+  vx: number;
+  vy: number;
+  vz: number;
+  color: string;
+  size: number;
+  life: number;
+  maxLife: number;
+  gravity: number;
+}
+
+export interface FloatingText {
+  id: string;
+  x: number;
+  y: number;
+  text: string;
+  color: string;
+  life: number;
+  maxLife: number;
+}
+
+export interface GroundEffect {
+  id: string;
+  kind: 'solar_flare' | 'move_ring' | 'attack_ring' | 'ascend_ring';
+  x: number;
+  y: number;
+  radius: number;
+  color: string;
+  life: number;
+  maxLife: number;
+}
+
+export type TechId =
+  | 'archery_blueprint'
+  | 'watchtower_blueprint'
+  | 'blacksmith_blueprint'
+  | 'knight_training'
+  | 'sanctum_blueprint'
+  | 'tempered_blades'
+  | 'plate_armor'
+  | 'forester_axes';
+
+export interface TechDef {
+  id: TechId;
+  name: string;
+  category: 'buildings' | 'troops' | 'upgrades';
+  description: string;
+  cost: Partial<Resources>;
+  requiresKeepTier?: number;
+  iconSymbol: string;
+}
+
+export type SlotSymbol =
+  | 'spear'
+  | 'sword'
+  | 'bow'
+  | 'sun'
+  | 'serf'
+  | 'gold'
+  | 'star'
+  | 'prism';
+
+export interface SlotPaylineMatch {
+  lineIndex: number;
+  cells: [number, number, number]; // indices 0..8
+  symbol: SlotSymbol;
+  rewardText: string;
+}
+
+export interface RelicCoreDef {
+  id: string;
+  name: string;
+  rarity: 'common' | 'rare' | 'radiant';
+  description: string;
+  accentColor: string;
+  symbolBoost?: SlotSymbol;
+}
+
+export interface CampaignRealmConfig {
+  id: number;
+  name: string;
+  subtitle: string;
+  difficulty: 'Normal' | 'Challenging' | 'Heroic';
+  biome: 'meadow' | 'amber' | 'obsidian';
+  description: string;
+  startingResources: Resources;
+  waveInterval: number;
+  totalJudgementWaves: number;
+  unlockDescription: string;
+  startingTechs: TechId[];
+  seed: number;
+}
+
+export interface GameSnapshot {
+  realmId: number;
+  realmName: string;
+  timeElapsed: number;
+  paused: boolean;
+  speed: 1 | 2;
+  status: 'playing' | 'victory' | 'defeat';
+  resources: Resources;
+  popCurrent: number;
+  popMax: number;
+  serfCount: number;
+  idleSerfCount: number;
+  armyCount: number;
+  roleCounts: Record<WorkerRole, number>;
+  keepTier: number;
+  unlockedTechs: TechId[];
+  activeRelics: string[];
+  pendingRelicChoices: RelicCoreDef[] | null;
+  spinCost: number;
+  freeSpins: number;
+  totalSpins: number;
+  waveNumber: number;
+  waveTimer: number;
+  enemyBuildingsRemaining: number;
+  heroAlive: boolean;
+  heroReviveTimer: number;
+  heroAbilityReadyIn: number;
+  selectedBuildingId: string | null;
+  selectedUnitIds: string[];
+  selectedNodeId: string | null;
+  placingBuilding: PlayerBuildingKind | null;
+  targetingSolarFlare: boolean;
+  commandMode: 'normal' | 'move' | 'attack';
+  armyStance: ArmyStance;
+  canAscendCount: number;
+  eventBanner: { text: string; tone: 'info' | 'warning' | 'gold' } | null;
+}
