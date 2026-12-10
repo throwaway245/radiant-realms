@@ -11,6 +11,7 @@ int main() {
   Engine game(56, 40, 7);
   const int homeX = game.width() / 2, homeY = game.height() / 2;
   assert(game.width() == 56 && game.height() == 40);
+  assert(game.selectedBuildingId() == game.keepId());
   assert(game.units().size() >= 6);
   assert(game.buildings().size() >= 5);
   assert(game.populationCap() == 22);
@@ -82,6 +83,7 @@ int main() {
   Engine restored(56, 40, 7);
   assert(restored.load("/tmp/radiant-realms-test.save"));
   assert(restored.realmId() == game.realmId());
+  assert(restored.selectedBuildingId() == restored.keepId());
   assert(restored.researched(Technology::Archery));
   assert(restored.resources().wood == game.resources().wood);
   assert(restored.units().size() == game.units().size());
@@ -177,6 +179,10 @@ int main() {
   const auto orderedGatherer = std::find_if(gatherCommandTest.units().begin(), gatherCommandTest.units().end(), [&](const Unit& u) { return u.id == gathererId; });
   const WorkerRole expectedRole = requestedNode == NodeKind::Tree ? WorkerRole::Wood : requestedNode == NodeKind::Stone ? WorkerRole::Stone : requestedNode == NodeKind::Gold ? WorkerRole::Gold : WorkerRole::Food;
   assert(orderedGatherer != gatherCommandTest.units().end() && orderedGatherer->order == UnitOrder::Gather && orderedGatherer->role == expectedRole && orderedGatherer->carryKind == requestedNode);
+  gatherCommandTest.command(0, 0); // A manual move must not be overwritten by the villager's automatic gathering role.
+  gatherCommandTest.update(.05);
+  const auto movedGatherer = std::find_if(gatherCommandTest.units().begin(), gatherCommandTest.units().end(), [&](const Unit& u) { return u.id == gathererId; });
+  assert(movedGatherer != gatherCommandTest.units().end() && movedGatherer->order == UnitOrder::Move);
 
   Engine commandTest(56, 40, 96);
   const auto testKeep = std::find_if(commandTest.buildings().begin(), commandTest.buildings().end(), [](const Building& b) { return b.kind == BuildingKind::Keep && b.faction == Faction::Player; });
