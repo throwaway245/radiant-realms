@@ -2,8 +2,8 @@ You are an agent working on this game. You are tasked to do an incremental updat
 
 Right now you are asked to work on this:
 
-- improve and flesh out the prototype further
-- make sure that all the terrain is actually a tile map, including the hills (as seen in Arc Lands)
+- port the prototype into C++ (which is supposed to be the starting point of the final game application)
+- you do not have to port the prototype 1 to 1, instead try to improve the project according to PROJECT.md
 
 Complete all the items listed above during this turn.
 After you are done, create a pull request to https://github.com/throwaway245/radiant-realms using the github token provided to you.
