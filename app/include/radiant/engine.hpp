@@ -47,7 +47,8 @@ struct RelicDef { Relic id; const char* title; const char* text; };
 
 class Engine {
  public:
-  Engine(int width = 84, int height = 64, std::uint32_t seed = 245);
+  // Pass zero dimensions for realm-sized campaign maps; explicit dimensions are useful for tests/tools.
+  Engine(int width = 0, int height = 0, std::uint32_t seed = 245);
   void update(double dt);
   bool place(BuildingKind kind, double x, double y);
   bool recruit(UnitKind kind);
@@ -113,6 +114,8 @@ class Engine {
 
  private:
   int width_, height_, nextId_{1}, keepId_{-1}, selectedBuildingId_{-1}, realmId_{1}, keepTier_{1}, unlockedRealm_{1};
+  bool realmSizedMaps_{};
+  double homeX_{}, homeY_{};
   std::string realmName_{"Sunlit Meadowlands"}, banner_;
   std::uint32_t seed_;
   std::vector<Tile> tiles_;
@@ -149,6 +152,7 @@ class Engine {
   bool hasRelic(Relic relic) const;
 };
 
+int campaignMapDiameter(int realmId);
 std::string name(BuildingKind kind);
 std::string name(UnitKind kind);
 std::string relicName(Relic relic);

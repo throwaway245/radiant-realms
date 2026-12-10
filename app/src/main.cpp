@@ -27,7 +27,7 @@ int main() {
 }
 #else
 namespace {
-constexpr int ViewW=1280,ViewH=800,HeaderH=72,FooterH=116;
+constexpr int ViewW=1280,ViewH=720,HeaderH=72,FooterH=116;
 const Technology TechList[]={Technology::Archery,Technology::WatchtowerBlueprint,Technology::BlacksmithBlueprint,Technology::KnightTraining,Technology::SanctumBlueprint,Technology::TemperedBlades,Technology::PlateArmor,Technology::ForesterAxes,Technology::PrismaticRites};
 const BuildingKind BuildKeys[]={BuildingKind::Cottage,BuildingKind::LumberCamp,BuildingKind::Quarry,BuildingKind::Windmill,BuildingKind::Barracks,BuildingKind::ArcheryRange,BuildingKind::Watchtower,BuildingKind::Blacksmith,BuildingKind::SunSanctum,BuildingKind::StoneWall};
 const UnitKind TrainKeys[]={UnitKind::Villager,UnitKind::Spearman,UnitKind::Swordsman,UnitKind::Archer,UnitKind::Sunweaver,UnitKind::PrismPaladin};
@@ -42,7 +42,7 @@ struct Frontend {
   bool techMenu{},campaignMenu{},helpMenu{};
   BuildingKind placement{BuildingKind::LumberCamp}; WorkerRole selectedRole{WorkerRole::Wood};
   int lastX{},lastY{},selectStartX{},selectStartY{};double selectStartWX{},selectStartWY{};std::string savePath;std::unordered_map<std::string,unsigned long> colors;
-  explicit Frontend(Display*d,int s,Window w,GC g):display(d),window(w),gc(g),screen(s),game(84,64,245){
+  explicit Frontend(Display*d,int s,Window w,GC g):display(d),window(w),gc(g),screen(s),game(0,0,245){
     const char*home=std::getenv("HOME");savePath=home?std::string(home)+"/.radiant-realms-save":"radiant-realms.save";
     if(!game.load(savePath))game.startRealm(1);centerOnKeep();
   }
@@ -113,7 +113,7 @@ struct Frontend {
   void drawRelicMenu(){overlayCard("CHOOSE A RELIC","Choose one permanent boon for this realm");const auto&choices=game.relicChoices();for(size_t i=0;i<choices.size();++i){const int y=ViewH/2-153+static_cast<int>(i)*84;text(ViewW/2-220,y,"["+std::to_string(i+1)+"]  "+relicName(choices[i]),"#f0d48a");text(ViewW/2-185,y+24,relicDescription(choices[i]),"#d5d0c5");}text(ViewW/2-220,ViewH/2+181,"Choice pauses the realm until selected.","#aaa79d");}
   std::string relicDescription(Relic r)const{switch(r){case Relic::VanguardBanner:return "Spearmen and Knights deal +5 damage.";case Relic::SunfeatherQuiver:return "Archers, Mages and towers attack faster.";case Relic::GoldenHarvest:return "Villagers carry more from each resource node.";case Relic::Hearthstone:return "+8 population capacity.";case Relic::LionheartCrest:return "Melee troops regenerate health over time.";case Relic::ArclandsConduit:return "Solar Flare recharges faster.";case Relic::RadiantPrism:return "Your troops and towers deal bonus damage.";}return "";}
   void render(){drawWorld();drawHud();XFlush(display);}
-  void zoomAt(int x,int y,double factor){const double wx=camX+x/zoom,wy=camY+y/zoom;zoom=std::clamp(zoom*factor,.55,2.5);camX=wx-x/zoom;camY=wy-y/zoom;}
+  void zoomAt(int x,int y,double factor){const double wx=camX+x/zoom,wy=camY+y/zoom;const int step=factor>1?1:-1;zoom=std::clamp(std::round(zoom)+step,1.0,4.0);camX=wx-x/zoom;camY=wy-y/zoom;}
   void useTech(int n){if(n<0||n>=9)return;if(game.research(TechList[n]))techMenu=false;}
   void keyDown(XKeyEvent&e){const KeySym k=XLookupKeysym(&e,0);const bool shift=(e.state&ShiftMask)!=0;
     if(k==XK_w||k==XK_Up)panUp=true;if(k==XK_s||k==XK_Down)panDown=true;if(k==XK_a||k==XK_Left)panLeft=true;if(k==XK_d||k==XK_Right)panRight=true;if(e.keycode&&e.type==KeyPress&&e.state&ControlMask)return;

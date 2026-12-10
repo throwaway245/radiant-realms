@@ -9,17 +9,18 @@
 #include <queue>
 #include <random>
 #include <sstream>
+#include <tuple>
 
 namespace radiant {
 namespace {
 constexpr double Pi = 3.14159265358979323846;
 struct UnitSpec { double hp, damage, armor, speed, range; bool ranged; Faction faction; BuildingKind host; double time; Resources cost; };
 struct BuildingSpec { int width, height; double hp, time; Resources cost; int pop; };
-struct RealmSpec { const char* name; Resources stock; int seed; double wave; int waveCount; };
+struct RealmSpec { const char* name; Resources stock; int seed; double wave; int waveCount; int radius; };
 const RealmSpec Realms[] = {
-  {"Sunlit Meadowlands", {240,150,220,110}, 1042,105,4},
-  {"Amber Crags", {260,180,230,130}, 2089,60,5},
-  {"Obsidian Rift", {300,230,260,160}, 3317,54,6}
+  {"Sunlit Meadowlands", {240,150,220,110}, 1042,105,4,36},
+  {"Amber Crags", {260,180,230,130}, 2089,60,5,44},
+  {"Obsidian Rift", {300,230,260,160}, 3317,54,6,52}
 };
 double dist(double ax,double ay,double bx,double by){return std::hypot(ax-bx,ay-by);}
 int index(WorkerRole r){return static_cast<int>(r);}
@@ -79,18 +80,22 @@ TechSpec spec(Technology t) {
 bool isMilitary(UnitKind k){return k!=UnitKind::Villager;}
 }
 
-Engine::Engine(int width,int height,std::uint32_t seed):width_(width),height_(height),seed_(seed){if(width_<8||height_<8)throw std::invalid_argument("map must be at least 8x8");startRealm(1);}
+Engine::Engine(int width,int height,std::uint32_t seed):width_(width),height_(height),realmSizedMaps_(width==0&&height==0),seed_(seed){if((width_==0)!=(height_==0)||width_<0||height_<0||(width_>0&&(width_<8||height_<8)))throw std::invalid_argument("dimensions must both be zero or at least 8x8");startRealm(1);}
 
 void Engine::startRealm(int id){
   if(id<1||id>3||id>unlockedRealm_)return;
-  realmId_=id;realmName_=Realms[id-1].name;seed_=static_cast<std::uint32_t>(Realms[id-1].seed);
+  realmId_=id;if(realmSizedMaps_)width_=height_=2*Realms[id-1].radius;
+  realmName_=Realms[id-1].name;seed_=static_cast<std::uint32_t>(Realms[id-1].seed);
   resources_=Realms[id-1].stock;nextId_=1;keepId_=-1;selectedBuildingId_=-1;keepTier_=1;elapsed_=0;seasonTimer_=180;weatherTimer_=25;raidTimer_=Realms[id-1].wave;
   passiveTimer_=0;wave_=0;kills_=0;heroReviveTimer_=0;stance_=ArmyStance::Defend;weather_=Weather::Clear;speed_=1;winter_=paused_=defeated_=won_=false;
   techs_.clear();relics_.clear();relicChoices_.clear();relicChoicePending_=false;workerRoles_.fill(0);banner_.clear();bannerTimer_=0;
   if(id>=2){techs_.push_back(Technology::Archery);techs_.push_back(Technology::WatchtowerBlueprint);}
   if(id>=3)techs_.push_back(Technology::BlacksmithBlueprint);
-  buildings_.clear();units_.clear();nodes_.clear();projectiles_.clear();generateWorld();
-  const double cx=width_*TileSize/2.0,cy=height_*TileSize/2.0;
+  buildings_.clear();units_.clear();nodes_.clear();projectiles_.clear();
+  if(realmSizedMaps_){const double r=Realms[id-1].radius;const double rawX=r*(1-.42/std::sqrt(2.0)),rawY=r*(1+.42/std::sqrt(2.0));homeX_=(std::round(rawX-1.5)+1.5)*TileSize;homeY_=(std::round(rawY-1.5)+1.5)*TileSize;}
+  else{homeX_=width_*TileSize/2.0;homeY_=height_*TileSize/2.0;}
+  generateWorld();
+  const double cx=homeX_,cy=homeY_;
   addBuilding(BuildingKind::Keep,Faction::Player,cx,cy);keepId_=buildings_.back().id;
   if(id==1){
     addBuilding(BuildingKind::Cottage,Faction::Player,cx-4.25*TileSize,cy-.85*TileSize);
@@ -98,11 +103,24 @@ void Engine::startRealm(int id){
     addBuilding(BuildingKind::Windmill,Faction::Player,cx+4.65*TileSize,cy-.70*TileSize);
     addBuilding(BuildingKind::Barracks,Faction::Player,cx+3.98*TileSize,cy+2.38*TileSize);
   }else addBuilding(BuildingKind::Cottage,Faction::Player,cx-3.5*TileSize,cy+.5*TileSize);
-  const double enemyFrontier=std::min(width_,height_)*TileSize*.74,north=enemyFrontier*.60,east=enemyFrontier*.80;
-  addBuilding(BuildingKind::Stronghold,Faction::Enemy,cx+east,cy-north);
-  addBuilding(id==2?BuildingKind::EnemyHut:BuildingKind::EnemyTower,Faction::Enemy,cx-east*.83,cy-north*.58);
-  if(id>=2)addBuilding(BuildingKind::EnemyHut,Faction::Enemy,cx+east*.18,cy-north*1.1);
-  if(id==3)addBuilding(BuildingKind::EnemyTower,Faction::Enemy,cx-east*.38,cy-north*.88);
+  if(realmSizedMaps_){
+    const double radius=Realms[id-1].radius;
+    auto polar=[&](double fraction,double degrees){const double a=degrees*Pi/180.0;return std::pair<double,double>{radius+fraction*radius*std::cos(a),radius+fraction*radius*std::sin(a)};};
+    const auto strongRaw=polar(.66,-45.0);const int sx=static_cast<int>(std::round(strongRaw.first-1.5)),sy=static_cast<int>(std::round(strongRaw.second-1.5));
+    const double strongX=(sx+1.5)*TileSize,strongY=(sy+1.5)*TileSize;
+    addBuilding(BuildingKind::Stronghold,Faction::Enemy,strongX,strongY);
+    addBuilding(BuildingKind::EnemyHut,Faction::Enemy,(sx-5)*TileSize,(sy+5)*TileSize);
+    addBuilding(BuildingKind::EnemyTower,Faction::Enemy,(sx-2)*TileSize,(sy+5)*TileSize);
+    if(id>=2)addBuilding(BuildingKind::EnemyTower,Faction::Enemy,(sx+2)*TileSize,(sy+6)*TileSize);
+    const std::vector<std::pair<double,double>> camps=id==1?std::vector<std::pair<double,double>>{{.38,-100}}:id==2?std::vector<std::pair<double,double>>{{.42,-105},{.50,20},{.72,75}}:std::vector<std::pair<double,double>>{{.38,-110},{.50,15},{.56,70},{.74,105},{.30,-15}};
+    for(const auto&camp:camps){const auto p=polar(camp.first,camp.second);addBuilding(BuildingKind::EnemyHut,Faction::Enemy,p.first*TileSize,p.second*TileSize);if(id>=2)addBuilding(BuildingKind::EnemyTower,Faction::Enemy,(p.first+2.6)*TileSize,(p.second+.8)*TileSize);}
+  }else{
+    const double enemyFrontier=std::min(width_,height_)*TileSize*.74,north=enemyFrontier*.60,east=enemyFrontier*.80;
+    addBuilding(BuildingKind::Stronghold,Faction::Enemy,cx+east,cy-north);
+    addBuilding(id==2?BuildingKind::EnemyHut:BuildingKind::EnemyTower,Faction::Enemy,cx-east*.83,cy-north*.58);
+    if(id>=2)addBuilding(BuildingKind::EnemyHut,Faction::Enemy,cx+east*.18,cy-north*1.1);
+    if(id==3)addBuilding(BuildingKind::EnemyTower,Faction::Enemy,cx-east*.38,cy-north*.88);
+  }
   const WorkerRole roles[]={WorkerRole::Wood,WorkerRole::Wood,WorkerRole::Food,WorkerRole::Stone};
   const double posts[][2]={{-6.18,-.40},{-7.30,1.30},{6.52,.56},{-1.52,-3.13}};
   for(int i=0;i<4;++i){const double px=id==1?posts[i][0]:-.92+i*.64,py=id==1?posts[i][1]:1.84;addUnit(UnitKind::Villager,Faction::Player,cx+px*TileSize,cy+py*TileSize);units_.back().role=roles[i];workerRoles_[index(roles[i])]++;}
@@ -120,11 +138,13 @@ void Engine::restart(){startRealm(realmId_);}
 
 void Engine::generateWorld(){
   tiles_.assign(static_cast<size_t>(width_*height_),{});std::mt19937 rng(seed_);std::uniform_real_distribution<double> r(0,1);
-  const double cx=width_/2.0,cy=height_/2.0;
+  const double cx=width_/2.0,cy=height_/2.0,radius=std::min(width_,height_)*.5;
   for(int y=0;y<height_;++y)for(int x=0;x<width_;++x){
-    Tile& t=tiles_[static_cast<size_t>(y*width_+x)];const double rad=std::hypot(x-cx,y-cy)/(std::min(width_,height_)*.5);
+    Tile& t=tiles_[static_cast<size_t>(y*width_+x)];const double dx=x+.5-cx,dy=y+.5-cy,d=std::hypot(dx,dy),rad=d/radius;
+    const double nearest=std::hypot(std::max(std::abs(dx)-.5,0.0),std::max(std::abs(dy)-.5,0.0));
     const double river=std::abs(x-(width_*.57+std::sin(y*.30)*2.2));
-    if(rad>.96)t.terrain=Terrain::Void;
+    if(nearest>=radius)t.terrain=Terrain::Void;
+    else if(d>radius-1.5)t.terrain=Terrain::Cliff;
     else if(river<.62&&std::abs(y-cy)>3)t.terrain=Terrain::Water;
     else if(realmId_==2&&rad>.67)t.terrain=Terrain::Sand;
     else if(realmId_==3&&r(rng)<.13)t.terrain=Terrain::Corrupted;
@@ -135,7 +155,8 @@ void Engine::generateWorld(){
   // Small, climbable raised mesas: a plateau with a single ramp opening on the north side.
   for(int cyi=5;cyi<height_-5;cyi+=11)for(int cxi=7;cxi<width_-7;cxi+=13){
     const double mesaDistance=std::hypot(cxi-cx,cyi-cy);if(mesaDistance<10||mesaDistance>std::min(width_,height_)*.43)continue;
-    if(realmId_==1&&std::abs(cxi-cx)<=17&&cyi-cy>=-12&&cyi-cy<=12)continue;
+    const double homeTx=homeX_/TileSize,homeTy=homeY_/TileSize;
+    if(realmId_==1&&std::abs(cxi-homeTx)<=17&&cyi-homeTy>=-12&&cyi-homeTy<=12)continue;
     const int hx=2+(seed_+cxi)%2,hy=2+(seed_+cyi)%2;
     for(int oy=-hy;oy<=hy;++oy)for(int ox=-hx;ox<=hx;++ox){int tx=cxi+ox,ty=cyi+oy;if(tx<1||ty<1||tx>=width_-1||ty>=height_-1)continue;
       const bool rim=std::abs(ox)==hx||std::abs(oy)==hy;
@@ -145,11 +166,11 @@ void Engine::generateWorld(){
   }
   // Keep clearing, the Azure Ford river strokes, roads/plaza, and raised opening mesas.
   for(int y=0;y<height_;++y)for(int x=0;x<width_;++x){
-    const double wx=(x+.5)*TileSize,wy=(y+.5)*TileSize,dd=dist(wx,wy,width_*TileSize/2.0,height_*TileSize/2.0);
+    const double wx=(x+.5)*TileSize,wy=(y+.5)*TileSize,dd=dist(wx,wy,homeX_,homeY_);
     auto& t=tiles_[static_cast<size_t>(y*width_+x)];
-    if(dd<170)t.terrain=(x+y)%5==0?Terrain::Meadow:Terrain::Grass;
+    if(dd<170&&t.terrain!=Terrain::Cliff&&t.terrain!=Terrain::Void)t.terrain=(x+y)%5==0?Terrain::Meadow:Terrain::Grass;
     if(realmId_!=1)continue;
-    const double rx=x+.5-cx,ry=y+.5-cy;
+    const double rx=x+.5-homeX_/TileSize,ry=y+.5-homeY_/TileSize;
     if(std::abs(rx)>17.9||ry< -9.9||ry>10.9||t.terrain==Terrain::Cliff||t.terrain==Terrain::Void)continue;
     const double river=frontier::riverDistance(rx,ry);
     if(frontier::bridge(rx,ry))t.terrain=Terrain::Cobble;
@@ -161,22 +182,32 @@ void Engine::generateWorld(){
   }
   if(realmId_==1){
     const int terraceColumns[3][9][2]={{{-8,-8},{-7,-9},{-6,-8},{0,0},{0,0},{0,0},{0,0},{0,0},{0,0}},{{-4,-8},{-3,-9},{-2,-10},{-1,-10},{0,-10},{1,-9},{2,-8},{0,0},{0,0}},{{5,-8},{6,-9},{7,-10},{8,-10},{9,-10},{10,-9},{11,-9},{12,-8},{13,-8}}};
-    const int columnCounts[3]={3,7,9};const int originX=width_/2,originY=height_/2;
+    const int columnCounts[3]={3,7,9};const int originX=static_cast<int>(std::round(homeX_/TileSize-.5)),originY=static_cast<int>(std::round(homeY_/TileSize-.5));
     auto openGround=[&](int rx,int ry){const int tx=originX+rx,ty=originY+ry;if(tx<0||ty<0||tx>=width_||ty>=height_)return false;const auto t=tiles_[static_cast<size_t>(ty*width_+tx)].terrain;return t==Terrain::Grass||t==Terrain::Meadow||t==Terrain::Dirt;};
     for(int site=0;site<3;++site){for(int c=0;c<columnCounts[site];++c){const int rx=terraceColumns[site][c][0],top=terraceColumns[site][c][1];for(int ry=top;ry<=-7;++ry)if(openGround(rx,ry))tiles_[static_cast<size_t>((originY+ry)*width_+originX+rx)].terrain=Terrain::Hill;for(int ry:{-6,-5})if(openGround(rx,ry))tiles_[static_cast<size_t>((originY+ry)*width_+originX+rx)].terrain=Terrain::Cliff;}}
     const int ramps[][2]={{-6,-8},{-6,-7},{-4,-8},{-4,-7},{5,-8},{5,-7}};for(const auto&ramp:ramps){const int rx=ramp[0],ry=ramp[1],tx=originX+rx,ty=originY+ry;if(tx>=0&&ty>=0&&tx<width_&&ty<height_){auto&t=tiles_[static_cast<size_t>(ty*width_+tx)].terrain;if(t==Terrain::Hill||t==Terrain::Grass||t==Terrain::Meadow||t==Terrain::Dirt)t=Terrain::Ramp;}}
   }
+  std::vector<std::tuple<double,double,double>> enemySites;
+  if(realmSizedMaps_){const double worldR=std::min(width_,height_)*.5;auto polar=[&](double fraction,double degrees){const double a=degrees*Pi/180.0;return std::pair<double,double>{worldR+fraction*worldR*std::cos(a),worldR+fraction*worldR*std::sin(a)};};const auto strong=polar(.66,-45);enemySites.emplace_back(strong.first,strong.second,6.5);const std::vector<std::pair<double,double>> camps=realmId_==1?std::vector<std::pair<double,double>>{{.38,-100}}:realmId_==2?std::vector<std::pair<double,double>>{{.42,-105},{.50,20},{.72,75}}:std::vector<std::pair<double,double>>{{.38,-110},{.50,15},{.56,70},{.74,105},{.30,-15}};for(const auto&c:camps){const auto p=polar(c.first,c.second);enemySites.emplace_back(p.first,p.second,3.8);}}
+  for(const auto&site:enemySites){const double sx=std::get<0>(site),sy=std::get<1>(site),radius=std::get<2>(site);for(int ty=std::max(0,static_cast<int>(sy-radius));ty<=std::min(height_-1,static_cast<int>(sy+radius));++ty)for(int tx=std::max(0,static_cast<int>(sx-radius));tx<=std::min(width_-1,static_cast<int>(sx+radius));++tx){if(std::hypot(tx+.5-sx,ty+.5-sy)>radius)continue;auto&t=tiles_[static_cast<size_t>(ty*width_+tx)].terrain;if(t!=Terrain::Cliff&&t!=Terrain::Void)t=Terrain::Corrupted;}}
   for(int y=0;y<height_;++y)for(int x=0;x<width_;++x){
     const double wx=(x+.5)*TileSize,wy=(y+.5)*TileSize,dd=dist(wx,wy,width_*TileSize/2.0,height_*TileSize/2.0);
     auto& tile=tiles_[static_cast<size_t>(y*width_+x)];
-    if(dd<205||dd>std::min(width_,height_)*TileSize*.46||tile.terrain==Terrain::Water||tile.terrain==Terrain::Hill||tile.terrain==Terrain::Cliff)continue;
+    if(dd<205||dist(wx,wy,homeX_,homeY_)<9*TileSize||dd>std::min(width_,height_)*TileSize*.46||tile.terrain==Terrain::Water||tile.terrain==Terrain::Hill||tile.terrain==Terrain::Cliff||tile.terrain==Terrain::Void||std::any_of(enemySites.begin(),enemySites.end(),[&](const auto&s){return std::hypot(x+.5-std::get<0>(s),y+.5-std::get<1>(s))<std::get<2>(s)+1.0;}))continue;
     const double roll=r(rng);const double goldBonus=realmId_==2?.08:realmId_==3?.02:0;
     if(roll<.22)nodes_.push_back({NodeKind::Tree,wx,wy,5+static_cast<int>(r(rng)*7)});
     else if(roll<.265)nodes_.push_back({NodeKind::Stone,wx,wy,5+static_cast<int>(r(rng)*8)});
     else if(roll<.30)nodes_.push_back({NodeKind::Berry,wx,wy,7+static_cast<int>(r(rng)*7)});
     else if(roll<.315+goldBonus)nodes_.push_back({NodeKind::Gold,wx,wy,4+static_cast<int>(r(rng)*6)});
   }
-  if(realmId_==1){const int ox=width_/2,oy=height_/2;const int deposits[][3]={{-7,-8,3},{-1,-8,2},{0,-9,3},{8,-8,3},{10,-8,2},{6,-8,3}};for(const auto&d:deposits){const int tx=ox+d[0],ty=oy+d[1];if(tx>=0&&ty>=0&&tx<width_&&ty<height_&&tiles_[static_cast<size_t>(ty*width_+tx)].terrain==Terrain::Hill)nodes_.push_back({d[2]==3?NodeKind::Gold:NodeKind::Stone,(tx+.5)*TileSize,(ty+.5)*TileSize,5});}}
+  if(realmId_==1){const int ox=static_cast<int>(std::round(homeX_/TileSize-.5)),oy=static_cast<int>(std::round(homeY_/TileSize-.5));const int deposits[][3]={{-7,-8,3},{-1,-8,2},{0,-9,3},{8,-8,3},{10,-8,2},{6,-8,3}};for(const auto&d:deposits){const int tx=ox+d[0],ty=oy+d[1];if(tx>=0&&ty>=0&&tx<width_&&ty<height_&&tiles_[static_cast<size_t>(ty*width_+tx)].terrain==Terrain::Hill)nodes_.push_back({d[2]==3?NodeKind::Gold:NodeKind::Stone,(tx+.5)*TileSize,(ty+.5)*TileSize,25});}}
+  if(realmSizedMaps_&&realmId_==1){
+    auto placeNode=[&](NodeKind kind,double dx,double dy,int amount){const int tx=static_cast<int>(std::floor(homeX_/TileSize+dx)),ty=static_cast<int>(std::floor(homeY_/TileSize+dy));if(tx>=0&&ty>=0&&tx<width_&&ty<height_){const auto terrain=tiles_[static_cast<size_t>(ty*width_+tx)].terrain;if(terrain!=Terrain::Water&&terrain!=Terrain::Cliff&&terrain!=Terrain::Void)nodes_.push_back({kind,(tx+.5)*TileSize,(ty+.5)*TileSize,amount});}};
+    for(const auto& p:std::vector<std::pair<double,double>>{{-6,-1},{-7,1},{-1.5,3.25},{7.6,2.4},{8.9,1.44},{10.2,-.27}})placeNode(NodeKind::Berry,p.first,p.second,75);
+    for(const auto& p:std::vector<std::pair<double,double>>{{-1,-3.55},{-2,-3.78},{-.2,-3.82},{10.3,-3.6},{11.6,-4.04},{-12.3,-4.45}})placeNode(NodeKind::Stone,p.first,p.second,70);
+    for(const auto& p:std::vector<std::pair<double,double>>{{8.4,-3.9},{7.2,-3.72},{9.7,-4.05}})placeNode(NodeKind::Gold,p.first,p.second,70);
+    for(const auto& p:std::vector<std::pair<double,double>>{{-6.5,-1.9},{5.28,-3.06},{2.24,-3.38},{-6.98,2.15},{9.24,.4}})placeNode(NodeKind::Tree,p.first,p.second,70);
+  }
 }
 
 const Tile& Engine::tile(int x,int y)const{static const Tile out{Terrain::Void,false,false};if(x<0||y<0||x>=width_||y>=height_)return out;return tiles_[static_cast<size_t>(y*width_+x)];}
@@ -346,6 +377,7 @@ void Engine::spawnRaid(){++wave_;const double cx=width_*TileSize/2.0,cy=height_*
 void Engine::update(double dt){if(paused_||defeated_||won_)return;dt=std::clamp(dt,0.0,.05)*speed_;elapsed_+=dt;if(bannerTimer_>0){bannerTimer_-=dt;if(bannerTimer_<=0)banner_.clear();}seasonTimer_-=dt;if(seasonTimer_<=0){winter_=!winter_;seasonTimer_=180;weather_=Weather::Clear;weatherTimer_=24;showBanner(winter_?"Winter has arrived. Lakes are frozen.":"Summer returns. The thaw begins.");}weatherTimer_-=dt;if(weatherTimer_<=0){if(weather_==Weather::Clear){weather_=winter_?Weather::Snow:Weather::Rain;weatherTimer_=15;}else{weather_=Weather::Clear;weatherTimer_=32;}}
   raidTimer_-=dt;if(raidTimer_<=0)spawnRaid();updateUnits(dt);updateBuildings(dt);updateProjectiles(dt);updateEconomy(dt);updateFog();}
 
+int campaignMapDiameter(int realmId){return realmId>=1&&realmId<=3?2*Realms[realmId-1].radius:0;}
 std::string name(BuildingKind k){switch(k){case BuildingKind::Keep:return "Radiant Keep";case BuildingKind::Cottage:return "Timber Cottage";case BuildingKind::LumberCamp:return "Lumber Camp";case BuildingKind::Quarry:return "Stone Mason";case BuildingKind::Windmill:return "Windmill Farm";case BuildingKind::Barracks:return "Royal Barracks";case BuildingKind::ArcheryRange:return "Archery Range";case BuildingKind::Watchtower:return "Watchtower";case BuildingKind::Blacksmith:return "Royal Blacksmith";case BuildingKind::SunSanctum:return "Sun Sanctum";case BuildingKind::StoneWall:return "Stone Wall";case BuildingKind::Stronghold:return "Dread Stronghold";case BuildingKind::EnemyHut:return "Raider War-Hut";case BuildingKind::EnemyTower:return "Dread Watchspire";}return "Unknown";}
 std::string name(UnitKind k){switch(k){case UnitKind::Villager:return "Villager";case UnitKind::Warden:return "Radiant Warden";case UnitKind::Spearman:return "Royal Spearman";case UnitKind::Swordsman:return "Vanguard Knight";case UnitKind::Archer:return "Sunbow Archer";case UnitKind::Sunweaver:return "Sunweaver Mage";case UnitKind::PrismPaladin:return "Prism Paladin";case UnitKind::Raider:return "Goblin Raider";case UnitKind::OrcBrute:return "Orc War-Brute";case UnitKind::ShadowArcher:return "Shadow Cultist";case UnitKind::DreadWarlord:return "Dread Warlord";}return "Unknown";}
 std::string relicName(Relic r){switch(r){case Relic::VanguardBanner:return "Vanguard Banner";case Relic::SunfeatherQuiver:return "Sunfeather Quiver";case Relic::GoldenHarvest:return "Golden Harvest";case Relic::Hearthstone:return "Hearthstone";case Relic::LionheartCrest:return "Lionheart Crest";case Relic::ArclandsConduit:return "Arclands Conduit";case Relic::RadiantPrism:return "Radiant Prism";}return "Unknown Relic";}

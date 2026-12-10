@@ -72,6 +72,22 @@ int main() {
   game.restart();
   assert(game.elapsed() == 0);
   assert(game.resources().wood == 240);
+  // The playable campaign uses each chapter's authored circular world radius and southwest start.
+  Engine campaign;
+  assert(campaign.width() == 72 && campaign.height() == 72);
+  assert(campaignMapDiameter(2) == 88 && campaignMapDiameter(3) == 104);
+  assert(campaign.tile(0, 0).terrain == Terrain::Void);
+  assert(campaign.tile(71, 36).terrain == Terrain::Cliff);
+  const auto campaignKeep = std::find_if(campaign.buildings().begin(), campaign.buildings().end(), [](const Building& b) { return b.kind == BuildingKind::Keep; });
+  const auto campaignStronghold = std::find_if(campaign.buildings().begin(), campaign.buildings().end(), [](const Building& b) { return b.kind == BuildingKind::Stronghold; });
+  assert(campaignKeep != campaign.buildings().end() && campaignStronghold != campaign.buildings().end());
+  assert(campaignKeep->x < campaign.width() * TileSize / 2.0 && campaignKeep->y > campaign.height() * TileSize / 2.0);
+  assert(std::hypot(campaignStronghold->x - campaignKeep->x, campaignStronghold->y - campaignKeep->y) > 30 * TileSize);
+  assert(campaign.save("/tmp/radiant-realms-dynamic.save"));
+  Engine resumed;
+  assert(resumed.load("/tmp/radiant-realms-dynamic.save"));
+  assert(resumed.width() == 72 && resumed.height() == 72);
+
   Engine climate(28, 20, 91);
   for (int i = 0; i < 650; ++i) climate.update(.05);
   assert(climate.weather() == Weather::Rain);

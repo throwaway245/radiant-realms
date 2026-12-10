@@ -34,7 +34,9 @@ bool Engine::load(const std::string& path) {
   std::ifstream in(path);
   std::string magic; int version, w, h, realm, unlocked, winter, weather, stance, speed, paused, defeated, won;
   std::uint32_t seed;
-  if (!(in >> magic >> version) || magic != "RADIANT_SAVE" || version != 6 || !(in >> w >> h >> realm >> unlocked >> seed) || w != width_ || h != height_ || realm < 1 || realm > 3 || unlocked < realm) return false;
+  if (!(in >> magic >> version) || magic != "RADIANT_SAVE" || version != 6 || !(in >> w >> h >> realm >> unlocked >> seed) || realm < 1 || realm > 3 || unlocked < realm || unlocked > 3) return false;
+  if(realmSizedMaps_){const int expected=campaignMapDiameter(realm);if(w!=expected||h!=expected)return false;width_=w;height_=h;}
+  else if(w!=width_||h!=height_)return false;
   unlockedRealm_ = unlocked; startRealm(realm);
   if (!(in >> elapsed_ >> seasonTimer_ >> weatherTimer_ >> raidTimer_ >> passiveTimer_ >> heroReviveTimer_)) return false;
   if (!(in >> resources_.wood >> resources_.stone >> resources_.food >> resources_.gold >> keepTier_ >> wave_ >> kills_ >> nextId_ >> speed >> winter >> weather >> stance >> paused >> defeated >> won)) return false;
