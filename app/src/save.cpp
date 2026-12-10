@@ -8,7 +8,7 @@ namespace radiant {
 bool Engine::save(const std::string& path) const {
   std::ofstream out(path, std::ios::trunc);
   if (!out) return false;
-  out << "RADIANT_SAVE 8\n" << width_ << ' ' << height_ << ' ' << realmId_ << ' ' << unlockedRealm_ << ' ' << seed_ << '\n';
+  out << "RADIANT_SAVE 10\n" << width_ << ' ' << height_ << ' ' << realmId_ << ' ' << unlockedRealm_ << ' ' << seed_ << ' ' << weatherSeed_ << '\n';
   out << std::setprecision(12) << elapsed_ << ' ' << seasonTimer_ << ' ' << weatherTimer_ << ' ' << raidTimer_ << ' ' << passiveTimer_ << ' ' << heroReviveTimer_ << '\n';
   out << resources_.wood << ' ' << resources_.stone << ' ' << resources_.food << ' ' << resources_.gold << '\n';
   out << keepTier_ << ' ' << wave_ << ' ' << kills_ << ' ' << nextId_ << ' ' << speed_ << ' ' << static_cast<int>(winter_) << ' ' << static_cast<int>(weather_) << ' ' << static_cast<int>(stance_) << ' ' << static_cast<int>(paused_) << ' ' << static_cast<int>(defeated_) << ' ' << static_cast<int>(won_) << ' ' << campsRazed_ << ' ' << trainedSoldiers_ << ' ' << static_cast<int>(builtLumberCamp_) << '\n';
@@ -26,21 +26,21 @@ bool Engine::save(const std::string& path) const {
   out << units_.size() << '\n';
   for (const auto& u : units_) out << u.id << ' ' << static_cast<int>(u.kind) << ' ' << static_cast<int>(u.faction) << ' ' << u.x << ' ' << u.y << ' ' << u.hp << ' ' << u.maxHp << ' ' << u.damage << ' ' << u.armor << ' ' << u.speed << ' ' << u.range << ' ' << u.targetX << ' ' << u.targetY << ' ' << u.targetId << ' ' << u.attackTimer << ' ' << u.gatherTimer << ' ' << u.abilityTimer << ' ' << u.carry << ' ' << static_cast<int>(u.carryKind) << ' ' << static_cast<int>(u.role) << ' ' << static_cast<int>(u.stance) << ' ' << static_cast<int>(u.order) << ' ' << static_cast<int>(u.ranged) << ' ' << static_cast<int>(u.attackMove) << '\n';
   out << projectiles_.size() << '\n';
-  for(const auto&p:projectiles_)out<<p.targetId<<' '<<p.sourceId<<' '<<static_cast<int>(p.faction)<<' '<<static_cast<int>(p.kind)<<' '<<p.x<<' '<<p.y<<' '<<p.targetX<<' '<<p.targetY<<' '<<p.speed<<' '<<p.damage<<' '<<p.splash<<'\n';
+  for(const auto&p:projectiles_)out<<p.targetId<<' '<<p.sourceId<<' '<<static_cast<int>(p.faction)<<' '<<static_cast<int>(p.kind)<<' '<<p.x<<' '<<p.y<<' '<<p.targetX<<' '<<p.targetY<<' '<<p.speed<<' '<<p.damage<<' '<<p.splash<<' '<<p.heal<<'\n';
   return static_cast<bool>(out);
 }
 
 bool Engine::load(const std::string& path) {
   std::ifstream in(path);
   std::string magic; int version, w, h, realm, unlocked, winter, weather, stance, speed, paused, defeated, won, campsRazed, trainedSoldiers, builtLumberCamp;
-  std::uint32_t seed;
-  if (!(in >> magic >> version) || magic != "RADIANT_SAVE" || version != 8 || !(in >> w >> h >> realm >> unlocked >> seed) || realm < 1 || realm > 3 || unlocked < realm || unlocked > 3) return false;
+  std::uint32_t seed, weatherSeed{};
+  if (!(in >> magic >> version) || magic != "RADIANT_SAVE" || (version != 8 && version != 9 && version != 10) || !(in >> w >> h >> realm >> unlocked >> seed) || (version >= 9 && !(in >> weatherSeed)) || realm < 1 || realm > 3 || unlocked < realm || unlocked > 3) return false;
   if(realmSizedMaps_){const int expected=campaignMapDiameter(realm);if(w!=expected||h!=expected)return false;width_=w;height_=h;}
   else if(w!=width_||h!=height_)return false;
   unlockedRealm_ = unlocked; startRealm(realm);
   if (!(in >> elapsed_ >> seasonTimer_ >> weatherTimer_ >> raidTimer_ >> passiveTimer_ >> heroReviveTimer_)) return false;
   if (!(in >> resources_.wood >> resources_.stone >> resources_.food >> resources_.gold >> keepTier_ >> wave_ >> kills_ >> nextId_ >> speed >> winter >> weather >> stance >> paused >> defeated >> won >> campsRazed >> trainedSoldiers >> builtLumberCamp)) return false;
-  speed_ = speed == 2 ? 2 : 1; winter_ = winter != 0; weather_ = static_cast<Weather>(std::clamp(weather, 0, 2)); stance_ = static_cast<ArmyStance>(std::clamp(stance, 0, 2)); paused_=paused!=0;defeated_=defeated!=0;won_=won!=0;campsRazed_=std::max(0,campsRazed);trainedSoldiers_=std::max(0,trainedSoldiers);builtLumberCamp_=builtLumberCamp!=0;seed_ = seed;
+  speed_ = speed == 2 ? 2 : 1; winter_ = winter != 0; weather_ = static_cast<Weather>(std::clamp(weather, 0, 2)); stance_ = static_cast<ArmyStance>(std::clamp(stance, 0, 2)); paused_=paused!=0;defeated_=defeated!=0;won_=won!=0;campsRazed_=std::max(0,campsRazed);trainedSoldiers_=std::max(0,trainedSoldiers);builtLumberCamp_=builtLumberCamp!=0;seed_=seed;weatherSeed_=version>=9?weatherSeed:(seed_^0xa53c9e17u);if(weatherSeed_==0)weatherSeed_=1;
   size_t count; if (!(in >> count) || count != tiles_.size()) return false;
   for (auto& t : tiles_) { int seen; if (!(in >> seen)) return false; t.seen = seen != 0; t.visible = false; }
   if (!(in >> count) || count > 20000) return false;
@@ -63,7 +63,7 @@ bool Engine::load(const std::string& path) {
   for(size_t i=0;i<count;++i){Unit u;int kind,faction,carryKind,role,st,order,ranged,attackMove;if(!(in>>u.id>>kind>>faction>>u.x>>u.y>>u.hp>>u.maxHp>>u.damage>>u.armor>>u.speed>>u.range>>u.targetX>>u.targetY>>u.targetId>>u.attackTimer>>u.gatherTimer>>u.abilityTimer>>u.carry>>carryKind>>role>>st>>order>>ranged>>attackMove))return false;u.kind=static_cast<UnitKind>(std::clamp(kind,0,10));u.faction=static_cast<Faction>(std::clamp(faction,0,1));u.carryKind=static_cast<NodeKind>(std::clamp(carryKind,0,3));u.role=static_cast<WorkerRole>(std::clamp(role,0,5));u.stance=static_cast<ArmyStance>(std::clamp(st,0,2));u.order=static_cast<UnitOrder>(std::clamp(order,0,4));u.ranged=ranged!=0;u.attackMove=attackMove!=0;if(u.kind==UnitKind::Villager&&u.faction==Faction::Player)++workerRoles_[static_cast<size_t>(u.role)];units_.push_back(u);}
   if(!(in>>count)||count>20000)return false;
   projectiles_.clear();
-  for(size_t i=0;i<count;++i){Projectile p;int faction,kind;if(!(in>>p.targetId>>p.sourceId>>faction>>kind>>p.x>>p.y>>p.targetX>>p.targetY>>p.speed>>p.damage>>p.splash))return false;p.faction=static_cast<Faction>(std::clamp(faction,0,1));p.kind=static_cast<UnitKind>(std::clamp(kind,0,10));projectiles_.push_back(p);}
+  for(size_t i=0;i<count;++i){Projectile p;int faction,kind;if(!(in>>p.targetId>>p.sourceId>>faction>>kind>>p.x>>p.y>>p.targetX>>p.targetY>>p.speed>>p.damage>>p.splash)||(version>=10&&!(in>>p.heal)))return false;p.faction=static_cast<Faction>(std::clamp(faction,0,1));p.kind=static_cast<UnitKind>(std::clamp(kind,0,10));projectiles_.push_back(p);}
   updateFog();return true;
 }
 } // namespace radiant

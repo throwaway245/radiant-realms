@@ -16,6 +16,8 @@ int main() {
   assert(game.populationCap() == 22);
   assert(!game.builtLumberCamp() && game.trainedSoldiers() == 0 && game.campsRazed() == 0);
   assert(!game.nodes().empty());
+  assert(game.tile(homeX + 15, homeY).visible); // Realm I Keep vision is 18 tiles before weather modifiers.
+  assert(!game.tile(homeX + 19, homeY).visible);
   assert(game.tile(0, 0).terrain == Terrain::Void);
   assert(game.tile(homeX + 6, homeY + 4).terrain == Terrain::Cobble); // Authored Azure Ford bridge.
   assert(game.tile(homeX, homeY - 8).terrain == Terrain::Hill); // Raised northern terrace.
@@ -134,8 +136,19 @@ int main() {
   assert(tutorialResumed.load("/tmp/radiant-realms-tutorial.save"));
   assert(tutorialResumed.builtLumberCamp());
 
+  Engine upgradeTest(56, 40, 93);
+  const auto wardenBefore = std::find_if(upgradeTest.units().begin(), upgradeTest.units().end(), [](const Unit& u) { return u.kind == UnitKind::Warden; });
+  assert(wardenBefore != upgradeTest.units().end());
+  assert(upgradeTest.research(Technology::PlateArmor)); // The prototype lets the Codex research upgrades without a Blacksmith.
+  const auto upgradedWarden = std::find_if(upgradeTest.units().begin(), upgradeTest.units().end(), [](const Unit& u) { return u.kind == UnitKind::Warden; });
+  assert(upgradedWarden != upgradeTest.units().end() && upgradedWarden->maxHp == 425 && upgradedWarden->hp == 425 && upgradedWarden->armor == 7);
+  Engine bladeTest(56, 40, 94);
+  assert(bladeTest.research(Technology::TemperedBlades));
+  const auto temperedWarden = std::find_if(bladeTest.units().begin(), bladeTest.units().end(), [](const Unit& u) { return u.kind == UnitKind::Warden; });
+  assert(temperedWarden != bladeTest.units().end() && temperedWarden->damage == 33);
+
   Engine climate(28, 20, 91);
   for (int i = 0; i < 650; ++i) climate.update(.05);
-  assert(climate.weather() == Weather::Rain);
+  assert(climate.weather() == Weather::Clear && !climate.winter()); // The authored opening weather remains sunny for at least the first half-minute.
   std::cout << "Engine smoke tests passed.\n";
 }

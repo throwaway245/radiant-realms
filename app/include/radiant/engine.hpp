@@ -36,7 +36,7 @@ struct Unit {
   bool selected{false}, ranged{false}, attackMove{false};
 };
 struct TrainingOrder { UnitKind kind; double remaining; };
-struct Projectile { int targetId{-1}; int sourceId{-1}; Faction faction{Faction::Player}; UnitKind kind{UnitKind::Archer}; double x{}, y{}, targetX{}, targetY{}, speed{340}, damage{}, splash{}; };
+struct Projectile { int targetId{-1}; int sourceId{-1}; Faction faction{Faction::Player}; UnitKind kind{UnitKind::Archer}; double x{}, y{}, targetX{}, targetY{}, speed{340}, damage{}, splash{}, heal{}; };
 struct Building {
   int id{}; BuildingKind kind{BuildingKind::Keep}; Faction faction{Faction::Player};
   double x{}, y{}, hp{}, maxHp{}, buildProgress{1.0}, timer{}, attackTimer{};
@@ -121,7 +121,7 @@ class Engine {
   bool realmSizedMaps_{};
   double homeX_{}, homeY_{};
   std::string realmName_{"Sunlit Meadowlands"}, banner_;
-  std::uint32_t seed_;
+  std::uint32_t seed_, weatherSeed_{};
   std::vector<Tile> tiles_;
   std::vector<Node> nodes_;
   std::vector<Unit> units_;
@@ -149,6 +149,7 @@ class Engine {
   void updateEconomy(double dt);
   void updateProjectiles(double dt);
   void updateFog();
+  double nextWeatherRandom();
   void spawnRaid();
   void move(Unit& unit, double x, double y, double dt);
   bool findPath(Unit& unit, double x, double y);
