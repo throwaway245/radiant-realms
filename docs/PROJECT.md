@@ -27,6 +27,15 @@ Buildings can be placed whereever, as long as the position is not obstructed by 
 
 Any world/map/level is a very large circle. Large enough to contain many kingdoms. The level size can very depending on the level though. The 2D camera can only ever see a small rectangular region of the world. The out of bounds section of the level (outside of the circular world map) appears black just like its always in the fog of war.
 
+Unlike in Northgard, but just as in Settlers: HoK, the resources of the terrain/world are finite. A tree that has been chopped does not regrow. The actual terrain/tile map and terrain height of a level does not change during play though.
+
+The game world is mostly flat, as the game is 2D, but it has one additional height level: hills. The hills are done via tiles in the tile map that seem to have been elevated multiple tiles high out of the terrain. On the cliff side of the hill troops can neither go down or up the hill. On the flat side of the hill troops can walk up the hill which looks just like walking on the flat plane of the world but suddenly they are on top of the hill (see Arc Lands which has the same tile map and hill concept).
+
+There exist multiple different biomes. The default biome is plains, but there is also a dark forest biome and a desert/mesa biome and many more.
+Many biomes have lakes and rivers as well that act as obstacles during play.
+
+There is both a weather cycle and a season cycle. Weather is mostly sunny but can also be rainy, reducing the view range of troops and buildings. The seasons cycle between summer (default) and winter (lakes are frozen; rain becomes snow instead).
+
 # Art style
 
 The art style is heavily inspired by Arc Lands (pixel art, small but prominent color palette, thick dark outlines).
