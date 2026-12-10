@@ -154,7 +154,7 @@ class Engine {
   void move(Unit& unit, double x, double y, double dt);
   bool findPath(Unit& unit, double x, double y);
   void offerRelics();
-  void showBanner(std::string text, double seconds = 4.0);
+  void showBanner(std::string text, double seconds = 4.5);
   bool hasRelic(Relic relic) const;
 };
 

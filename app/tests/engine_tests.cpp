@@ -83,6 +83,8 @@ int main() {
   assert(game.trainedSoldiers() == 2);
   const auto cottage = std::find_if(game.buildings().begin(), game.buildings().end(), [&](const Building& b) { return b.kind == BuildingKind::Cottage && std::abs(b.x - px) < 2 && std::abs(b.y - py) < 2; });
   assert(cottage != game.buildings().end() && cottage->buildProgress > 0);
+  Engine bannerSpeedTest(56,40,89);bannerSpeedTest.setArmyStance(ArmyStance::Hold);bannerSpeedTest.toggleSpeed();for(int i=0;i<70;++i)bannerSpeedTest.update(.05);assert(bannerSpeedTest.elapsed()>6.9&&bannerSpeedTest.banner().find("Hold")!=std::string::npos);for(int i=0;i<25;++i)bannerSpeedTest.update(.05);assert(bannerSpeedTest.banner().empty());
+
   game.togglePause();
   const auto pausedAt = game.elapsed();
   game.update(1.0);
