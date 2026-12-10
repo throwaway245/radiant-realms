@@ -39,7 +39,7 @@ int clampi(int x,int lo,int hi){return std::max(lo,std::min(hi,x));}
 struct Frontend {
   Display* display{}; Window window{}; GC gc{}; int screen{}; Engine game;
   double camX{},camY{},zoom{1},mouseWX{},mouseWY{};
-  bool panUp{},panDown{},panLeft{},panRight{},dragging{},selectDragging{},attackMode{},placing{},flareMode{};
+  bool panUp{},panDown{},panLeft{},panRight{},dragging{},selectDragging{},attackMode{},placing{},flareMode{},rallyMode{};
   bool techMenu{},campaignMenu{},helpMenu{};
   BuildingKind placement{BuildingKind::LumberCamp}; WorkerRole selectedRole{WorkerRole::Wood};
   int lastX{},lastY{},selectStartX{},selectStartY{};double selectStartWX{},selectStartWY{};std::string savePath;std::unordered_map<std::string,unsigned long> colors;
@@ -127,10 +127,10 @@ struct Frontend {
     for(const auto&b:game.buildings())if(b.id==game.selectedBuildingId()){selectedInfo+="   |   "+name(b.kind)+"  "+std::to_string(static_cast<int>(b.hp))+" HP";if(!b.queue.empty())selectedInfo+="  |  Queue "+std::to_string(b.queue.size());}
     text(20,HeaderH+24,selectedInfo,"#e1d3b8");drawMap();drawObjectives();
     rect(0,ViewH-FooterH,ViewW,FooterH,"#20242c");rect(0,ViewH-FooterH,ViewW,2,"#d1aa63");
-    std::string mode=placing?"PLACE  "+name(placement)+" - left-click a free site":flareMode?"SOLAR FLARE  - left-click to cast (Q)":attackMode?"ATTACK ORDER  - right-click a target":"Right-click: move / focus target  |  X: attack order  |  F: select army";
+    std::string mode=placing?"PLACE  "+name(placement)+" - left-click a free site":flareMode?"SOLAR FLARE  - left-click to cast (Q)":rallyMode?"RALLY POINT  - right-click explored ground":attackMode?"ATTACK ORDER  - right-click a target":"Right-click: move / focus target  |  X: attack order  |  F: select army";
     text(20,ViewH-FooterH+25,mode,"#f0d48a");
     text(20,ViewH-FooterH+51,"BUILD  1 Cottage  2 Lumber  3 Quarry  4 Windmill  5 Barracks  6 Archery  7 Tower  8 Smith  9 Sanctum  0 Wall","#d7d1c3");
-    text(20,ViewH-FooterH+75,"TRAIN  V Villager  R Spearman  K Knight  E Archer  M Mage  P Paladin    T Research  U Keep upgrade  C Campaign  J Guide","#c2c0b7");
+    text(20,ViewH-FooterH+75,"TRAIN  V Villager  R Spearman  K Knight  E Archer  M Mage  P Paladin    Shift+R rally point  T Research  U Keep upgrade  C Campaign  J Guide","#c2c0b7");
     text(20,ViewH-FooterH+99,"WASD pan | wheel zoom | Space pause | +/- speed | Y raid horn | H Keep | Q Flare | G/B/N stance | F1-F5 workers","#9da39e");
     if(!game.banner().empty()){rect(ViewW/2-230,HeaderH+4,460,26,"#24262f","#79664c");text(ViewW/2-220,HeaderH+22,game.banner(),"#ecd18f");}
     if(game.paused()&&!game.relicChoicePending()){rect(ViewW/2-78,ViewH/2-24,156,48,"#252a32","#f0d48a");text(ViewW/2-30,ViewH/2+6,"PAUSED","#f0d48a");}
@@ -153,12 +153,12 @@ struct Frontend {
     if(campaignMenu){if(k>=XK_1&&k<=XK_3){const int id=static_cast<int>(k-XK_0);if(id<=game.unlockedRealm()){game.startRealm(id);campaignMenu=false;centerOnKeep();}}else if(k==XK_Escape||k==XK_c)campaignMenu=false;return;}
     if(helpMenu){if(k==XK_Escape||k==XK_j||k==XK_question)helpMenu=false;return;}
     if(game.won()||game.defeated()){if(k==XK_Return||k==XK_KP_Enter){game.restart();centerOnKeep();}else if(k==XK_c){campaignMenu=true;}return;}
-    if(k==XK_Escape){placing=flareMode=attackMode=false;}
+    if(k==XK_Escape){placing=flareMode=attackMode=rallyMode=false;}
     else if(k==XK_space)game.togglePause();else if(k==XK_plus||k==XK_equal||k==XK_minus)game.toggleSpeed();else if(k==XK_y||k==XK_Y)game.callWaveEarly();else if(k==XK_h||k==XK_H)centerOnKeep();else if(k==XK_t||k==XK_T)techMenu=true;else if(k==XK_c||k==XK_C)campaignMenu=true;else if(k==XK_j||k==XK_J||k==XK_question)helpMenu=true;
     else if(k==XK_u||k==XK_U)game.upgradeKeep();else if(k==XK_f||k==XK_F)game.selectArmy();else if(k==XK_x||k==XK_X){attackMode=!attackMode;placing=flareMode=false;}
     else if(k==XK_q||k==XK_Q){flareMode=true;placing=attackMode=false;}
     else if(k==XK_g||k==XK_G)game.setArmyStance(ArmyStance::Aggressive);else if(k==XK_b||k==XK_B)game.setArmyStance(ArmyStance::Hold);else if(k==XK_n||k==XK_N)game.setArmyStance(ArmyStance::Defend);
-    else if(k==XK_v||k==XK_V)game.recruit(UnitKind::Villager);else if(k==XK_r||k==XK_R)game.recruit(UnitKind::Spearman);else if(k==XK_k||k==XK_K)game.recruit(UnitKind::Swordsman);else if(k==XK_e||k==XK_E)game.recruit(UnitKind::Archer);else if(k==XK_m||k==XK_M)game.recruit(UnitKind::Sunweaver);else if(k==XK_p||k==XK_P)game.recruit(UnitKind::PrismPaladin);
+    else if((k==XK_r||k==XK_R)&&shift&&game.canSetRallyPoint(game.selectedBuildingId())){rallyMode=true;placing=flareMode=attackMode=false;}else if(k==XK_v||k==XK_V)game.recruit(UnitKind::Villager);else if(k==XK_r||k==XK_R)game.recruit(UnitKind::Spearman);else if(k==XK_k||k==XK_K)game.recruit(UnitKind::Swordsman);else if(k==XK_e||k==XK_E)game.recruit(UnitKind::Archer);else if(k==XK_m||k==XK_M)game.recruit(UnitKind::Sunweaver);else if(k==XK_p||k==XK_P)game.recruit(UnitKind::PrismPaladin);
     else if(k>=XK_1&&k<=XK_9){placement=BuildKeys[static_cast<int>(k-XK_1)];placing=true;flareMode=attackMode=false;}else if(k==XK_0){placement=BuildKeys[9];placing=true;flareMode=attackMode=false;}
     else if(k>=XK_F1&&k<=XK_F5){const int i=static_cast<int>(k-XK_F1);const WorkerRole role=static_cast<WorkerRole>(i+1);game.assignWorkerRole(role,shift?-1:1);}
     else if(k==XK_bracketleft)game.adjustWorkerRole(selectedRole,-1);else if(k==XK_bracketright)game.adjustWorkerRole(selectedRole,1);
@@ -190,7 +190,7 @@ int main() {
       else if(e.type==ButtonPress){
         if(e.xbutton.button==Button4)ui.zoomAt(e.xbutton.x,e.xbutton.y,1.15);
         else if(e.xbutton.button==Button5)ui.zoomAt(e.xbutton.x,e.xbutton.y,1/1.15);
-        else if(e.xbutton.button==Button3){const bool onMinimap=e.xbutton.x>ViewW-180&&e.xbutton.y>=HeaderH+12&&e.xbutton.y<HeaderH+120;const bool inWorld=e.xbutton.y>HeaderH+24&&e.xbutton.y<ViewH-FooterH;if(inWorld&&!onMinimap&&!ui.techMenu&&!ui.campaignMenu&&!ui.helpMenu&&!ui.game.relicChoicePending()&&!ui.placing&&!ui.flareMode){ui.worldAt(e.xbutton.x,e.xbutton.y);ui.game.command(ui.mouseWX,ui.mouseWY,ui.attackMode);ui.attackMode=false;}}
+        else if(e.xbutton.button==Button3){const bool onMinimap=e.xbutton.x>ViewW-180&&e.xbutton.y>=HeaderH+12&&e.xbutton.y<HeaderH+120;const bool inWorld=e.xbutton.y>HeaderH+24&&e.xbutton.y<ViewH-FooterH;if(inWorld&&!onMinimap&&!ui.techMenu&&!ui.campaignMenu&&!ui.helpMenu&&!ui.game.relicChoicePending()&&!ui.placing&&!ui.flareMode){ui.worldAt(e.xbutton.x,e.xbutton.y);if(ui.rallyMode){if(ui.game.setRallyPoint(ui.game.selectedBuildingId(),ui.mouseWX,ui.mouseWY))ui.rallyMode=false;}else ui.game.command(ui.mouseWX,ui.mouseWY,ui.attackMode);ui.attackMode=false;}}
         else if(e.xbutton.button==Button2||(e.xbutton.button==Button1&&(e.xbutton.state&Mod1Mask))){ui.dragging=true;ui.lastX=e.xbutton.x;ui.lastY=e.xbutton.y;}
         else if(e.xbutton.button==Button1){ui.worldAt(e.xbutton.x,e.xbutton.y);ui.selectDragging=true;ui.selectStartX=e.xbutton.x;ui.selectStartY=e.xbutton.y;ui.selectStartWX=ui.mouseWX;ui.selectStartWY=ui.mouseWY;}
       }

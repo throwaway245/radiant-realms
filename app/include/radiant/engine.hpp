@@ -39,8 +39,9 @@ struct TrainingOrder { UnitKind kind; double remaining; };
 struct Projectile { int targetId{-1}; int sourceId{-1}; Faction faction{Faction::Player}; UnitKind kind{UnitKind::Archer}; double x{}, y{}, targetX{}, targetY{}, speed{340}, damage{}, splash{}, heal{}; };
 struct Building {
   int id{}; BuildingKind kind{BuildingKind::Keep}; Faction faction{Faction::Player};
-  double x{}, y{}, hp{}, maxHp{}, buildProgress{1.0}, timer{}, attackTimer{};
+  double x{}, y{}, hp{}, maxHp{}, buildProgress{1.0}, timer{}, attackTimer{}, rallyX{}, rallyY{};
   int width{3}, height{3}, tier{1};
+  bool rallySet{false};
   std::vector<TrainingOrder> queue;
 };
 struct Resources { int wood{120}, stone{80}, food{100}, gold{35}; };
@@ -65,6 +66,8 @@ class Engine {
   void selectAt(double x, double y, bool add = false);
   void selectRectangle(double x1, double y1, double x2, double y2, bool add = false);
   void command(double x, double y, bool attack = false);
+  bool canSetRallyPoint(int buildingId) const;
+  bool setRallyPoint(int buildingId, double x, double y);
   void selectArmy();
   void togglePause();
   void toggleSpeed();
