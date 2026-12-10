@@ -6,7 +6,22 @@ Radiant Realms is a playable, real-time strategy prototype. Build a settlement, 
 
 From the repository root, run `npm install` and `npm run dev`. The game opens directly in Sunlit Meadowlands, with a Keep, villagers, and a small company ready to command. Run `npm run build` for a production build.
 
-The redesigned entry point is `src/App.tsx`. It uses the strategy engine in `prototype/src/game/`; the original prototype shell remains in `prototype/` for reference.
+The redesigned browser entry point is `src/App.tsx`. It uses the strategy engine in `prototype/src/game/`; the original prototype shell remains in `prototype/` for reference.
+
+## C++ game foundation
+
+A new native C++17 application and lightweight simulation engine live in [`app/`](app/), alongside the web prototype. Build it with CMake:
+
+```sh
+cmake -S app -B app/build -DCMAKE_BUILD_TYPE=Release
+cmake --build app/build
+ctest --test-dir app/build --output-on-failure
+./app/build/radiant-realms
+```
+
+On Linux with X11 development libraries installed, the executable opens a small pixel-art RTS sandbox. The engine is separate from the renderer and includes a procedurally seeded tile world, continuous unit movement, finite resource deposits, construction, recruitment, combat, fog of war, periodic raids, and seasonal weather; rainy/snowy fronts reduce vision, and winter freezes lakes. This is the playable C++ starting point; the existing browser campaign remains intact while the native version grows toward its full campaign scope. On systems without X11, CMake builds a headless terminal frontend so the core simulation and tests remain available.
+
+Native controls: WASD/arrows pan, mouse wheel zooms, left-click selects or places, and right-click moves selected units. Press 1–4 to place a Cottage, Lumber Camp, Barracks, or Watchtower; V/R recruit Villagers/Spearmen; F selects the army; X arms an attack order; Space pauses; H recenters on the Keep; Escape cancels placement; N restarts after a win or defeat.
 
 ## Play the first chapter
 
