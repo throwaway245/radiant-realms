@@ -1,5 +1,5 @@
 import { FogOfWar } from './fog';
-import { FRONTIER_BRIDGE, FRONTIER_BUILDINGS, FRONTIER_CAMP_SITE, FRONTIER_PROPS, frontierRiver } from './frontierLayout';
+import { FRONTIER_BRIDGE, FRONTIER_BUILDINGS, FRONTIER_CAMP_SITE, FRONTIER_PROPS } from './frontierLayout';
 import { getFrontierProps, paintBridge } from './frontierProps';
 import { NavGrid } from './nav';
 import { PALETTE } from './palette';
@@ -361,6 +361,21 @@ export class RadiantRealmsEngine {
     if (this.fog.explored.length === state.explored.length) this.fog.explored.set(state.explored);
     this.selectedBuildingId = this.buildings.find((b) => b.faction === 'player' && b.kind === 'keep')?.id ?? null;
     this.nav.updateTerrain((x, y) => this.terrainBlockedAt(x, y));
+    // The tile map is regenerated from the realm seed: step any unit standing
+    // where a newly raised terrace or cliff now blocks movement onto open ground.
+    for (const u of this.units) {
+      if (!this.terrainBlockedAt(u.x, u.y)) continue;
+      const spot = this.nav.nearestWalkable(u.x, u.y, 24);
+      if (!spot) continue;
+      u.x = spot.x;
+      u.y = spot.y;
+      u.vx = 0;
+      u.vy = 0;
+      u.path = null;
+      u.pathIdx = 0;
+      u.repathTimer = 0;
+      u.stuckTimer = 0;
+    }
     this.navDirty = true;
     this.updateFog();
     this.emitSnapshot();
@@ -604,11 +619,10 @@ export class RadiantRealmsEngine {
     const ctx = c.getContext('2d')!;
     ctx.imageSmoothingEnabled = false;
     const sample = (x: number, y: number): TileType => this.tiles[y]?.[x] ?? 'void';
-    const home = this.realm.id === 1 ? { x: this.home.x / TILE_SIZE, y: this.home.y / TILE_SIZE } : null;
     for (let ty = cy * CHUNK_TILES; ty < (cy + 1) * CHUNK_TILES; ty++) {
       for (let tx = cx * CHUNK_TILES; tx < (cx + 1) * CHUNK_TILES; tx++) {
         if (tx >= this.mapSize || ty >= this.mapSize) continue;
-        paintTile(ctx, tx, ty, (tx - cx * CHUNK_TILES) * 16, (ty - cy * CHUNK_TILES) * 16, sample, this.realm.biome, home);
+        paintTile(ctx, tx, ty, (tx - cx * CHUNK_TILES) * 16, (ty - cy * CHUNK_TILES) * 16, sample, this.realm.biome);
       }
     }
     this.chunkCache.set(key, c);
@@ -2442,9 +2456,6 @@ export class RadiantRealmsEngine {
         if (step > 15) continue;
         const dx = tx * T + 6 + (seed % 6 + Math.floor(step * 0.42)) * 3;
         const dy = ty * T + 9 + ((seed >>> 7) % 7) * 3;
-        const inside = this.realm.id !== 1 || frontierRiver((dx + 6 - this.home.x) / T, (dy - this.home.y) / T) < -0.28 ||
-          (Math.abs(tx + 0.5 - this.home.x / T) > 17 || Math.abs(ty + 0.5 - this.home.y / T) > 9.5);
-        if (!inside) continue;
         ctx.fillStyle = step % 8 > 4 ? '#639da8' : '#72aab0';
         ctx.fillRect(dx, dy, (3 + step % 5) * 3, step % 4 === 0 ? 2 : 3);
         if (seed % 4 === 0) {

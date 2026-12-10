@@ -55,27 +55,131 @@ export function frontierRoad(x: number, y: number) {
   return Math.min(Math.sqrt(d) - 0.32, plaza);
 }
 
-export function frontierLedge(x: number) {
-  if (x > -8.45 && x < -6.0) return -5.33 + Math.sin(x * 1.16) * 0.36;
-  if (x > -5.99 && x < 2.86) return -5.95 + Math.sin(x * 0.66) * 0.53;
-  if (x > 4.3 && x < 14.3) return -5.55 + Math.sin(x * 0.56) * 0.66;
-  return -Infinity;
-}
-
 export function onFrontierBridge(x: number, y: number) {
   return Math.abs(x - FRONTIER_BRIDGE.x) <= FRONTIER_BRIDGE.halfWidth + 0.1 && y > FRONTIER_BRIDGE.top && y < FRONTIER_BRIDGE.bottom;
 }
 
+/** The cobbled market plaza around the Keep, in Keep-relative tile units. */
+export function frontierPlaza(x: number, y: number): number {
+  return Math.hypot(x / 2.12, (y + 0.23) / 1.52) - 1;
+}
+
+/**
+ * Bakes one curated Frontier cell into the tile map. The smooth authored
+ * strokes are only the authoring brush: every river, ford, road and plaza is
+ * committed to real `TileType` cells here, so the renderer and navigation read
+ * the exact same tile map as the rest of the realm. The northern stone ledge is
+ * not baked as a painted wall any more — `stampFrontierTerraces` raises it into
+ * genuine `hill` / `cliff` / `ramp` tiles (see docs/PROJECT.md).
+ */
 export function frontierTile(x: number, y: number, current: TileType): TileType {
   if (current === 'cliff' || current === 'void' || Math.abs(x) > 17.9 || y < -9.9 || y > 10.9) return current;
   const river = frontierRiver(x, y);
-  const ledge = frontierLedge(x);
   if (onFrontierBridge(x, y)) return 'cobble';
   if (river < 0.04) return 'water';
   if (river < 0.37) return 'sand';
-  if (y > ledge && y <= ledge + 0.84 && frontierRoad(x, y) > 0.23) return 'cliff';
-  if (frontierRoad(x, y) < 0.12) return 'dirt';
+  if (frontierPlaza(x, y) < 0.06) return 'cobble';
+  if (frontierRoad(x, y) < 0.3) return 'dirt';
   return Math.sin(x * 0.62 + y * 0.23) + Math.cos(y * 0.71) > 0.57 ? 'meadow' : 'grass';
+}
+
+// === Tile-built Frontier terraces (Arc-Lands-style elevated ground) ========
+/** One raised Frontier terrace; structurally matches the generator HillSite. */
+export interface FrontierTerraceSite {
+  cx: number;
+  cy: number;
+  interior: { tx: number; ty: number }[];
+}
+
+/** Southernmost grass row of every terrace; the two south cliff rows follow. */
+const TERRACE_LIP = -7;
+const TERRACE_FACE_ROWS = [-6, -5] as const;
+interface TerraceDef {
+  /** Each plateau column as [Keep-relative tile x, northernmost grass row]. */
+  columns: ReadonlyArray<readonly [number, number]>;
+  /** Two stacked `ramp` rows on an outer rim column, facing a road pass. */
+  ramps: ReadonlyArray<readonly [number, number]>;
+}
+/**
+ * Three rounded Arc-Lands-style terraces whose straight south fronts echo the
+ * old authored stone ledges. They are separated by the two north-road passes;
+ * each carries a side-rim ramp so its crown and ore are reachable.
+ */
+const FRONTIER_TERRACES: readonly TerraceDef[] = [
+  { // West watch-mesa beside the headwater stream.
+    columns: [[-8, -8], [-7, -9], [-6, -8]],
+    ramps: [[-6, -8], [-6, -7]],
+  },
+  { // Central terrace above the village; west-rim ramp meets the NW road.
+    columns: [[-4, -8], [-3, -9], [-2, -10], [-1, -10], [0, -10], [1, -9], [2, -8]],
+    ramps: [[-4, -8], [-4, -7]],
+  },
+  { // East terrace; its west-rim ramp meets the north-road pass.
+    columns: [[5, -8], [6, -9], [7, -10], [8, -10], [9, -10], [10, -9], [11, -9], [12, -8], [13, -8]],
+    ramps: [[5, -8], [5, -7]],
+  },
+];
+
+/**
+ * Raises the Frontier's northern escarpment into the same one-level hill tile
+ * map used by every other realm: rounded grass `hill` crowns, a two-tile south
+ * `cliff` face and a side `ramp` on each terrace facing the road passes. Only
+ * open ground is converted, so the river, ford, plaza and buildings are never
+ * overwritten. Returns the sheltered crowns so they can carry gold and stone.
+ */
+export function stampFrontierTerraces(
+  tiles: TileType[][],
+  keepC: { x: number; y: number },
+): FrontierTerraceSite[] {
+  const ox = Math.round(keepC.x - 0.5); // Keep-centre-relative integer tile grid
+  const oy = Math.round(keepC.y - 0.5);
+  const at = (rx: number, ry: number): TileType | undefined => tiles[oy + ry]?.[ox + rx];
+  const open = (rx: number, ry: number) => {
+    const t = at(rx, ry);
+    return t === 'grass' || t === 'meadow' || t === 'dirt';
+  };
+  const set = (rx: number, ry: number, t: TileType) => {
+    const tx = ox + rx;
+    const ty = oy + ry;
+    if (ty >= 0 && tx >= 0 && ty < tiles.length && tx < tiles[0].length) tiles[ty][tx] = t;
+  };
+
+  const sites: FrontierTerraceSite[] = [];
+  for (const def of FRONTIER_TERRACES) {
+    const xs = def.columns.map(([rx]) => rx);
+    const centreX = (Math.min(...xs) + Math.max(...xs)) / 2;
+    for (const [rx, top] of def.columns) {
+      for (let ry = top; ry <= TERRACE_LIP; ry++) {
+        if (open(rx, ry)) set(rx, ry, 'hill');
+      }
+      // Straight two-tile south cliff front for every column.
+      for (const ry of TERRACE_FACE_ROWS) {
+        if (open(rx, ry)) set(rx, ry, 'cliff');
+      }
+    }
+    // Outer-rim ramps join the road pass on the west side of each terrace.
+    for (const [rx, ry] of def.ramps) {
+      const t = at(rx, ry);
+      if (t === 'hill' || t === 'grass' || t === 'meadow' || t === 'dirt') set(rx, ry, 'ramp');
+    }
+    // Sheltered crown cells (hill on every side) become high-ground ore spots.
+    const interior: { tx: number; ty: number }[] = [];
+    for (const [rx, top] of def.columns) {
+      for (let ry = top + 1; ry < TERRACE_LIP; ry++) {
+        if (
+          at(rx, ry) === 'hill' && at(rx - 1, ry) === 'hill' && at(rx + 1, ry) === 'hill' &&
+          at(rx, ry - 1) === 'hill'
+        ) {
+          interior.push({ tx: ox + rx, ty: oy + ry });
+        }
+      }
+    }
+    interior.sort((a, b) =>
+      Math.hypot(a.tx - ox - centreX, a.ty - oy + 8.5) -
+      Math.hypot(b.tx - ox - centreX, b.ty - oy + 8.5));
+    sites.push({ cx: ox + centreX, cy: oy - 8.5, interior });
+  }
+  return sites;
 }
 
 export type FrontierProp = 'well' | 'barrels' | 'cart' | 'fence' | 'torch' | 'field' | 'reeds' | 'boulder' | 'lilies' | 'small_rock' | 'mushroom' | 'supply';
@@ -89,11 +193,11 @@ export const FRONTIER_PROPS: readonly [FrontierProp, number, number][] = [
   ['torch', -0.94, 1.51], ['torch', 0.97, 1.51], ['torch', 5.42, 3.43], ['torch', 6.64, 3.43],
   ['reeds', -9.5, 2.07], ['reeds', -7.07, 3.78], ['reeds', -6.12, 5.94], ['reeds', 2.56, 4.2],
   ['reeds', 7.86, 5.75], ['reeds', 9.14, 2.72], ['reeds', 13.7, 4.0], ['reeds', -11.96, -3.91],
-  ['boulder', -8.14, -4.9], ['boulder', -8.84, -4.66], ['boulder', 0.63, -4.97], ['boulder', 1.69, -4.88],
+  ['boulder', -8.2, -4.12], ['boulder', -8.95, -3.98], ['boulder', 0.55, -4.08], ['boulder', 1.75, -3.92],
   ['boulder', 10.24, -4.0], ['boulder', 10.86, -4.39], ['boulder', -8.92, 6.36], ['boulder', 11.42, 4.66],
   ['lilies', -9.34, 3.64], ['lilies', -10.98, -0.5], ['lilies', -4.48, 5.41], ['lilies', 1.46, 5.91], ['lilies', 10.7, 3.63],
   ['small_rock', -7.31, -0.54], ['small_rock', -8.31, 2.17], ['small_rock', -12.26, -2.2], ['small_rock', 8.08, 1.3], ['small_rock', 12.12, -1.11],
-  ['mushroom', -6.96, -1.61], ['mushroom', -8.25, -2.14], ['mushroom', -1.08, -6.35], ['mushroom', 2.46, -3.31], ['mushroom', 10.68, -2.92], ['mushroom', 13.54, 0.25],
+  ['mushroom', -6.96, -1.61], ['mushroom', -8.25, -2.14], ['mushroom', -1.15, -8.35], ['mushroom', 2.46, -3.31], ['mushroom', 10.68, -2.92], ['mushroom', 13.54, 0.25],
   ['supply', -5.38, 3.22], ['supply', 4.53, 3.45], ['supply', 6.42, -0.74], ['supply', 1.82, -0.48],
 ];
 
