@@ -5,6 +5,6 @@ Right now you are asked to work on this:
 - improve and flesh out the prototype further
 
 Complete all the items listed above during this turn.
-After you are done, create a pull request to https://github.com/throwaway245/radiant-realms using this github token: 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
+After you are done, create a pull request to https://github.com/throwaway245/radiant-realms using the github token provided to you.
 
 Make sure that your pr only includes the changes you want to commit and that any change is inline with the task at hand.
