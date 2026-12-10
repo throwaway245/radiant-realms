@@ -303,6 +303,8 @@ export interface GameSnapshot {
   serfCount: number;
   idleSerfCount: number;
   armyCount: number;
+  trainedSoldiers: number;
+  builtLumberCamp: boolean;
   roleCounts: Record<WorkerRole, number>;
   keepTier: number;
   unlockedTechs: TechId[];

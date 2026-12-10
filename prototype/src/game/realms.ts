@@ -11,6 +11,8 @@ import {
   UnitKind,
 } from './types';
 
+import { FRONTIER_BUILDINGS, FRONTIER_CAMP_SITE, FRONTIER_GROVES, FRONTIER_PROPS, frontierTile } from './frontierLayout';
+
 export const PIXEL_SCALE = 3;
 export const TILE_SIZE = 48; // 16 logical px * 3
 export const CHUNK_TILES = 16; // terrain is baked lazily in 16x16-tile chunks
@@ -51,7 +53,7 @@ export const BUILDING_DEFS: Record<BuildingKind, BuildingDef> = {
     name: 'Lumber Camp',
     category: 'economy',
     description:
-      'Drop-off depot for Woodcutters and grants +25% Wood yield passively (+4 Wood / 6s).',
+      'A timber depot for nearby woodcutters. Produces 4 wood every 6 seconds.',
     footprintW: 2,
     footprintH: 2,
     maxHp: 420,
@@ -217,7 +219,7 @@ export const BUILDING_DEFS: Record<BuildingKind, BuildingDef> = {
 export const UNIT_DEFS: Record<UnitKind, UnitDef> = {
   serf: {
     kind: 'serf',
-    name: 'Serf',
+    name: 'Villager',
     faction: 'player',
     description:
       'Diligent villager who constructs buildings and harvests Wood, Stone, Food, and Gold.',
@@ -571,7 +573,7 @@ export const CAMPAIGN_REALMS: CampaignRealmConfig[] = [
     description:
       'Establish a thriving frontier settlement beside the Azure Ford, gather timber and stone, scout out of the fog, and raze the Goblin Dread-Hold in the northeast.',
     startingResources: { wood: 240, stone: 150, food: 220, gold: 110 },
-    waveInterval: 68,
+    waveInterval: 105,
     totalJudgementWaves: 4,
     unlockDescription: 'Starts with Fletching Guild ready to research; unlocks Chapter II!',
     startingTechs: [],
@@ -704,7 +706,7 @@ export function generateRealmMap(config: CampaignRealmConfig): GeneratedMapData 
   const isGrass = (t: TileType) => t === 'grass' || t === 'meadow';
 
   // --- Key locations -------------------------------------------------------
-  const startPos = polar(0.66, 135); // south-west
+  const startPos = polar(config.id === 1 ? 0.42 : 0.58, 135); // south-west
   const strongPos = polar(0.66, -45); // north-east
   const keepTile = { tx: Math.round(startPos.x - 1.5), ty: Math.round(startPos.y - 1.5) };
   const strongTile = { tx: Math.round(strongPos.x - 1.5), ty: Math.round(strongPos.y - 1.5) };
@@ -795,6 +797,14 @@ export function generateRealmMap(config: CampaignRealmConfig): GeneratedMapData 
     }
   }
 
+  if (config.id === 1) {
+    for (let y = Math.floor(keepC.y - 10); y <= keepC.y + 11; y++) {
+      for (let x = Math.floor(keepC.x - 18); x <= keepC.x + 18; x++) {
+        if (inside(x, y)) tiles[y][x] = frontierTile(x + 0.5 - keepC.x, y + 0.5 - keepC.y, tiles[y][x]);
+      }
+    }
+  }
+
   // --- Resources -----------------------------------------------------------
   const occupied = new Set<string>();
   const markRect = (x0: number, y0: number, x1: number, y1: number) => {
@@ -805,8 +815,16 @@ export function generateRealmMap(config: CampaignRealmConfig): GeneratedMapData 
       for (let x = Math.floor(cx - r); x <= Math.ceil(cx + r); x++)
         if (Math.hypot(x + 0.5 - cx, y + 0.5 - cy) <= r) occupied.add(`${x},${y}`);
   };
-  // generous buildable clearing around the home Keep
-  markRect(keepTile.tx - 3, keepTile.ty - 3, keepTile.tx + 6, keepTile.ty + 4);
+  if (config.id === 1) {
+    markDisc(keepC.x, keepC.y, 2.3);
+    markDisc(keepC.x + FRONTIER_CAMP_SITE.x, keepC.y + FRONTIER_CAMP_SITE.y, 1.85);
+    for (const [kind, dx, dy] of FRONTIER_BUILDINGS) {
+      markDisc(keepC.x + dx, keepC.y + dy, BUILDING_DEFS[kind].footprintW * 0.67);
+    }
+    for (const [, dx, dy] of FRONTIER_PROPS) markDisc(keepC.x + dx, keepC.y + dy, 0.65);
+  } else {
+    markRect(keepTile.tx - 3, keepTile.ty - 3, keepTile.tx + 6, keepTile.ty + 4);
+  }
   for (const c of campCenters) markDisc(c.x, c.y, 5.5);
 
   const nodes: ResourceNode[] = [];
@@ -830,19 +848,35 @@ export function generateRealmMap(config: CampaignRealmConfig): GeneratedMapData 
       amount,
       maxAmount: amount,
       shakeTimer: 0,
-      variant: config.biome === 'amber' && kind === 'oak' ? 1 : Math.floor(rand() * 2),
+      variant: config.biome === 'amber' && kind === 'oak' ? 1 : Math.floor(rand() * 6),
     });
   };
 
-  // Guaranteed rich starting clusters around the Keep → smooth early game
-  const kx = keepTile.tx;
-  const ky = keepTile.ty;
-  for (const [dx, dy] of [
-    [-5, -2], [-6, -1], [-5, 0], [-6, 1], [-4, -4], [-5, -5], [-3, -5], [7, 3], [8, 3], [8, 2],
-  ]) tryAddNode(rand() < 0.5 ? 'tree' : 'oak', kx + dx, ky + dy, 180);
-  for (const [dx, dy] of [[-3, 5], [-2, 5], [-1, 6], [4, 5], [5, 5]]) tryAddNode('berry', kx + dx, ky + dy, 160);
-  for (const [dx, dy] of [[-4, -7], [-3, -7], [-2, -8], [7, -2], [8, -2]]) tryAddNode('stone', kx + dx, ky + dy, 220);
-  for (const [dx, dy] of [[7, -5], [8, -5], [9, -4]]) tryAddNode('gold', kx + dx, ky + dy, 240);
+  if (config.id === 1) {
+    const node = (kind: ResourceNode['kind'], dx: number, dy: number, amount: number) =>
+      tryAddNode(kind, Math.floor(keepC.x + dx), Math.floor(keepC.y + dy), amount);
+    for (const [dx, dy] of [[-6, -1], [-7, 1], [-1.5, 3.25], [7.6, 2.4], [8.9, 1.44], [10.2, -0.27]]) node('berry', dx, dy, 150);
+    for (const [dx, dy] of [[-1, -3.9], [-1.75, -4.6], [-0.34, -4.87], [10.3, -3.6], [11.6, -4.04], [-12.3, -4.45]]) node('stone', dx, dy, 215);
+    for (const [dx, dy] of [[8.4, -4.4], [7.35, -4.75], [9.7, -4.1]]) node('gold', dx, dy, 235);
+    for (const [dx, dy] of [[-6.5, -1.9], [5.28, -3.06], [2.24, -3.38], [-6.98, 2.15], [9.24, 0.4]]) node('oak', dx, dy, 165);
+
+    for (const [cx, cy, rx, ry] of FRONTIER_GROVES) {
+      for (let y = Math.ceil(cy - ry); y <= cy + ry; y++) {
+        for (let x = Math.ceil(cx - rx); x <= cx + rx; x++) {
+          const edge = Math.hypot((x - cx) / rx, (y - cy) / ry);
+          if (edge > 1.08 || rand() < edge * 0.51 + 0.05) continue;
+          node(rand() < 0.42 ? 'tree' : 'oak', x, y, 175);
+        }
+      }
+    }
+  } else {
+    const kx = keepTile.tx;
+    const ky = keepTile.ty;
+    for (const [dx, dy] of [[-5, -2], [-6, -1], [-5, 0], [-6, 1], [-4, -4], [-5, -5], [-3, -5], [7, 3], [8, 3], [8, 2]]) tryAddNode(rand() < 0.5 ? 'tree' : 'oak', kx + dx, ky + dy, 180);
+    for (const [dx, dy] of [[-3, 5], [-2, 5], [-1, 6], [4, 5], [5, 5]]) tryAddNode('berry', kx + dx, ky + dy, 160);
+    for (const [dx, dy] of [[-4, -7], [-3, -7], [-2, -8], [7, -2], [8, -2]]) tryAddNode('stone', kx + dx, ky + dy, 220);
+    for (const [dx, dy] of [[7, -5], [8, -5], [9, -4]]) tryAddNode('gold', kx + dx, ky + dy, 240);
+  }
 
   const AMOUNT = { tree: 190, oak: 190, stone: 250, gold: 270, berry: 175 } as const;
   const addCluster = (cx: number, cy: number, kind: ResourceNode['kind'], count: number, spread = 1) => {
@@ -857,6 +891,7 @@ export function generateRealmMap(config: CampaignRealmConfig): GeneratedMapData 
   const clusterCount = Math.round(R * 1.15);
   for (let i = 0; i < clusterCount; i++) {
     const p = polar(0.1 + rand() * 0.82, rand() * 360);
+    if (config.id === 1 && Math.abs(p.x - keepC.x) < 17 && Math.abs(p.y - keepC.y) < 9.5) continue;
     if (dist(p, keepC) < 7) continue;
     if (campCenters.some((c) => dist(p, c) < 8)) continue;
     const roll = rand();

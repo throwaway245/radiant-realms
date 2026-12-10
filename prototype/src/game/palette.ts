@@ -1,8 +1,8 @@
 // Curated small, prominent fantasy color palette inspired by Arclands (Endesga-style punchy hues + thick dark outlines)
 export const PALETTE = {
   // Thick dark ink outline & deep shadows
-  ink: '#181425',
-  shadow: 'rgba(24, 20, 37, 0.38)',
+  ink: '#282636',
+  shadow: 'rgba(32, 40, 46, 0.26)',
   slateDark: '#262b44',
   slateMid: '#3a4466',
   slateLight: '#5a6988',
@@ -14,10 +14,10 @@ export const PALETTE = {
   white: '#ffffff',
 
   // Foliage & Meadow Turf
-  grassDeep: '#265c42',
-  grassDark: '#3e8948',
-  grassMid: '#63c74d',
-  grassBright: '#99e550',
+  grassDeep: '#3e6152',
+  grassDark: '#527b55',
+  grassMid: '#789d56',
+  grassBright: '#b8cc73',
 
   // Autumn / Amber Crags Biome
   amberGrassDark: '#9e5231',
@@ -39,18 +39,18 @@ export const PALETTE = {
   sandLight: '#ead4aa',
 
   // Water & Shore
-  waterDeep: '#124e89',
-  waterMid: '#0099db',
-  waterBright: '#2ce8f5',
+  waterDeep: '#30677e',
+  waterMid: '#428d9d',
+  waterBright: '#89b9b1',
 
   // Player Royal Radiant Kingdom (Azure + Sun Gold)
-  royalDark: '#193d73',
-  royalMid: '#2868c7',
-  royalBright: '#4fa4ff',
-  cyanGlow: '#73eff7',
+  royalDark: '#294861',
+  royalMid: '#3e7b8a',
+  royalBright: '#63b0ab',
+  cyanGlow: '#a2d8c6',
   goldDark: '#b86f18',
-  goldMid: '#feae34',
-  goldBright: '#fee761',
+  goldMid: '#e5af60',
+  goldBright: '#f1d791',
 
   // Enemy Dread Horde (Crimson + Void Purple)
   crimsonDark: '#68182c',

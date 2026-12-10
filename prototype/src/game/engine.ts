@@ -1,4 +1,6 @@
 import { FogOfWar } from './fog';
+import { FRONTIER_BRIDGE, FRONTIER_BUILDINGS, FRONTIER_CAMP_SITE, FRONTIER_PROPS, frontierRiver } from './frontierLayout';
+import { getFrontierProps, paintBridge } from './frontierProps';
 import { NavGrid } from './nav';
 import { PALETTE } from './palette';
 import {
@@ -17,6 +19,7 @@ import {
 } from './realms';
 import { sfx } from './sound';
 import { getSpriteAtlas, SpriteAtlas } from './sprites';
+import { paintTile, pixelHash, TILE_INK } from './terrainArt';
 import {
   ArmyStance,
   Building,
@@ -41,6 +44,32 @@ import {
 } from './types';
 
 const UNIT_RADIUS = 7; // hitbox half-extent used for collisions with buildings
+
+export interface RealmSave {
+  version: 1;
+  realmId: number;
+  resources: Resources;
+  nodes: ResourceNode[];
+  buildings: Building[];
+  units: Unit[];
+  explored: number[];
+  unlockedTechs: TechId[];
+  activeRelics: string[];
+  pendingRelicChoices: RelicCoreDef[] | null;
+  projectiles: Projectile[];
+  elapsed: number;
+  waveNumber: number;
+  waveTimer: number;
+  heroReviveTimer: number;
+  killed: number;
+  campsRazed: number;
+  trainedSoldiers: number;
+  builtLumberCamp: boolean;
+  armyStance: ArmyStance;
+  paused: boolean;
+  speed: 1 | 2;
+  idCounter: number;
+}
 
 const COMPASS = ['east', 'southeast', 'south', 'southwest', 'west', 'northwest', 'north', 'northeast'];
 export function compassName(dx: number, dy: number): string {
@@ -80,6 +109,8 @@ export class RadiantRealmsEngine {
   public pendingRelicChoices: RelicCoreDef[] | null = null;
   public kills = 0;
   public campsRazed = 0;
+  public trainedSoldiers = 0;
+  public builtLumberCamp = false;
 
   public timeElapsed = 0;
   public paused = false;
@@ -93,6 +124,7 @@ export class RadiantRealmsEngine {
   // Camera & Interaction state
   public camX = 0;
   public camY = 0;
+  public home = { x: 0, y: 0 };
   public zoom = 1; // 0.75, 1, 1.25, 1.5
   public selectedBuildingId: string | null = null;
   public selectedUnitIds = new Set<string>();
@@ -102,8 +134,8 @@ export class RadiantRealmsEngine {
   public commandMode: 'normal' | 'move' | 'attack' = 'normal';
   public armyStance: ArmyStance = 'defend';
 
-  public hoverWorldX = 0;
-  public hoverWorldY = 0;
+  public hoverWorldX = Number.NaN;
+  public hoverWorldY = Number.NaN;
   public dragBox: {
     startX: number;
     startY: number;
@@ -121,9 +153,6 @@ export class RadiantRealmsEngine {
   private atlas: SpriteAtlas | null = null;
   private chunkCache = new Map<number, HTMLCanvasElement>();
   private miniBase: HTMLCanvasElement | null = null;
-  private grassBase: string = PALETTE.grassMid;
-  private grassAlt: string = PALETTE.grassDark;
-  private meadowAccent: string = PALETTE.grassBright;
   private onSnapshot?: (snap: GameSnapshot) => void;
   private snapshotTimer = 0;
 
@@ -142,6 +171,7 @@ export class RadiantRealmsEngine {
     this.atlas = getSpriteAtlas();
 
     const mapData = generateRealmMap(cfg);
+    this.home = mapData.playerKeep;
     this.tiles = mapData.tiles;
     this.tileVariants = mapData.tileVariants;
     this.nodes = mapData.nodes;
@@ -150,18 +180,6 @@ export class RadiantRealmsEngine {
     this.worldCx = (mapData.size * TILE_SIZE) / 2;
     this.worldCy = (mapData.size * TILE_SIZE) / 2;
     this.worldR = mapData.radius * TILE_SIZE;
-
-    const biome = cfg.biome;
-    this.grassBase =
-      biome === 'amber' ? '#4f8f46' : biome === 'obsidian' ? '#355e4b' : PALETTE.grassMid;
-    this.grassAlt =
-      biome === 'amber' ? '#67ab49' : biome === 'obsidian' ? '#2b4d3e' : PALETTE.grassDark;
-    this.meadowAccent =
-      biome === 'amber'
-        ? PALETTE.amberGrassBright
-        : biome === 'obsidian'
-        ? PALETTE.ashLight
-        : PALETTE.grassBright;
 
     this.chunkCache.clear();
     this.buildMiniBase();
@@ -192,6 +210,9 @@ export class RadiantRealmsEngine {
     this.pendingRelicChoices = null;
     this.kills = 0;
     this.campsRazed = 0;
+    this.trainedSoldiers = 0;
+    this.builtLumberCamp = false;
+    this.idCounter = 1;
 
     this.timeElapsed = 0;
     this.paused = false;
@@ -205,9 +226,15 @@ export class RadiantRealmsEngine {
     this.selectedUnitIds.clear();
     this.selectedNodeId = null;
     this.placingBuilding = null;
+    this.hoverWorldX = Number.NaN;
+    this.hoverWorldY = Number.NaN;
     this.targetingSolarFlare = false;
     this.commandMode = 'normal';
     this.armyStance = 'defend';
+    this.dragBox = null;
+    this.fogTimer = 0;
+    this.snapshotTimer = 0;
+    this.eventBanner = null;
 
     // Player Keep + 1 Cottage (positions are continuous world px)
     const keep = this.spawnBuilding(
@@ -217,25 +244,30 @@ export class RadiantRealmsEngine {
       mapData.playerKeep.y,
       true
     );
-    this.spawnBuilding(
-      'cottage',
-      'player',
-      keep.x - TILE_SIZE * 3.5,
-      keep.y + TILE_SIZE * 0.5,
-      true
-    );
+    if (cfg.id === 1) {
+      for (const [kind, x, y] of FRONTIER_BUILDINGS) {
+        const b = this.spawnBuilding(kind, 'player', keep.x + x * TILE_SIZE, keep.y + y * TILE_SIZE, true);
+        if (kind === 'barracks') {
+          b.rallyX = keep.x + TILE_SIZE * 2.05;
+          b.rallyY = keep.y + TILE_SIZE * 2.1;
+        }
+      }
+    } else {
+      this.spawnBuilding('cottage', 'player', keep.x - TILE_SIZE * 3.5, keep.y + TILE_SIZE * 0.5, true);
+    }
 
-    // Starting Serfs with helpful initial roles
+    // The opening village is already working, not waiting in a single spawn pile.
     const initialRoles: WorkerRole[] = ['wood', 'wood', 'food', 'stone'];
+    const posts = [[-6.18, -0.40], [-7.3, 1.3], [6.52, 0.56], [-1.52, -3.13]];
     initialRoles.forEach((role, idx) => {
-      const serf = this.spawnUnit('serf', 'player', keep.x - 45 + idx * 30, keep.y + 88);
+      const [x, y] = cfg.id === 1 ? posts[idx] : [-0.92 + idx * 0.64, 1.84];
+      const serf = this.spawnUnit('serf', 'player', keep.x + x * TILE_SIZE, keep.y + y * TILE_SIZE);
       serf.workerRole = role;
     });
 
-    // Hero Radiant Warden + 2 Spearmen
-    this.spawnUnit('warden', 'player', keep.x + 20, keep.y + 112);
-    this.spawnUnit('spearman', 'player', keep.x - 24, keep.y + 116);
-    this.spawnUnit('spearman', 'player', keep.x + 62, keep.y + 116);
+    this.spawnUnit('warden', 'player', keep.x + 10, keep.y + 108);
+    this.spawnUnit('spearman', 'player', keep.x - 70, keep.y + 100);
+    this.spawnUnit('spearman', 'player', keep.x + 108, keep.y + 67);
 
     // Enemy Stronghold, Huts, Towers & initial guards
     for (const es of mapData.enemySpawns) {
@@ -252,14 +284,50 @@ export class RadiantRealmsEngine {
     }
 
     this.updateFog();
+    this.selectedBuildingId = keep.id;
     this.camX = keep.x - 640;
     this.camY = keep.y - 330;
+    this.emitSnapshot();
+  }
 
-    this.showBanner(
-      `${cfg.name}: Build your kingdom, scout through the fog & raze the Dread Stronghold in the northeast!`,
-      'gold',
-      7
-    );
+  public save(): RealmSave {
+    return {
+      version: 1, realmId: this.realm.id, resources: this.resources, nodes: this.nodes,
+      buildings: this.buildings, units: this.units, explored: Array.from(this.fog.explored),
+      unlockedTechs: [...this.unlockedTechs], activeRelics: this.activeRelics, pendingRelicChoices: this.pendingRelicChoices,
+      projectiles: this.projectiles, elapsed: this.timeElapsed, waveNumber: this.waveNumber,
+      waveTimer: this.waveTimer, heroReviveTimer: this.heroReviveTimer, killed: this.kills,
+      campsRazed: this.campsRazed, trainedSoldiers: this.trainedSoldiers, builtLumberCamp: this.builtLumberCamp,
+      armyStance: this.armyStance, paused: this.paused, speed: this.speed, idCounter: this.idCounter,
+    };
+  }
+
+  public restore(state: RealmSave): void {
+    this.startRealm(state.realmId);
+    this.resources = state.resources;
+    this.nodes = state.nodes;
+    this.buildings = state.buildings;
+    this.units = state.units;
+    this.projectiles = state.projectiles;
+    this.unlockedTechs = new Set(state.unlockedTechs);
+    this.activeRelics = state.activeRelics;
+    this.pendingRelicChoices = state.pendingRelicChoices;
+    this.timeElapsed = state.elapsed;
+    this.waveNumber = state.waveNumber;
+    this.waveTimer = state.waveTimer;
+    this.heroReviveTimer = state.heroReviveTimer;
+    this.kills = state.killed;
+    this.campsRazed = state.campsRazed;
+    this.trainedSoldiers = state.trainedSoldiers;
+    this.builtLumberCamp = state.builtLumberCamp;
+    this.armyStance = state.armyStance;
+    this.paused = state.paused;
+    this.speed = state.speed;
+    this.idCounter = state.idCounter;
+    if (this.fog.explored.length === state.explored.length) this.fog.explored.set(state.explored);
+    this.selectedBuildingId = this.buildings.find((b) => b.faction === 'player' && b.kind === 'keep')?.id ?? null;
+    this.navDirty = true;
+    this.updateFog();
     this.emitSnapshot();
   }
 
@@ -323,7 +391,7 @@ export class RadiantRealmsEngine {
     fog.beginFrame();
     for (const b of this.buildings) {
       if (b.faction !== 'player') continue;
-      let r = BUILDING_VISION[b.kind] + (b.kind === 'keep' && b.tier >= 2 ? 2 : 0);
+      let r = BUILDING_VISION[b.kind] + (b.kind === 'keep' ? (this.realm.id === 1 ? 9 : 3) + (b.tier >= 2 ? 2 : 0) : 0);
       if (!b.constructed) r = Math.min(r, 3);
       fog.reveal(b.x, b.y, r * TILE_SIZE);
     }
@@ -359,90 +427,22 @@ export class RadiantRealmsEngine {
     const key = cy * 1000 + cx;
     const cached = this.chunkCache.get(key);
     if (cached) return cached;
-    const size = CHUNK_TILES * TILE_SIZE;
+    const size = CHUNK_TILES * 16;
     const c = document.createElement('canvas');
     c.width = size;
     c.height = size;
     const ctx = c.getContext('2d')!;
     ctx.imageSmoothingEnabled = false;
+    const sample = (x: number, y: number): TileType => this.tiles[y]?.[x] ?? 'void';
+    const home = this.realm.id === 1 ? { x: this.home.x / TILE_SIZE, y: this.home.y / TILE_SIZE } : null;
     for (let ty = cy * CHUNK_TILES; ty < (cy + 1) * CHUNK_TILES; ty++) {
       for (let tx = cx * CHUNK_TILES; tx < (cx + 1) * CHUNK_TILES; tx++) {
         if (tx >= this.mapSize || ty >= this.mapSize) continue;
-        this.drawTile(ctx, tx, ty, (tx - cx * CHUNK_TILES) * TILE_SIZE, (ty - cy * CHUNK_TILES) * TILE_SIZE);
+        paintTile(ctx, tx, ty, (tx - cx * CHUNK_TILES) * 16, (ty - cy * CHUNK_TILES) * 16, sample, this.realm.biome, home);
       }
     }
     this.chunkCache.set(key, c);
     return c;
-  }
-
-  private drawTile(ctx: CanvasRenderingContext2D, tx: number, ty: number, px: number, py: number): void {
-    const t = this.tiles[ty][tx];
-    const v = this.tileVariants[ty][tx];
-    if (t === 'void') {
-      ctx.fillStyle = '#000';
-      ctx.fillRect(px, py, TILE_SIZE, TILE_SIZE);
-    } else if (t === 'grass' || t === 'meadow') {
-      ctx.fillStyle = (tx + ty) % 2 === 0 ? this.grassBase : this.grassAlt;
-      ctx.fillRect(px, py, TILE_SIZE, TILE_SIZE);
-      ctx.fillStyle = this.meadowAccent;
-      const ox = ((v * 7 + tx * 3) % 11) * PIXEL_SCALE;
-      const oy = ((v * 5 + ty * 7) % 11) * PIXEL_SCALE;
-      ctx.fillRect(px + ox, py + oy, PIXEL_SCALE, PIXEL_SCALE * 2);
-      ctx.fillRect(px + ox + PIXEL_SCALE, py + oy + PIXEL_SCALE, PIXEL_SCALE, PIXEL_SCALE);
-      if (t === 'meadow') {
-        ctx.fillStyle = v % 2 === 0 ? PALETTE.goldBright : PALETTE.white;
-        ctx.fillRect(px + 24, py + 15, PIXEL_SCALE, PIXEL_SCALE);
-      }
-    } else if (t === 'dirt') {
-      ctx.fillStyle = PALETTE.sandDark;
-      ctx.fillRect(px, py, TILE_SIZE, TILE_SIZE);
-      ctx.fillStyle = PALETTE.sandMid;
-      ctx.fillRect(px + PIXEL_SCALE, py + PIXEL_SCALE, TILE_SIZE - PIXEL_SCALE * 2, TILE_SIZE - PIXEL_SCALE * 2);
-      ctx.fillStyle = PALETTE.woodMid;
-      ctx.fillRect(px + ((v * 9) % 30) + 6, py + ((v * 13) % 30) + 6, PIXEL_SCALE * 2, PIXEL_SCALE);
-    } else if (t === 'cobble') {
-      ctx.fillStyle = PALETTE.stoneDark;
-      ctx.fillRect(px, py, TILE_SIZE, TILE_SIZE);
-      for (let cy = 0; cy < 3; cy++) {
-        for (let cx = 0; cx < 3; cx++) {
-          ctx.fillStyle = (cx + cy + v) % 2 === 0 ? PALETTE.stoneMid : PALETTE.stoneLight;
-          ctx.fillRect(px + cx * 15 + 3, py + cy * 15 + 3, 12, 12);
-        }
-      }
-    } else if (t === 'sand') {
-      ctx.fillStyle = PALETTE.sandLight;
-      ctx.fillRect(px, py, TILE_SIZE, TILE_SIZE);
-      ctx.fillStyle = PALETTE.sandMid;
-      ctx.fillRect(px + 9, py + 21, 6, 3);
-    } else if (t === 'water') {
-      ctx.fillStyle = PALETTE.waterMid;
-      ctx.fillRect(px, py, TILE_SIZE, TILE_SIZE);
-      if (ty > 0 && this.tiles[ty - 1][tx] !== 'water') {
-        ctx.fillStyle = PALETTE.waterDeep;
-        ctx.fillRect(px, py, TILE_SIZE, 6);
-        ctx.fillStyle = PALETTE.white;
-        ctx.fillRect(px + 6, py + 6, TILE_SIZE - 12, 3);
-      }
-    } else if (t === 'cliff') {
-      // front-facing rock cliff face + thick dark ink border
-      ctx.fillStyle = PALETTE.ink;
-      ctx.fillRect(px, py, TILE_SIZE, TILE_SIZE);
-      ctx.fillStyle = PALETTE.slateMid;
-      ctx.fillRect(px + 3, py + 3, TILE_SIZE - 6, TILE_SIZE - 15);
-      ctx.fillStyle = PALETTE.slateDark;
-      ctx.fillRect(px + 3, py + TILE_SIZE - 15, TILE_SIZE - 6, 12);
-      ctx.fillStyle = PALETTE.stoneLight;
-      ctx.fillRect(px + 6, py + 3, TILE_SIZE - 12, 3);
-    } else if (t === 'corrupted') {
-      ctx.fillStyle = PALETTE.ashDark;
-      ctx.fillRect(px, py, TILE_SIZE, TILE_SIZE);
-      ctx.fillStyle = PALETTE.ashMid;
-      ctx.fillRect(px + 6, py + 6, TILE_SIZE - 12, TILE_SIZE - 12);
-      if (v === 0) {
-        ctx.fillStyle = PALETTE.voidMid;
-        ctx.fillRect(px + 18, py + 18, 6, 6);
-      }
-    }
   }
 
   private buildMiniBase(): void {
@@ -450,22 +450,15 @@ export class RadiantRealmsEngine {
     c.width = this.mapSize;
     c.height = this.mapSize;
     const ctx = c.getContext('2d')!;
-    const col: Record<TileType, string> = {
-      grass: '#3e8948',
-      meadow: '#63c74d',
-      dirt: '#c28d53',
-      cobble: '#8b9bb4',
-      sand: '#ead4aa',
-      water: '#0099db',
-      cliff: '#5a6988',
-      corrupted: '#5e4b75',
-      void: '#000000',
-    };
     for (let y = 0; y < this.mapSize; y++) {
       for (let x = 0; x < this.mapSize; x++) {
-        ctx.fillStyle = col[this.tiles[y][x]];
+        ctx.fillStyle = TILE_INK[this.tiles[y][x]];
         ctx.fillRect(x, y, 1, 1);
       }
+    }
+    for (const n of this.nodes) if (n.kind === 'tree' || n.kind === 'oak') {
+      ctx.fillStyle = '#405c4d';
+      ctx.fillRect(n.tx, n.ty, 1, 1);
     }
     this.miniBase = c;
   }
@@ -687,6 +680,7 @@ export class RadiantRealmsEngine {
     }
 
     this.placingBuilding = null;
+    this.selectedBuildingId = b.id;
     this.updateFog();
     this.emitSnapshot();
     return true;
@@ -717,13 +711,15 @@ export class RadiantRealmsEngine {
     }
 
     const udef = UNIT_DEFS[unitKind];
+    if (udef.trainedAt !== b.kind || udef.faction !== 'player') return false;
     if (udef.requiresTech && !this.unlockedTechs.has(udef.requiresTech)) {
       this.showBanner(`Requires ${TECH_DEFS[udef.requiresTech].name}!`, 'warning');
       return false;
     }
 
     const pop = this.getPopStats();
-    if (pop.current + b.queue.length >= pop.max) {
+    const queued = this.buildings.reduce((total, host) => total + (host.faction === 'player' ? host.queue.length : 0), 0);
+    if (pop.current + queued >= pop.max) {
       this.showBanner('Population cap reached! Build a Timber Cottage (+6 Pop).', 'warning');
       return false;
     }
@@ -1003,15 +999,17 @@ export class RadiantRealmsEngine {
       (u) => u.faction === 'player' && this.selectedUnitIds.has(u.id)
     );
     if (selected.length === 0) return;
+    const mode = this.commandMode;
+    this.commandMode = 'normal';
 
     // Only things we can actually see can be targeted (fog of war)
-    const enemyUnit = this.units.find(
+    const enemyUnit = mode !== 'move' && this.units.find(
       (e) =>
         e.faction === 'enemy' &&
         Math.hypot(e.x - wx, e.y - 10 - wy) < 28 &&
         this.fog.isVisible(e.x, e.y)
     );
-    const enemyBld = this.buildings.find(
+    const enemyBld = mode !== 'move' && this.buildings.find(
       (b) =>
         b.faction === 'enemy' &&
         this.isBuildingSeen(b) &&
@@ -1020,7 +1018,7 @@ export class RadiantRealmsEngine {
         wy >= b.y - b.ph / 2 - 36 &&
         wy <= b.y + b.ph / 2
     );
-    const unfinishedBld = this.buildings.find(
+    const unfinishedBld = mode !== 'move' && this.buildings.find(
       (b) =>
         b.faction === 'player' &&
         !b.constructed &&
@@ -1029,7 +1027,7 @@ export class RadiantRealmsEngine {
         wy >= b.y - b.ph / 2 - 12 &&
         wy <= b.y + b.ph / 2 + 12
     );
-    const node = this.nodes.find(
+    const node = !unfinishedBld && mode !== 'move' && this.nodes.find(
       (n) =>
         n.amount > 0 &&
         Math.hypot(n.x - wx, n.y - wy) < 28 &&
@@ -1046,8 +1044,8 @@ export class RadiantRealmsEngine {
       this.groundEffects.push({
         id: this.nextId('fx'),
         kind: 'attack_ring',
-        x: enemyUnit ? enemyUnit.x : enemyBld!.x,
-        y: enemyUnit ? enemyUnit.y : enemyBld!.y,
+        x: enemyUnit ? enemyUnit.x : enemyBld ? enemyBld.x : wx,
+        y: enemyUnit ? enemyUnit.y : enemyBld ? enemyBld.y : wy,
         radius: 24,
         color: PALETTE.crimsonBright,
         life: 0.45,
@@ -1095,14 +1093,18 @@ export class RadiantRealmsEngine {
     }
 
     // Free-form formation move (or attack-move) — any point in the world
-    const isAttackMove = this.commandMode === 'attack';
-    const cols = Math.max(1, Math.ceil(Math.sqrt(selected.length)));
-    selected.forEach((u, idx) => {
+    const isAttackMove = mode === 'attack';
+    const movers = unfinishedBld || node ? soldiers : selected;
+    const cols = Math.max(1, Math.ceil(Math.sqrt(movers.length)));
+    this.ensureNav();
+    movers.forEach((u, idx) => {
       const col = idx % cols;
       const row = Math.floor(idx / cols);
       const ox = (col - (cols - 1) / 2) * 28;
       const oy = row * 26;
-      const dest = this.clampToWorld(wx + ox, wy + oy);
+      const clamped = this.clampToWorld(wx + ox, wy + oy);
+      const dest = this.nav.nearestWalkable(clamped.x, clamped.y);
+      if (!dest) return;
       u.state = 'move';
       u.attackMove = isAttackMove;
       u.targetX = dest.x;
@@ -1124,7 +1126,6 @@ export class RadiantRealmsEngine {
       life: 0.4,
       maxLife: 0.4,
     });
-    this.commandMode = 'normal';
     sfx.playCommand();
   }
 
@@ -1133,7 +1134,7 @@ export class RadiantRealmsEngine {
     // The simulation waits while the player is choosing a relic.
     if (this.paused || this.status !== 'playing' || this.pendingRelicChoices) return;
 
-    const dt = Math.min(0.05, rawDt) * this.speed;
+    const dt = Math.max(0, Math.min(0.05, rawDt)) * this.speed;
     this.timeElapsed += dt;
 
     if (this.eventBanner) {
@@ -1172,6 +1173,7 @@ export class RadiantRealmsEngine {
     this.updateUnits(dt);
     this.updateProjectiles(dt);
     this.updateParticles(dt);
+    if (!this.builtLumberCamp) this.builtLumberCamp = this.buildings.some((b) => b.faction === 'player' && b.constructed && b.kind === 'lumber_camp');
 
     this.fogTimer += rawDt;
     if (this.fogTimer >= 0.12) {
@@ -1227,12 +1229,23 @@ export class RadiantRealmsEngine {
         item.progress += dt;
         if (item.progress >= item.duration) {
           b.queue.shift();
+          const gateX = b.x;
+          const gateY = b.y + b.ph / 2 + 18;
+          this.ensureNav();
+          const exit = this.nav.nearestWalkable(gateX, gateY) || { x: gateX, y: gateY };
           const u = this.spawnUnit(
             item.unitKind,
             b.faction,
-            b.rallyX + (Math.random() - 0.5) * 26,
-            b.rallyY + (Math.random() - 0.5) * 14
+            exit.x,
+            exit.y
           );
+          if (b.faction === 'player' && item.unitKind !== 'serf') this.trainedSoldiers++;
+          const rally = this.nav.nearestWalkable(b.rallyX, b.rallyY);
+          if (rally && Math.hypot(rally.x - u.x, rally.y - u.y) > 30) {
+            u.state = 'move';
+            u.targetX = rally.x;
+            u.targetY = rally.y;
+          }
           this.spawnBurst(u.x, u.y - 8, PALETTE.royalBright, 8);
         }
       }
@@ -1348,6 +1361,8 @@ export class RadiantRealmsEngine {
     }
 
     for (const u of this.units) {
+      const startX = u.x;
+      const startY = u.y;
       u.animTime += dt * 7;
       if (u.flashTimer > 0) u.flashTimer -= dt;
       if (u.attackTimer > 0) u.attackTimer -= dt;
@@ -1369,6 +1384,8 @@ export class RadiantRealmsEngine {
       } else {
         this.updateCombatUnitAI(u, dt);
       }
+      u.vx = dt > 0 ? (u.x - startX) / dt : 0;
+      u.vy = dt > 0 ? (u.y - startY) / dt : 0;
     }
 
     // Gentle unit separation so armies spread cleanly instead of stacking on 1 pixel
@@ -1970,7 +1987,7 @@ export class RadiantRealmsEngine {
       u.pathGoalX = tx;
       u.pathGoalY = ty;
       this.ensureNav();
-      if (dist < 70 || this.nav.los(u.x, u.y, tx, ty)) {
+      if (this.nav.los(u.x, u.y, tx, ty)) {
         u.path = null;
       } else {
         u.path = this.nav.findPath(u.x, u.y, tx, ty);
@@ -2175,7 +2192,7 @@ export class RadiantRealmsEngine {
     const CH = CHUNK_TILES;
 
     ctx.imageSmoothingEnabled = false;
-    ctx.fillStyle = '#000';
+    ctx.fillStyle = '#111622';
     ctx.fillRect(0, 0, viewW, viewH);
 
     ctx.save();
@@ -2193,17 +2210,54 @@ export class RadiantRealmsEngine {
     // 1. Terrain chunks (baked lazily, only what is on screen)
     for (let cy = Math.floor(ty0 / CH); cy <= Math.floor(ty1 / CH); cy++) {
       for (let cx = Math.floor(tx0 / CH); cx <= Math.floor(tx1 / CH); cx++) {
-        ctx.drawImage(this.getChunk(cx, cy), cx * CH * T, cy * CH * T);
+        ctx.drawImage(this.getChunk(cx, cy), cx * CH * T, cy * CH * T, CH * T, CH * T);
       }
     }
 
     // 2. Animated water shimmer ripples
-    const shimmerPhase = Math.floor(this.timeElapsed * 3);
-    ctx.fillStyle = PALETTE.waterBright;
+    const shimmerPhase = Math.floor(this.timeElapsed * 4);
     for (let ty = ty0; ty <= ty1; ty++) {
       for (let tx = tx0; tx <= tx1; tx++) {
-        if (this.tiles[ty][tx] === 'water' && (tx + ty + shimmerPhase) % 5 === 0) {
-          ctx.fillRect(tx * T + 12, ty * T + 21, PIXEL_SCALE * 3, PIXEL_SCALE);
+        if (this.tiles[ty][tx] !== 'water') continue;
+        const seed = pixelHash(tx, ty);
+        if (seed % 7 > 3) continue;
+        const step = (seed + shimmerPhase) % 19;
+        if (step > 15) continue;
+        const dx = tx * T + 6 + (seed % 6 + Math.floor(step * 0.42)) * 3;
+        const dy = ty * T + 9 + ((seed >>> 7) % 7) * 3;
+        const inside = this.realm.id !== 1 || frontierRiver((dx + 6 - this.home.x) / T, (dy - this.home.y) / T) < -0.28 ||
+          (Math.abs(tx + 0.5 - this.home.x / T) > 17 || Math.abs(ty + 0.5 - this.home.y / T) > 9.5);
+        if (!inside) continue;
+        ctx.fillStyle = step % 8 > 4 ? '#639da8' : '#72aab0';
+        ctx.fillRect(dx, dy, (3 + step % 5) * 3, step % 4 === 0 ? 2 : 3);
+        if (seed % 4 === 0) {
+          ctx.fillStyle = '#5992a2';
+          ctx.fillRect(dx + 9, dy + 9, 9, 2);
+        }
+      }
+    }
+    if (this.realm.id === 1) {
+      const bridge = FRONTIER_BRIDGE;
+      paintBridge(ctx, this.home.x + bridge.x * T, this.home.y + bridge.top * T, this.home.y + bridge.bottom * T, bridge.halfWidth * T * 2);
+      if (this.placingBuilding === 'lumber_camp' && !this.builtLumberCamp) {
+        const x = this.home.x + FRONTIER_CAMP_SITE.x * T;
+        const y = this.home.y + FRONTIER_CAMP_SITE.y * T;
+        if (this.canPlaceBuildingAt('lumber_camp', x, y)) {
+          ctx.save();
+          ctx.fillStyle = '#f0d39233';
+          ctx.fillRect(x - T, y - T, T * 2, T * 2);
+          ctx.setLineDash([7, 5]);
+          ctx.strokeStyle = '#f2d597';
+          ctx.lineWidth = 2;
+          ctx.strokeRect(x - T, y - T, T * 2, T * 2);
+          ctx.setLineDash([]);
+          ctx.textAlign = 'center';
+          ctx.font = '600 15px "Pixelify Sans", monospace';
+          ctx.fillStyle = '#232736';
+          ctx.fillRect(x - 57, y - T - 25, 114, 19);
+          ctx.fillStyle = '#ffe5ad';
+          ctx.fillText('Suggested site', x, y - T - 11);
+          ctx.restore();
         }
       }
     }
@@ -2237,11 +2291,15 @@ export class RadiantRealmsEngine {
     if (this.selectedBuildingId) {
       const sb = this.buildings.find((b) => b.id === this.selectedBuildingId);
       if (sb && this.isBuildingSeen(sb)) {
-        ctx.strokeStyle = sb.faction === 'player' ? PALETTE.goldBright : PALETTE.crimsonBright;
-        ctx.lineWidth = 3;
-        ctx.strokeRect(sb.x - sb.pw / 2 + 2, sb.y - sb.ph / 2 + 2, sb.pw - 4, sb.ph - 4);
+        ctx.fillStyle = sb.faction === 'player' ? '#f8e5a9' : PALETTE.crimsonBright;
+        for (const dx of [-1, 1]) for (const dy of [-1, 1]) {
+          const x = Math.round(sb.x + dx * (sb.pw / 2 + 5));
+          const y = Math.round(sb.y + dy * (sb.ph / 2 + 4));
+          ctx.fillRect(x + (dx > 0 ? -15 : 0), y, 16, 2);
+          ctx.fillRect(x, y + (dy > 0 ? -11 : 0), 2, 12);
+        }
         const def = BUILDING_DEFS[sb.kind];
-        if (def.attackRange) {
+        if (def.attackRange && sb.kind !== 'keep') {
           ctx.save();
           ctx.strokeStyle = 'rgba(254, 231, 97, 0.35)';
           ctx.setLineDash([6, 6]);
@@ -2263,6 +2321,24 @@ export class RadiantRealmsEngine {
     const inView = (x: number, y: number) =>
       x > camX - pad && x < camX + vw + pad && y > camY - pad && y < camY + vh + pad + 100;
 
+    if (this.realm.id === 1) {
+      const props = getFrontierProps();
+      for (const [kind, dx, dy] of FRONTIER_PROPS) {
+        const x = this.home.x + dx * T;
+        const y = this.home.y + dy * T;
+        if (!inView(x, y) || !fog.isExplored(x, y) || this.insideBuilding(x, y, 1)) continue;
+        const variants = props[kind];
+        if (!variants?.length) continue;
+        const phase = kind === 'torch' ? Math.floor(this.timeElapsed * 6 + dx) : Math.floor(Math.abs(dx * 5 + dy * 3));
+        const spr = variants[((phase % variants.length) + variants.length) % variants.length];
+        const w = spr.width * PIXEL_SCALE;
+        const h = spr.height * PIXEL_SCALE;
+        renderList.push({ sortY: y, draw: () => {
+          ctx.drawImage(spr, Math.round(x - w / 2), Math.round(y + 4 - h), w, h);
+        } });
+      }
+    }
+
     for (const n of this.nodes) {
       if (!inView(n.x, n.y) || !fog.isExplored(n.x, n.y)) continue;
       renderList.push({
@@ -2272,10 +2348,10 @@ export class RadiantRealmsEngine {
           const spr = variants[n.variant % variants.length];
           const sw = spr.width * PIXEL_SCALE;
           const sh = spr.height * PIXEL_SCALE;
-          const shakeX = n.shakeTimer > 0 ? Math.sin(this.timeElapsed * 55) * 3 : 0;
+          const shakeX = n.shakeTimer > 0 ? Math.round(Math.sin(this.timeElapsed * 26)) * 2 : 0;
           ctx.fillStyle = PALETTE.shadow;
           ctx.beginPath();
-          ctx.ellipse(n.x, n.y + 12, sw * 0.34, 9, 0, 0, Math.PI * 2);
+          ctx.ellipse(n.x + 3, n.y + 11, sw * 0.31, 8, 0, 0, Math.PI * 2);
           ctx.fill();
           if (this.selectedNodeId === n.id) {
             ctx.strokeStyle = PALETTE.goldBright;
@@ -2313,7 +2389,7 @@ export class RadiantRealmsEngine {
           const sh = Math.round(spr.height * PIXEL_SCALE * fit);
 
           ctx.fillStyle = PALETTE.shadow;
-          ctx.fillRect(b.x - b.pw / 2 + 4, footBottom - 14, b.pw - 8, 16);
+          ctx.fillRect(Math.round(b.x - sw * 0.36 + 6), Math.round(footBottom - 15), Math.round(sw * 0.73), 14);
 
           ctx.save();
           if (b.flashTimer > 0) ctx.filter = 'brightness(1.75)';
@@ -2321,10 +2397,21 @@ export class RadiantRealmsEngine {
           ctx.restore();
 
           if (b.kind === 'windmill' && b.constructed) {
-            const bladeSpr = atlas.windmillBlades[Math.floor(this.timeElapsed * 5) % 4];
+            const bladeSpr = atlas.windmillBlades[Math.floor(this.timeElapsed * 5) % atlas.windmillBlades.length];
             const bw = bladeSpr.width * PIXEL_SCALE;
             const bh = bladeSpr.height * PIXEL_SCALE;
-            ctx.drawImage(bladeSpr, Math.round(b.x - bw / 2), Math.round(footBottom - sh - 6), bw, bh);
+            ctx.drawImage(bladeSpr, Math.round(b.x - bw / 2), Math.round(footBottom - sh + 16 * PIXEL_SCALE - bh / 2), bw, bh);
+          }
+
+          if (b.kind === 'cottage' && b.constructed) {
+            for (let i = 0; i < 3; i++) {
+              const age = (this.timeElapsed * 0.37 + i / 3 + (b.x % 100) * 0.02) % 1;
+              const px = Math.round((b.x + sw * 0.37 + age * 21) / 3) * 3;
+              const py = Math.round((footBottom - sh + 18 - age * 43) / 3) * 3;
+              ctx.fillStyle = `rgba(240,224,189,${(1 - age) * 0.48})`;
+              ctx.fillRect(px, py, 9 + 3 * Math.floor(age * 2), 6);
+              ctx.fillRect(px + 3, py - 3, 6, 9);
+            }
           }
 
           if (!b.constructed) {
@@ -2356,13 +2443,13 @@ export class RadiantRealmsEngine {
       renderList.push({
         sortY: u.y,
         draw: () => {
-          const isMoving =
-            u.state === 'move' ||
-            u.state === 'return_cargo' ||
-            (u.state === 'gather' && u.gatherTimer < 0.2);
-          const frame: 0 | 1 = isMoving && Math.floor(u.animTime) % 2 === 1 ? 1 : 0;
+          const isMoving = Math.hypot(u.vx, u.vy) > 5;
           const frames = u.facing >= 0 ? atlas.unitsRight[u.kind] : atlas.unitsLeft[u.kind];
-          const spr = frames[frame];
+          const idle = u.facing >= 0 ? atlas.idleRight[u.kind] : atlas.idleLeft[u.kind];
+          const alt = u.kind === 'serf' && Number(u.id.split('_')[1]) % 2 === 0 ?
+            u.facing >= 0 ? atlas.villagerAlt : atlas.villagerAltLeft : null;
+          const poses = isMoving ? alt?.walk ?? frames : alt?.idle ?? idle ?? frames.slice(0, 1);
+          const spr = poses[Math.floor(u.animTime * (isMoving ? 1.3 : 0.75)) % poses.length];
 
           const scale = u.kind === 'dread_warlord' ? 1.25 : 1;
           const sw = Math.round(spr.width * PIXEL_SCALE * scale);
@@ -2404,8 +2491,7 @@ export class RadiantRealmsEngine {
           if (
             u.hp < u.maxHp ||
             this.selectedUnitIds.has(u.id) ||
-            u.kind === 'dread_warlord' ||
-            u.kind === 'warden'
+            u.kind === 'dread_warlord'
           ) {
             const barW = u.kind === 'dread_warlord' ? 44 : 28;
             this.drawPixelBar(
@@ -2470,7 +2556,7 @@ export class RadiantRealmsEngine {
     }
 
     // 9. The world is a circle: everything outside it is pure black
-    ctx.fillStyle = '#000';
+    ctx.fillStyle = '#10151e';
     ctx.beginPath();
     ctx.rect(camX - 40, camY - 40, vw + 80, vh + 80);
     ctx.arc(this.worldCx, this.worldCy, this.worldR, 0, Math.PI * 2, true);
@@ -2482,7 +2568,7 @@ export class RadiantRealmsEngine {
     ctx.stroke();
 
     // 10. Building placement ghost — free-form, centred on the cursor
-    if (this.placingBuilding) {
+    if (this.placingBuilding && Number.isFinite(this.hoverWorldX)) {
       const def = BUILDING_DEFS[this.placingBuilding];
       const gx = this.hoverWorldX;
       const gy = this.hoverWorldY;
@@ -2507,7 +2593,7 @@ export class RadiantRealmsEngine {
     }
 
     // 11. Solar Flare targeting reticle
-    if (this.targetingSolarFlare) {
+    if (this.targetingSolarFlare && Number.isFinite(this.hoverWorldX)) {
       ctx.save();
       ctx.fillStyle = 'rgba(254, 231, 97, 0.2)';
       ctx.beginPath();
@@ -2520,7 +2606,7 @@ export class RadiantRealmsEngine {
     }
 
     // 12. Floating numbers
-    ctx.font = 'bold 12px Silkscreen, monospace';
+    ctx.font = 'bold 14px "Pixelify Sans", monospace';
     ctx.textAlign = 'center';
     for (const ft of this.floatingTexts) {
       if (!fog.isVisible(ft.x, ft.y + 20)) continue;
@@ -2568,7 +2654,7 @@ export class RadiantRealmsEngine {
     }
   }
 
-  /** Circular minimap that honours the fog of war. */
+  /** Tactical survey. Unexplored terrain is replaced by chart grid lines. */
   public renderMinimap(
     ctx: CanvasRenderingContext2D,
     mmW: number,
@@ -2582,17 +2668,19 @@ export class RadiantRealmsEngine {
     const sy = mmH / worldPx;
 
     ctx.clearRect(0, 0, mmW, mmH);
-    ctx.save();
-    ctx.beginPath();
-    ctx.arc(mmW / 2, mmH / 2, mmW / 2 - 1, 0, Math.PI * 2);
-    ctx.clip();
-    ctx.fillStyle = '#000';
-    ctx.fillRect(0, 0, mmW, mmH);
     ctx.imageSmoothingEnabled = false;
     ctx.drawImage(this.miniBase, 0, 0, mmW, mmH);
-    ctx.imageSmoothingEnabled = true;
-    ctx.drawImage(this.fog.darkCanvas, 0, 0, mmW, mmH);
-    ctx.imageSmoothingEnabled = false;
+    const stepX = mmW / this.mapSize;
+    const stepY = mmH / this.mapSize;
+    for (let ty = 0; ty < this.mapSize; ty++) for (let tx = 0; tx < this.mapSize; tx++) {
+      const idx = ty * this.mapSize + tx;
+      if (this.fog.visible[idx] && this.fog.inWorld[idx]) continue;
+      const px = Math.round(tx * stepX);
+      const py = Math.round(ty * stepY);
+      ctx.fillStyle = this.fog.explored[idx] && this.fog.inWorld[idx] ? 'rgba(24,31,42,.54)' :
+        (tx % 8 === 0 || ty % 8 === 0) ? '#262d3a' : '#1b222e';
+      ctx.fillRect(px, py, Math.round((tx + 1) * stepX) - px, Math.round((ty + 1) * stepY) - py);
+    }
 
     for (const n of this.nodes) {
       if (!this.fog.isExplored(n.x, n.y)) continue;
@@ -2602,7 +2690,7 @@ export class RadiantRealmsEngine {
     }
     for (const b of this.buildings) {
       if (!this.isBuildingSeen(b)) continue;
-      ctx.fillStyle = b.faction === 'player' ? PALETTE.royalBright : PALETTE.crimsonBright;
+      ctx.fillStyle = b.faction === 'player' ? '#edd192' : '#d67b70';
       ctx.fillRect(
         Math.round((b.x - b.pw / 2) * sx) - 1,
         Math.round((b.y - b.ph / 2) * sy) - 1,
@@ -2616,21 +2704,14 @@ export class RadiantRealmsEngine {
       ctx.fillRect(Math.round(u.x * sx) - 1, Math.round(u.y * sy) - 1, 2, 2);
     }
 
-    ctx.strokeStyle = PALETTE.white;
-    ctx.lineWidth = 1.5;
+    ctx.strokeStyle = '#e0cf9a';
+    ctx.lineWidth = 1;
     ctx.strokeRect(
-      this.camX * sx,
-      this.camY * sy,
+      Math.round(this.camX * sx) + 0.5,
+      Math.round(this.camY * sy) + 0.5,
       (viewW / this.zoom) * sx,
       (viewH / this.zoom) * sy
     );
-    ctx.restore();
-
-    ctx.strokeStyle = PALETTE.ink;
-    ctx.lineWidth = 3;
-    ctx.beginPath();
-    ctx.arc(mmW / 2, mmH / 2, mmW / 2 - 1.5, 0, Math.PI * 2);
-    ctx.stroke();
   }
 
   public emitSnapshot(): void {
@@ -2676,6 +2757,8 @@ export class RadiantRealmsEngine {
       serfCount,
       idleSerfCount,
       armyCount,
+      trainedSoldiers: this.trainedSoldiers,
+      builtLumberCamp: this.builtLumberCamp,
       roleCounts,
       keepTier: this.getKeepTier(),
       unlockedTechs: Array.from(this.unlockedTechs),

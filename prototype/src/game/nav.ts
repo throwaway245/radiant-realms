@@ -81,6 +81,13 @@ export class NavGrid {
     return this.blocked[cy * this.cols + cx] === 1;
   }
 
+  nearestWalkable(x: number, y: number): Pt | null {
+    if (!this.isBlocked(x, y)) return { x, y };
+    const index = this.nearestFree(Math.floor(x / NAV_CELL), Math.floor(y / NAV_CELL), 5);
+    if (index < 0) return null;
+    return { x: (index % this.cols + 0.5) * NAV_CELL, y: (Math.floor(index / this.cols) + 0.5) * NAV_CELL };
+  }
+
   /** True when the straight segment is free of obstacles. */
   los(x0: number, y0: number, x1: number, y1: number): boolean {
     const dx = x1 - x0;
