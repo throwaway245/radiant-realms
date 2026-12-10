@@ -97,8 +97,10 @@ int main() {
   const auto campaignKeep = std::find_if(campaign.buildings().begin(), campaign.buildings().end(), [](const Building& b) { return b.kind == BuildingKind::Keep; });
   const auto campaignStronghold = std::find_if(campaign.buildings().begin(), campaign.buildings().end(), [](const Building& b) { return b.kind == BuildingKind::Stronghold; });
   assert(campaignKeep != campaign.buildings().end() && campaignStronghold != campaign.buildings().end());
+  assert(campaign.enemyBuildingsRemaining() == 4);
   assert(campaignKeep->x < campaign.width() * TileSize / 2.0 && campaignKeep->y > campaign.height() * TileSize / 2.0);
   assert(std::hypot(campaignStronghold->x - campaignKeep->x, campaignStronghold->y - campaignKeep->y) > 30 * TileSize);
+  assert(std::any_of(campaign.nodes().begin(), campaign.nodes().end(), [](const Node& node) { return node.amount >= 150; }));
   assert(campaign.save("/tmp/radiant-realms-dynamic.save"));
   Engine resumed;
   assert(resumed.load("/tmp/radiant-realms-dynamic.save"));

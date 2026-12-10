@@ -197,7 +197,7 @@ void Engine::generateWorld(){
   for(int y=0;y<height_;++y)for(int x=0;x<width_;++x){
     const double wx=(x+.5)*TileSize,wy=(y+.5)*TileSize,dd=dist(wx,wy,width_*TileSize/2.0,height_*TileSize/2.0);
     auto& tile=tiles_[static_cast<size_t>(y*width_+x)];
-    if(dd<205||dist(wx,wy,homeX_,homeY_)<9*TileSize||dd>std::min(width_,height_)*TileSize*.46||tile.terrain==Terrain::Water||tile.terrain==Terrain::Hill||tile.terrain==Terrain::Cliff||tile.terrain==Terrain::Void||std::any_of(enemySites.begin(),enemySites.end(),[&](const auto&s){return std::hypot(x+.5-std::get<0>(s),y+.5-std::get<1>(s))<std::get<2>(s)+1.0;}))continue;
+    if(realmSizedMaps_||dd<205||dist(wx,wy,homeX_,homeY_)<9*TileSize||dd>std::min(width_,height_)*TileSize*.46||tile.terrain==Terrain::Water||tile.terrain==Terrain::Hill||tile.terrain==Terrain::Cliff||tile.terrain==Terrain::Void||std::any_of(enemySites.begin(),enemySites.end(),[&](const auto&s){return std::hypot(x+.5-std::get<0>(s),y+.5-std::get<1>(s))<std::get<2>(s)+1.0;}))continue;
     const double roll=r(rng);const double goldBonus=realmId_==2?.08:realmId_==3?.02:0;
     if(roll<.22)nodes_.push_back({NodeKind::Tree,wx,wy,5+static_cast<int>(r(rng)*7)});
     else if(roll<.265)nodes_.push_back({NodeKind::Stone,wx,wy,5+static_cast<int>(r(rng)*8)});
@@ -205,12 +205,29 @@ void Engine::generateWorld(){
     else if(roll<.315+goldBonus)nodes_.push_back({NodeKind::Gold,wx,wy,4+static_cast<int>(r(rng)*6)});
   }
   if(realmId_==1){const int ox=static_cast<int>(std::round(homeX_/TileSize-.5)),oy=static_cast<int>(std::round(homeY_/TileSize-.5));const int deposits[][3]={{-7,-8,3},{-1,-8,2},{0,-9,3},{8,-8,3},{10,-8,2},{6,-8,3}};for(const auto&d:deposits){const int tx=ox+d[0],ty=oy+d[1];if(tx>=0&&ty>=0&&tx<width_&&ty<height_&&tiles_[static_cast<size_t>(ty*width_+tx)].terrain==Terrain::Hill)nodes_.push_back({d[2]==3?NodeKind::Gold:NodeKind::Stone,(tx+.5)*TileSize,(ty+.5)*TileSize,25});}}
-  if(realmSizedMaps_&&realmId_==1){
-    auto placeNode=[&](NodeKind kind,double dx,double dy,int amount){const int tx=static_cast<int>(std::floor(homeX_/TileSize+dx)),ty=static_cast<int>(std::floor(homeY_/TileSize+dy));if(tx>=0&&ty>=0&&tx<width_&&ty<height_){const auto terrain=tiles_[static_cast<size_t>(ty*width_+tx)].terrain;if(terrain!=Terrain::Water&&terrain!=Terrain::Cliff&&terrain!=Terrain::Void)nodes_.push_back({kind,(tx+.5)*TileSize,(ty+.5)*TileSize,amount});}};
-    for(const auto& p:std::vector<std::pair<double,double>>{{-6,-1},{-7,1},{-1.5,3.25},{7.6,2.4},{8.9,1.44},{10.2,-.27}})placeNode(NodeKind::Berry,p.first,p.second,75);
-    for(const auto& p:std::vector<std::pair<double,double>>{{-1,-3.55},{-2,-3.78},{-.2,-3.82},{10.3,-3.6},{11.6,-4.04},{-12.3,-4.45}})placeNode(NodeKind::Stone,p.first,p.second,70);
-    for(const auto& p:std::vector<std::pair<double,double>>{{8.4,-3.9},{7.2,-3.72},{9.7,-4.05}})placeNode(NodeKind::Gold,p.first,p.second,70);
-    for(const auto& p:std::vector<std::pair<double,double>>{{-6.5,-1.9},{5.28,-3.06},{2.24,-3.38},{-6.98,2.15},{9.24,.4}})placeNode(NodeKind::Tree,p.first,p.second,70);
+  if(realmSizedMaps_){
+    std::vector<unsigned char> occupied(static_cast<size_t>(width_*height_),0);
+    for(const auto&n:nodes_){const int tx=static_cast<int>(n.x/TileSize),ty=static_cast<int>(n.y/TileSize);if(tx>=0&&ty>=0&&tx<width_&&ty<height_)occupied[static_cast<size_t>(ty*width_+tx)]=1;}
+    auto addResource=[&](NodeKind kind,int tx,int ty,int amount){if(tx<0||ty<0||tx>=width_||ty>=height_)return;const size_t at=static_cast<size_t>(ty*width_+tx);if(occupied[at])return;const auto terrain=tiles_[at].terrain;if(terrain==Terrain::Water||terrain==Terrain::Cliff||terrain==Terrain::Void||terrain==Terrain::Dirt||terrain==Terrain::Cobble||terrain==Terrain::Corrupted||terrain==Terrain::Ramp)return;occupied[at]=1;nodes_.push_back({kind,(tx+.5)*TileSize+(r(rng)-.5)*8,(ty+.5)*TileSize+(r(rng)-.5)*8,amount});};
+    auto localNode=[&](NodeKind kind,double dx,double dy,int amount){addResource(kind,static_cast<int>(std::floor(homeX_/TileSize+dx)),static_cast<int>(std::floor(homeY_/TileSize+dy)),amount);};
+    const int keepTileX=static_cast<int>(std::round(homeX_/TileSize-1.5)),keepTileY=static_cast<int>(std::round(homeY_/TileSize-1.5));
+    if(realmId_==1){
+      for(const auto& p:std::vector<std::pair<double,double>>{{-6,-1},{-7,1},{-1.5,3.25},{7.6,2.4},{8.9,1.44},{10.2,-.27}})localNode(NodeKind::Berry,p.first,p.second,150);
+      for(const auto& p:std::vector<std::pair<double,double>>{{-1,-3.55},{-2,-3.78},{-.2,-3.82},{10.3,-3.6},{11.6,-4.04},{-12.3,-4.45}})localNode(NodeKind::Stone,p.first,p.second,215);
+      for(const auto& p:std::vector<std::pair<double,double>>{{8.4,-3.9},{7.2,-3.72},{9.7,-4.05}})localNode(NodeKind::Gold,p.first,p.second,235);
+      for(const auto& p:std::vector<std::pair<double,double>>{{-6.5,-1.9},{5.28,-3.06},{2.24,-3.38},{-6.98,2.15},{9.24,.4}})localNode(NodeKind::Tree,p.first,p.second,165);
+    }else{
+      for(const auto& p:std::vector<std::pair<int,int>>{{-5,-2},{-6,-1},{-5,0},{-6,1},{-4,-4},{-5,-5},{-3,-5},{7,3},{8,3},{8,2}})addResource(NodeKind::Tree,keepTileX+p.first,keepTileY+p.second,180);
+      for(const auto& p:std::vector<std::pair<int,int>>{{-3,5},{-2,5},{-1,6},{4,5},{5,5}})addResource(NodeKind::Berry,keepTileX+p.first,keepTileY+p.second,160);
+      for(const auto& p:std::vector<std::pair<int,int>>{{-4,-7},{-3,-7},{-2,-8},{7,-2},{8,-2}})addResource(NodeKind::Stone,keepTileX+p.first,keepTileY+p.second,220);
+      for(const auto& p:std::vector<std::pair<int,int>>{{7,-5},{8,-5},{9,-4}})addResource(NodeKind::Gold,keepTileX+p.first,keepTileY+p.second,240);
+    }
+    auto addCluster=[&](double cxTile,double cyTile,NodeKind kind,int count,double spread=1.0){for(int i=0;i<count;++i){const int ox=static_cast<int>(std::round((r(rng)+r(rng)-1)*3.4*spread)),oy=static_cast<int>(std::round((r(rng)+r(rng)-1)*2.8*spread));const NodeKind actual=kind==NodeKind::Tree&&r(rng)<.35?NodeKind::Tree:kind;const int amount=actual==NodeKind::Tree?190:actual==NodeKind::Stone?250:actual==NodeKind::Gold?270:175;addResource(actual,static_cast<int>(std::round(cxTile))+ox,static_cast<int>(std::round(cyTile))+oy,amount);}};
+    const double worldR=std::min(width_,height_)*.5;
+    const int clusterCount=static_cast<int>(std::round(worldR*1.15));
+    for(int i=0;i<clusterCount;++i){const double fraction=.1+r(rng)*.82,angle=r(rng)*2*Pi,cxTile=worldR+fraction*worldR*std::cos(angle),cyTile=worldR+fraction*worldR*std::sin(angle);if(dist(cxTile,cyTile,homeX_/TileSize,homeY_/TileSize)<7||std::any_of(enemySites.begin(),enemySites.end(),[&](const auto&s){return std::hypot(cxTile-std::get<0>(s),cyTile-std::get<1>(s))<8;}))continue;if(realmId_==1&&std::abs(cxTile-homeX_/TileSize)<17&&std::abs(cyTile-homeY_/TileSize)<9.5)continue;const double roll=r(rng);if(roll<.46)addCluster(cxTile,cyTile,NodeKind::Tree,7+static_cast<int>(r(rng)*7));else if(roll<.64)addCluster(cxTile,cyTile,NodeKind::Stone,4+static_cast<int>(r(rng)*3));else if(roll<.80)addCluster(cxTile,cyTile,NodeKind::Gold,3+static_cast<int>(r(rng)*3));else addCluster(cxTile,cyTile,NodeKind::Berry,3+static_cast<int>(r(rng)*3));}
+    for(size_t i=1;i<enemySites.size();++i){const double cxTile=std::get<0>(enemySites[i]),cyTile=std::get<1>(enemySites[i]);addCluster(cxTile+7.5,cyTile+1,NodeKind::Gold,4);addCluster(cxTile-7.5,cyTile-1,NodeKind::Stone,4);}
+    if(realmId_==1){const std::array<std::array<double,4>,13> groves{{{{-14.9,-4.6,4.4,5.3}},{{-14.1,2.3,2.9,4.0}},{{-7.05,-3.55,2.15,2.6}},{{-4.45,-7.02,4.9,2.3}},{{1.1,-7.65,3.3,2.25}},{{7.25,-7.21,3.15,2.3}},{{12.66,-5.7,4.7,3.4}},{{13.05,-.77,2.4,1.66}},{{10.52,-2.16,2.22,1.8}},{{-8.5,7.64,5.8,2.3}},{{-1.35,8.5,4.5,1.9}},{{10.3,7,3.65,2.65}},{{15.2,5.91,3.55,2.5}}}};for(const auto&g:groves)for(int y=static_cast<int>(std::ceil(g[1]-g[3]));y<=g[1]+g[3];++y)for(int x=static_cast<int>(std::ceil(g[0]-g[2]));x<=g[0]+g[2];++x){const double edge=std::hypot((x-g[0])/g[2],(y-g[1])/g[3]);if(edge<=1.08&&r(rng)>=edge*.51+.05)addResource(NodeKind::Tree,keepTileX+static_cast<int>(std::floor(homeX_/TileSize-keepTileX))+x,keepTileY+static_cast<int>(std::floor(homeY_/TileSize-keepTileY))+y,175);}}
   }
 }
 
