@@ -124,6 +124,8 @@ class Engine {
   std::string realmName_{"Sunlit Meadowlands"}, banner_;
   std::uint32_t seed_, weatherSeed_{};
   std::vector<Tile> tiles_;
+  std::vector<unsigned char> navTerrain_;
+  bool navTerrainDirty_{true};
   std::vector<Node> nodes_;
   std::vector<Unit> units_;
   std::vector<Building> buildings_;
