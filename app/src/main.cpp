@@ -213,9 +213,9 @@ int main() {
       }
     }
     const auto now=std::chrono::steady_clock::now();const double dt=std::chrono::duration<double>(now-previous).count();previous=now;
-    const double pan=470*std::min(dt,.05)/ui.viewZoom();
-    ui.camX+=(static_cast<int>(ui.panRight)-static_cast<int>(ui.panLeft))*pan;
-    ui.camY+=(static_cast<int>(ui.panDown)-static_cast<int>(ui.panUp))*pan;
+    const int panX=static_cast<int>(ui.panRight)-static_cast<int>(ui.panLeft),panY=static_cast<int>(ui.panDown)-static_cast<int>(ui.panUp);const double pan=490*std::min(dt,.05)/ui.viewZoom()*(panX&&panY?std::sqrt(.5):1.0);
+    ui.camX+=panX*pan;
+    ui.camY+=panY*pan;
     ui.clampCamera();
     ui.game.update(std::min(dt,.05));
     if(std::chrono::duration<double>(now-lastSave).count()>8){ui.game.save(ui.savePath);lastSave=now;}
