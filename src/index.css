@@ -300,6 +300,7 @@ kbd { font: 500 10px/1.2 var(--mono); border: 1px solid #4b4c56; padding: 2px 4p
   .brand-seal { width: 31px; height: 31px; }
   .day-indicator { padding-right: 4px; }
   .day-indicator > svg { display: none; }
+  .day-indicator .climate-season { display: none; }
   .day-indicator strong { font-size: 17px; }
   .resource { padding-inline: 4px; gap: 5px; }
   .resource svg { width: 18px; height: 18px; }

@@ -1,5 +1,16 @@
 export type Faction = 'player' | 'enemy';
 
+export type Season = 'summer' | 'winter';
+export type Weather = 'clear' | 'rain' | 'snow';
+
+export interface ClimateState {
+  season: Season;
+  weather: Weather;
+  seasonTimer: number;
+  weatherTimer: number;
+  weatherSeed: number;
+}
+
 export type ResourceType = 'wood' | 'stone' | 'food' | 'gold';
 
 export interface Resources {
@@ -294,6 +305,10 @@ export interface GameSnapshot {
   realmId: number;
   realmName: string;
   timeElapsed: number;
+  season: Season;
+  weather: Weather;
+  seasonTimer: number;
+  weatherTimer: number;
   paused: boolean;
   speed: 1 | 2;
   status: 'playing' | 'victory' | 'defeat';
