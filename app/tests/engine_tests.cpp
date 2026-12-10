@@ -59,7 +59,7 @@ int main() {
   const auto hero = std::find_if(game.units().begin(), game.units().end(), [](const Unit& u) { return u.kind == UnitKind::Warden; });
   assert(hero != game.units().end());
   assert(game.solarFlare(hero->x, hero->y));
-  assert(game.heroCooldown() > 0);
+  assert(game.heroCooldown() == 14);
 
   const auto unitCount = game.units().size();
   assert(game.recruit(UnitKind::Spearman));
