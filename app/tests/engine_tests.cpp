@@ -3,7 +3,9 @@
 #include <algorithm>
 #include <cassert>
 #include <cmath>
+#include <fstream>
 #include <iostream>
+#include <iterator>
 
 using namespace radiant;
 
@@ -60,6 +62,9 @@ int main() {
   assert(hero != game.units().end());
   assert(game.solarFlare(hero->x, hero->y));
   assert(game.heroCooldown() == 14);
+
+  Engine conduitSource(56,40,90);assert(conduitSource.save("/tmp/radiant-realms-conduit.save"));std::ifstream conduitInput("/tmp/radiant-realms-conduit.save");std::string conduitSave((std::istreambuf_iterator<char>(conduitInput)),std::istreambuf_iterator<char>());const std::string emptyRelicRows="\n0\n0\n0 0\n";const auto relicRows=conduitSave.find(emptyRelicRows);assert(relicRows!=std::string::npos);conduitSave.replace(relicRows,emptyRelicRows.size(),"\n0\n1 5\n0 0\n");{std::ofstream conduitOutput("/tmp/radiant-realms-conduit.save",std::ios::trunc);conduitOutput<<conduitSave;}
+  Engine conduitLoaded(56,40,90);assert(conduitLoaded.load("/tmp/radiant-realms-conduit.save"));const auto conduitHero=std::find_if(conduitLoaded.units().begin(),conduitLoaded.units().end(),[](const Unit&u){return u.kind==UnitKind::Warden&&u.faction==Faction::Player;});assert(conduitHero!=conduitLoaded.units().end());assert(conduitLoaded.solarFlare(conduitHero->x,conduitHero->y));assert(std::abs(conduitLoaded.heroCooldown()-9.1)<1e-9);
 
   const auto unitCount = game.units().size();
   assert(game.recruit(UnitKind::Spearman));
