@@ -99,14 +99,20 @@ struct Frontend {
       if(u.selected){XSetForeground(display,gc,color("#f5da78"));XDrawArc(display,window,gc,x-r-3,y-r-3,(r+3)*2,(r+3)*2,0,360*64);}if(u.hp<u.maxHp){rect(x-r,y-r-6,r*2,3,"#30282d");rect(x-r,y-r-6,static_cast<int>(r*2*u.hp/u.maxHp),3,u.faction==Faction::Enemy?"#c45f57":"#92bd75");}}}
   void drawProjectiles(){for(const auto&p:game.projectiles())if(visible(p.x,p.y)||visible(p.targetX,p.targetY)){const int x=static_cast<int>((p.x-camX)*zoom),y=static_cast<int>((p.y-camY)*zoom);const char*shade=p.kind==UnitKind::Sunweaver?"#d6a7ff":p.faction==Faction::Enemy?"#d9827c":"#f5df9a";circle(x,y,std::max(2,static_cast<int>(3*zoom)),shade,"#413742");}}
   void drawMap(){const int mw=154,mh=92,mx=ViewW-mw-16,my=HeaderH+16;rect(mx-4,my-4,mw+8,mh+8,"#181a21","#b8a277");for(int ty=0;ty<game.height();++ty)for(int tx=0;tx<game.width();++tx){const auto&t=game.tile(tx,ty);if(!t.seen)continue;const int x0=tx*mw/game.width(),x1=std::max(x0+1,(tx+1)*mw/game.width()),y0=ty*mh/game.height(),y1=std::max(y0+1,(ty+1)*mh/game.height());rect(mx+x0,my+y0,x1-x0,y1-y0,t.visible?"#93a971":"#404942");}const int rx=static_cast<int>((camX+ViewW/(2*zoom))/(game.width()*TileSize)*mw),ry=static_cast<int>((camY+ViewH/(2*zoom))/(game.height()*TileSize)*mh);rect(mx+rx-2,my+ry-2,5,5,"#f3d16f");}
+  void drawObjectives(){
+    const int x=14,y=HeaderH+34,w=236,h=82;rect(x,y,w,h,"#20242c","#8f7854");text(x+10,y+18,"CHAPTER OBJECTIVES","#f0d48a");
+    text(x+10,y+38,std::string(game.builtLumberCamp()?"[x] ":"[ ] ")+"Build a Lumber Camp",game.builtLumberCamp()?"#9fc77b":"#d9d4c8");
+    const bool trained=game.trainedSoldiers()>=2;text(x+10,y+56,std::string(trained?"[x] ":"[ ] ")+"Train two soldiers  "+std::to_string(std::min(2,game.trainedSoldiers()))+"/2",trained?"#9fc77b":"#d9d4c8");
+    const bool secured=game.enemyBuildingsRemaining()==0;text(x+10,y+74,std::string(secured?"[x] ":"[ ] ")+"Defeat the Dread Horde",secured?"#9fc77b":"#d9d4c8");
+  }
   void drawHud(){
     rect(0,0,ViewW,HeaderH,"#20242c");rect(0,HeaderH-2,ViewW,2,"#d1aa63");
     text(20,28,"RADIANT REALMS","#f2d17a");text(21,49,game.realmName()+"  /  Chapter "+std::to_string(game.realmId()),"#b9b5aa");
     const auto&r=game.resources();text(340,28,"WOOD  "+std::to_string(r.wood),"#d7c194");text(465,28,"STONE  "+std::to_string(r.stone),"#c1c7c3");text(590,28,"FOOD  "+std::to_string(r.food),"#b9d17b");text(705,28,"GOLD  "+std::to_string(r.gold),"#efc35a");
     const int sec=static_cast<int>(game.elapsed());const std::string season=game.winter()?"WINTER":"SUMMER",weather=game.weather()==Weather::Rain?"RAIN":game.weather()==Weather::Snow?"SNOW":"CLEAR";text(842,28,season+" / "+weather,"#d5d0bd");text(842,49,"Day "+std::to_string(1+sec/120)+" | "+std::to_string(sec/60)+":"+(sec%60<10?"0":"")+std::to_string(sec%60),"#aaa89c");text(1000,49,"Wave "+std::to_string(game.waveNumber()+1)+" / "+std::to_string(static_cast<int>(game.waveTimer()))+"s | x"+std::to_string(game.speed()),"#d8c697");
-    std::string selectedInfo="Pop "+std::to_string(game.population())+" / "+std::to_string(game.populationCap())+"   |   Army "+std::to_string(game.selectedCount())+" selected   |   Keep Tier "+std::to_string(game.keepTier());
+    std::string selectedInfo="Pop "+std::to_string(game.population())+" / "+std::to_string(game.populationCap())+"   |   Army "+std::to_string(game.selectedCount())+" selected   |   Keep Tier "+std::to_string(game.keepTier())+"   |   Camps "+std::to_string(game.campsRazed())+"   |   Kills "+std::to_string(game.kills());
     for(const auto&b:game.buildings())if(b.id==game.selectedBuildingId()){selectedInfo+="   |   "+name(b.kind)+"  "+std::to_string(static_cast<int>(b.hp))+" HP";if(!b.queue.empty())selectedInfo+="  |  Queue "+std::to_string(b.queue.size());}
-    text(20,HeaderH+24,selectedInfo,"#e1d3b8");drawMap();
+    text(20,HeaderH+24,selectedInfo,"#e1d3b8");drawMap();drawObjectives();
     rect(0,ViewH-FooterH,ViewW,FooterH,"#20242c");rect(0,ViewH-FooterH,ViewW,2,"#d1aa63");
     std::string mode=placing?"PLACE  "+name(placement)+" - left-click a free site":flareMode?"SOLAR FLARE  - left-click to cast (Q)":attackMode?"ATTACK ORDER  - right-click a target":"Right-click: move / focus target  |  X: attack order  |  F: select army";
     text(20,ViewH-FooterH+25,mode,"#f0d48a");

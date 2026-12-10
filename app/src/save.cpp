@@ -8,10 +8,10 @@ namespace radiant {
 bool Engine::save(const std::string& path) const {
   std::ofstream out(path, std::ios::trunc);
   if (!out) return false;
-  out << "RADIANT_SAVE 6\n" << width_ << ' ' << height_ << ' ' << realmId_ << ' ' << unlockedRealm_ << ' ' << seed_ << '\n';
+  out << "RADIANT_SAVE 7\n" << width_ << ' ' << height_ << ' ' << realmId_ << ' ' << unlockedRealm_ << ' ' << seed_ << '\n';
   out << std::setprecision(12) << elapsed_ << ' ' << seasonTimer_ << ' ' << weatherTimer_ << ' ' << raidTimer_ << ' ' << passiveTimer_ << ' ' << heroReviveTimer_ << '\n';
   out << resources_.wood << ' ' << resources_.stone << ' ' << resources_.food << ' ' << resources_.gold << '\n';
-  out << keepTier_ << ' ' << wave_ << ' ' << kills_ << ' ' << nextId_ << ' ' << speed_ << ' ' << static_cast<int>(winter_) << ' ' << static_cast<int>(weather_) << ' ' << static_cast<int>(stance_) << ' ' << static_cast<int>(paused_) << ' ' << static_cast<int>(defeated_) << ' ' << static_cast<int>(won_) << '\n';
+  out << keepTier_ << ' ' << wave_ << ' ' << kills_ << ' ' << nextId_ << ' ' << speed_ << ' ' << static_cast<int>(winter_) << ' ' << static_cast<int>(weather_) << ' ' << static_cast<int>(stance_) << ' ' << static_cast<int>(paused_) << ' ' << static_cast<int>(defeated_) << ' ' << static_cast<int>(won_) << ' ' << campsRazed_ << ' ' << trainedSoldiers_ << ' ' << static_cast<int>(builtLumberCamp_) << '\n';
   out << tiles_.size(); for (const auto& t : tiles_) out << ' ' << static_cast<int>(t.seen); out << '\n';
   out << nodes_.size() << '\n'; for (const auto& n : nodes_) out << static_cast<int>(n.kind) << ' ' << n.x << ' ' << n.y << ' ' << n.amount << '\n';
   out << techs_.size(); for (auto t : techs_) out << ' ' << static_cast<int>(t); out << '\n';
@@ -32,15 +32,15 @@ bool Engine::save(const std::string& path) const {
 
 bool Engine::load(const std::string& path) {
   std::ifstream in(path);
-  std::string magic; int version, w, h, realm, unlocked, winter, weather, stance, speed, paused, defeated, won;
+  std::string magic; int version, w, h, realm, unlocked, winter, weather, stance, speed, paused, defeated, won, campsRazed, trainedSoldiers, builtLumberCamp;
   std::uint32_t seed;
-  if (!(in >> magic >> version) || magic != "RADIANT_SAVE" || version != 6 || !(in >> w >> h >> realm >> unlocked >> seed) || realm < 1 || realm > 3 || unlocked < realm || unlocked > 3) return false;
+  if (!(in >> magic >> version) || magic != "RADIANT_SAVE" || version != 7 || !(in >> w >> h >> realm >> unlocked >> seed) || realm < 1 || realm > 3 || unlocked < realm || unlocked > 3) return false;
   if(realmSizedMaps_){const int expected=campaignMapDiameter(realm);if(w!=expected||h!=expected)return false;width_=w;height_=h;}
   else if(w!=width_||h!=height_)return false;
   unlockedRealm_ = unlocked; startRealm(realm);
   if (!(in >> elapsed_ >> seasonTimer_ >> weatherTimer_ >> raidTimer_ >> passiveTimer_ >> heroReviveTimer_)) return false;
-  if (!(in >> resources_.wood >> resources_.stone >> resources_.food >> resources_.gold >> keepTier_ >> wave_ >> kills_ >> nextId_ >> speed >> winter >> weather >> stance >> paused >> defeated >> won)) return false;
-  speed_ = speed == 2 ? 2 : 1; winter_ = winter != 0; weather_ = static_cast<Weather>(std::clamp(weather, 0, 2)); stance_ = static_cast<ArmyStance>(std::clamp(stance, 0, 2)); paused_=paused!=0;defeated_=defeated!=0;won_=won!=0;seed_ = seed;
+  if (!(in >> resources_.wood >> resources_.stone >> resources_.food >> resources_.gold >> keepTier_ >> wave_ >> kills_ >> nextId_ >> speed >> winter >> weather >> stance >> paused >> defeated >> won >> campsRazed >> trainedSoldiers >> builtLumberCamp)) return false;
+  speed_ = speed == 2 ? 2 : 1; winter_ = winter != 0; weather_ = static_cast<Weather>(std::clamp(weather, 0, 2)); stance_ = static_cast<ArmyStance>(std::clamp(stance, 0, 2)); paused_=paused!=0;defeated_=defeated!=0;won_=won!=0;campsRazed_=std::max(0,campsRazed);trainedSoldiers_=std::max(0,trainedSoldiers);builtLumberCamp_=builtLumberCamp!=0;seed_ = seed;
   size_t count; if (!(in >> count) || count != tiles_.size()) return false;
   for (auto& t : tiles_) { int seen; if (!(in >> seen)) return false; t.seen = seen != 0; t.visible = false; }
   if (!(in >> count) || count > 20000) return false;

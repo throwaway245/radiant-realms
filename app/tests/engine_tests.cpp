@@ -14,6 +14,7 @@ int main() {
   assert(game.units().size() >= 6);
   assert(game.buildings().size() >= 5);
   assert(game.populationCap() == 22);
+  assert(!game.builtLumberCamp() && game.trainedSoldiers() == 0 && game.campsRazed() == 0);
   assert(!game.nodes().empty());
   assert(game.tile(0, 0).terrain == Terrain::Void);
   assert(game.tile(homeX + 6, homeY + 4).terrain == Terrain::Cobble); // Authored Azure Ford bridge.
@@ -55,6 +56,10 @@ int main() {
   for (int i = 0; i < 140; ++i) game.update(.05);
   assert(game.elapsed() > before);
   assert(game.units().size() == unitCount + 1);
+  assert(game.trainedSoldiers() == 1);
+  assert(game.recruit(UnitKind::Spearman));
+  for (int i = 0; i < 140; ++i) game.update(.05);
+  assert(game.trainedSoldiers() == 2);
   const auto cottage = std::find_if(game.buildings().begin(), game.buildings().end(), [&](const Building& b) { return b.kind == BuildingKind::Cottage && std::abs(b.x - px) < 2 && std::abs(b.y - py) < 2; });
   assert(cottage != game.buildings().end() && cottage->buildProgress > 0);
   game.togglePause();
@@ -69,6 +74,9 @@ int main() {
   assert(restored.researched(Technology::Archery));
   assert(restored.resources().wood == game.resources().wood);
   assert(restored.units().size() == game.units().size());
+  assert(restored.campsRazed() == game.campsRazed());
+  assert(restored.trainedSoldiers() == game.trainedSoldiers());
+  assert(restored.builtLumberCamp() == game.builtLumberCamp());
   game.restart();
   assert(game.elapsed() == 0);
   assert(game.resources().wood == 240);
@@ -95,6 +103,21 @@ int main() {
   Engine resumed;
   assert(resumed.load("/tmp/radiant-realms-dynamic.save"));
   assert(resumed.width() == 72 && resumed.height() == 72);
+
+  Engine tutorial(56, 40, 12);
+  tutorial.reveal(tutorial.width() * TileSize / 2.0, tutorial.height() * TileSize / 2.0, 20);
+  double campX = 0, campY = 0; bool campSiteFound = false;
+  for (int radius = 3; radius <= 12 && !campSiteFound; ++radius) for (int y = homeY - radius; y <= homeY + radius && !campSiteFound; ++y) for (int x = homeX - radius; x <= homeX + radius; ++x) {
+    const double wx = (x + .5) * TileSize, wy = (y + .5) * TileSize;
+    if (tutorial.canPlace(BuildingKind::LumberCamp, wx, wy)) { campX = wx; campY = wy; campSiteFound = true; break; }
+  }
+  assert(campSiteFound && tutorial.place(BuildingKind::LumberCamp, campX, campY));
+  for (int i = 0; i < 600; ++i) tutorial.update(.05);
+  assert(tutorial.builtLumberCamp());
+  assert(tutorial.save("/tmp/radiant-realms-tutorial.save"));
+  Engine tutorialResumed(56, 40, 12);
+  assert(tutorialResumed.load("/tmp/radiant-realms-tutorial.save"));
+  assert(tutorialResumed.builtLumberCamp());
 
   Engine climate(28, 20, 91);
   for (int i = 0; i < 650; ++i) climate.update(.05);

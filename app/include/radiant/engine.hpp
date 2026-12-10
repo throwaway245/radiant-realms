@@ -95,6 +95,9 @@ class Engine {
   int realmId() const { return realmId_; }
   int unlockedRealm() const { return unlockedRealm_; }
   int kills() const { return kills_; }
+  int campsRazed() const { return campsRazed_; }
+  int trainedSoldiers() const { return trainedSoldiers_; }
+  bool builtLumberCamp() const { return builtLumberCamp_; }
   double heroReviveTimer() const { return heroReviveTimer_; }
   const std::string& realmName() const { return realmName_; }
   int keepTier() const { return keepTier_; }
@@ -125,7 +128,8 @@ class Engine {
   std::vector<Projectile> projectiles_;
   Resources resources_;
   double elapsed_{}, seasonTimer_{180.0}, weatherTimer_{32.0}, raidTimer_{45.0}, passiveTimer_{}, bannerTimer_{};
-  int wave_{}, kills_{};
+  int wave_{}, kills_{}, campsRazed_{}, trainedSoldiers_{};
+  bool builtLumberCamp_{};
   Weather weather_{Weather::Clear};
   std::vector<Technology> techs_;
   std::vector<Relic> relics_, relicChoices_;
