@@ -114,6 +114,7 @@ class Engine {
   const std::vector<Relic>& relics() const { return relics_; }
   const std::string& banner() const { return banner_; }
   bool canPlace(BuildingKind kind, double x, double y) const;
+  bool walkable(double x, double y) const;
   void reveal(double x, double y, int radius);
 
  private:
@@ -143,7 +144,6 @@ class Engine {
   void generateWorld();
   void addBuilding(BuildingKind kind, Faction faction, double x, double y, double progress = 1.0);
   void addUnit(UnitKind kind, Faction faction, double x, double y);
-  bool walkable(double x, double y) const;
   void updateUnits(double dt);
   void updateBuildings(double dt);
   void updateEconomy(double dt);
