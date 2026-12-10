@@ -3,7 +3,7 @@
 The game is a combination of these four games:
 
 - Northgard (can be found on Steam)
-- Arc Lands (can be found on Steam)
+- Arc Lands (can be found on Steam and the game also has an itch.io page)
 - Settlers: Heritage of Kings
 - Slotbound (can be found on Steam)
 
