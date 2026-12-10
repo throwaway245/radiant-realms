@@ -1,6 +1,7 @@
 #include "radiant/engine.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <fstream>
 #include <iomanip>
 
@@ -60,10 +61,11 @@ bool Engine::load(const std::string& path) {
   for(size_t i=0;i<count;++i){Building b;int kind,faction;size_t q;if(!(in>>b.id>>kind>>faction>>b.x>>b.y>>b.hp>>b.maxHp>>b.buildProgress>>b.timer>>b.attackTimer>>b.width>>b.height>>b.tier>>q)||q>5)return false;b.kind=static_cast<BuildingKind>(std::clamp(kind,0,13));b.faction=static_cast<Faction>(std::clamp(faction,0,1));for(size_t j=0;j<q;++j){int uk;double remaining;if(!(in>>uk>>remaining))return false;b.queue.push_back({static_cast<UnitKind>(std::clamp(uk,0,10)),remaining});}buildings_.push_back(b);if(b.kind==BuildingKind::Keep&&b.faction==Faction::Player)keepId_=b.id;}
   if (!(in >> count) || count > 10000) return false;
   units_.clear();workerRoles_.fill(0);
-  for(size_t i=0;i<count;++i){Unit u;int kind,faction,carryKind,role,st,order,ranged,attackMove;if(!(in>>u.id>>kind>>faction>>u.x>>u.y>>u.hp>>u.maxHp>>u.damage>>u.armor>>u.speed>>u.range>>u.targetX>>u.targetY>>u.targetId>>u.attackTimer>>u.gatherTimer>>u.abilityTimer>>u.carry>>carryKind>>role>>st>>order>>ranged>>attackMove))return false;u.kind=static_cast<UnitKind>(std::clamp(kind,0,10));u.faction=static_cast<Faction>(std::clamp(faction,0,1));u.carryKind=static_cast<NodeKind>(std::clamp(carryKind,0,3));u.role=static_cast<WorkerRole>(std::clamp(role,0,5));u.stance=static_cast<ArmyStance>(std::clamp(st,0,2));u.order=static_cast<UnitOrder>(std::clamp(order,0,4));u.ranged=ranged!=0;u.attackMove=attackMove!=0;if(u.kind==UnitKind::Villager&&u.faction==Faction::Player)++workerRoles_[static_cast<size_t>(u.role)];units_.push_back(u);}
+  for(size_t i=0;i<count;++i){Unit u;int kind,faction,carryKind,role,st,order,ranged,attackMove;if(!(in>>u.id>>kind>>faction>>u.x>>u.y>>u.hp>>u.maxHp>>u.damage>>u.armor>>u.speed>>u.range>>u.targetX>>u.targetY>>u.targetId>>u.attackTimer>>u.gatherTimer>>u.abilityTimer>>u.carry>>carryKind>>role>>st>>order>>ranged>>attackMove))return false;u.kind=static_cast<UnitKind>(std::clamp(kind,0,10));u.faction=static_cast<Faction>(std::clamp(faction,0,1));u.carryKind=static_cast<NodeKind>(std::clamp(carryKind,0,3));u.role=static_cast<WorkerRole>(std::clamp(role,0,5));u.stance=static_cast<ArmyStance>(std::clamp(st,0,2));u.order=static_cast<UnitOrder>(std::clamp(order,0,4));u.ranged=ranged!=0;u.attackMove=attackMove!=0;if(u.order==UnitOrder::Gather&&u.carry<=0){const Node*target=nullptr;double nearest=1e30;for(const auto&n:nodes_)if(n.amount>0){const double d=std::hypot(n.x-u.targetX,n.y-u.targetY);if(d<nearest){nearest=d;target=&n;}}if(target)u.carryKind=target->kind;}if(u.kind==UnitKind::Villager&&u.faction==Faction::Player)++workerRoles_[static_cast<size_t>(u.role)];units_.push_back(u);}
   if(!(in>>count)||count>20000)return false;
   projectiles_.clear();
   for(size_t i=0;i<count;++i){Projectile p;int faction,kind;if(!(in>>p.targetId>>p.sourceId>>faction>>kind>>p.x>>p.y>>p.targetX>>p.targetY>>p.speed>>p.damage>>p.splash)||(version>=10&&!(in>>p.heal)))return false;p.faction=static_cast<Faction>(std::clamp(faction,0,1));p.kind=static_cast<UnitKind>(std::clamp(kind,0,10));projectiles_.push_back(p);}
+  for(auto&u:units_){auto blocked=[&](double x,double y){if(!walkable(x,y))return true;for(const auto&b:buildings_)if(std::abs(x-b.x)<b.width*TileSize*.5+7&&std::abs(y-b.y)<b.height*TileSize*.5+7)return true;return false;};if(!blocked(u.x,u.y))continue;const int ux=static_cast<int>(u.x/TileSize),uy=static_cast<int>(u.y/TileSize);double best=1e30,bx=u.x,by=u.y;for(int radius=1;radius<=18&&best==1e30;++radius)for(int dy=-radius;dy<=radius;++dy)for(int dx=-radius;dx<=radius;++dx)if(std::max(std::abs(dx),std::abs(dy))==radius){const int tx=ux+dx,ty=uy+dy;if(tx<=0||ty<=0||tx>=width_-1||ty>=height_-1)continue;const double x=(tx+.5)*TileSize,y=(ty+.5)*TileSize;if(!blocked(x,y)){const double d=std::hypot(u.x-x,u.y-y);if(d<best){best=d;bx=x;by=y;}}}if(best<1e30){u.x=bx;u.y=by;u.path.clear();u.pathIndex=0;}}
   updateFog();return true;
 }
 } // namespace radiant

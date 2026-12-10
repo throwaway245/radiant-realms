@@ -42,6 +42,15 @@ int main() {
   assert(game.place(BuildingKind::Cottage, px, py));
   assert(game.resources().wood == beforeWood - 65);
   assert(!game.canPlace(BuildingKind::Cottage, px, py));
+  const auto extraBuilder = std::find_if(game.units().begin(), game.units().end(), [](const Unit& u) { return u.kind == UnitKind::Villager && u.order != UnitOrder::Build; });
+  assert(extraBuilder != game.units().end());
+  const int extraBuilderId = extraBuilder->id;
+  game.selectAt(extraBuilder->x, extraBuilder->y);
+  game.command(px, py);
+  const auto commandedBuilder = std::find_if(game.units().begin(), game.units().end(), [&](const Unit& u) { return u.id == extraBuilderId; });
+  const auto newCottage = std::find_if(game.buildings().begin(), game.buildings().end(), [&](const Building& b) { return b.kind == BuildingKind::Cottage && std::abs(b.x-px)<2 && std::abs(b.y-py)<2; });
+  assert(commandedBuilder != game.units().end() && newCottage != game.buildings().end() && commandedBuilder->order == UnitOrder::Build && commandedBuilder->targetId == newCottage->id);
+  game.selectRectangle(-100, -100, -50, -50, false);
   const auto hero = std::find_if(game.units().begin(), game.units().end(), [](const Unit& u) { return u.kind == UnitKind::Warden; });
   assert(hero != game.units().end());
   assert(game.solarFlare(hero->x, hero->y));
@@ -146,6 +155,35 @@ int main() {
   assert(bladeTest.research(Technology::TemperedBlades));
   const auto temperedWarden = std::find_if(bladeTest.units().begin(), bladeTest.units().end(), [](const Unit& u) { return u.kind == UnitKind::Warden; });
   assert(temperedWarden != bladeTest.units().end() && temperedWarden->damage == 33);
+
+  Engine flareTest(56, 40, 95);
+  const auto armoredEnemy = std::find_if(flareTest.units().begin(), flareTest.units().end(), [](const Unit& u) { return u.faction == Faction::Enemy && u.kind == UnitKind::OrcBrute; });
+  assert(armoredEnemy != flareTest.units().end());
+  const int enemyHpBeforeFlare = static_cast<int>(armoredEnemy->hp);
+  const double enemyArmor = armoredEnemy->armor;
+  assert(flareTest.solarFlare(armoredEnemy->x, armoredEnemy->y));
+  const auto scorchedEnemy = std::find_if(flareTest.units().begin(), flareTest.units().end(), [&](const Unit& u) { return u.id == armoredEnemy->id; });
+  assert(scorchedEnemy != flareTest.units().end() && scorchedEnemy->hp == enemyHpBeforeFlare - std::max(2.0, 85.0 - enemyArmor));
+
+  Engine gatherCommandTest(56, 40, 97);
+  const auto gatherer = std::find_if(gatherCommandTest.units().begin(), gatherCommandTest.units().end(), [](const Unit& u) { return u.kind == UnitKind::Villager && u.faction == Faction::Player; });
+  const auto targetNode = std::find_if(gatherCommandTest.nodes().begin(), gatherCommandTest.nodes().end(), [&](const Node& n) { return n.amount > 0 && gatherCommandTest.tile(static_cast<int>(n.x/TileSize), static_cast<int>(n.y/TileSize)).seen; });
+  assert(gatherer != gatherCommandTest.units().end() && targetNode != gatherCommandTest.nodes().end());
+  const int gathererId = gatherer->id;
+  const NodeKind requestedNode = targetNode->kind;
+  const double requestedX = targetNode->x, requestedY = targetNode->y;
+  gatherCommandTest.selectAt(gatherer->x, gatherer->y);
+  gatherCommandTest.command(requestedX, requestedY);
+  const auto orderedGatherer = std::find_if(gatherCommandTest.units().begin(), gatherCommandTest.units().end(), [&](const Unit& u) { return u.id == gathererId; });
+  const WorkerRole expectedRole = requestedNode == NodeKind::Tree ? WorkerRole::Wood : requestedNode == NodeKind::Stone ? WorkerRole::Stone : requestedNode == NodeKind::Gold ? WorkerRole::Gold : WorkerRole::Food;
+  assert(orderedGatherer != gatherCommandTest.units().end() && orderedGatherer->order == UnitOrder::Gather && orderedGatherer->role == expectedRole && orderedGatherer->carryKind == requestedNode);
+
+  Engine commandTest(56, 40, 96);
+  const auto testKeep = std::find_if(commandTest.buildings().begin(), commandTest.buildings().end(), [](const Building& b) { return b.kind == BuildingKind::Keep && b.faction == Faction::Player; });
+  assert(testKeep != commandTest.buildings().end());
+  commandTest.selectArmy();
+  commandTest.command(testKeep->x, testKeep->y);
+  for (const auto& u : commandTest.units()) if (u.selected) assert(std::abs(u.targetX - testKeep->x) >= testKeep->width * TileSize * .5 + 7 || std::abs(u.targetY - testKeep->y) >= testKeep->height * TileSize * .5 + 7);
 
   Engine climate(28, 20, 91);
   for (int i = 0; i < 650; ++i) climate.update(.05);

@@ -52,7 +52,8 @@ struct Frontend {
   void line(int x1,int y1,int x2,int y2,const char*shade){XSetForeground(display,gc,color(shade));XDrawLine(display,window,gc,x1,y1,x2,y2);}
   void circle(int x,int y,int r,const char*fill,const char*outline){XSetForeground(display,gc,color(fill));XFillArc(display,window,gc,x-r,y-r,r*2,r*2,0,360*64);XSetForeground(display,gc,color(outline));XDrawArc(display,window,gc,x-r,y-r,r*2,r*2,0,360*64);}
   bool visible(double x,double y)const{return game.tile(static_cast<int>(x/TileSize),static_cast<int>(y/TileSize)).visible;}
-  void centerOnKeep(){for(const auto&b:game.buildings())if(b.id==game.keepId()){camX=b.x-ViewW*.5/zoom;camY=b.y-ViewH*.52/zoom;return;}}
+  void clampCamera(){const double vw=ViewW/zoom,vh=ViewH/zoom,cx=camX+vw*.5,cy=camY+vh*.5,dx=cx-game.width()*TileSize*.5,dy=cy-game.height()*TileSize*.5,d=std::hypot(dx,dy),limit=std::min(game.width(),game.height())*TileSize*.5-80;if(d>limit&&d>0){const double scale=limit/d;camX=game.width()*TileSize*.5+dx*scale-vw*.5;camY=game.height()*TileSize*.5+dy*scale-vh*.5;}}
+  void centerOnKeep(){for(const auto&b:game.buildings())if(b.id==game.keepId()){camX=b.x-ViewW*.5/zoom;camY=b.y-ViewH*.52/zoom;clampCamera();return;}}
   void worldAt(int x,int y){mouseWX=camX+x/zoom;mouseWY=camY+y/zoom;}
   void drawWorld(){
     rect(0,0,ViewW,ViewH,"#10151b");
@@ -98,7 +99,15 @@ struct Frontend {
       if(u.kind==UnitKind::Warden||u.kind==UnitKind::PrismPaladin){line(x-r,y-r,x+r,y-r,"#f5db83");if(u.kind==UnitKind::PrismPaladin)rect(x-r/2,y-r/2,std::max(3,r),std::max(2,r/3),"#8bd6d2","#4a767a");}
       if(u.selected){XSetForeground(display,gc,color("#f5da78"));XDrawArc(display,window,gc,x-r-3,y-r-3,(r+3)*2,(r+3)*2,0,360*64);}if(u.hp<u.maxHp){rect(x-r,y-r-6,r*2,3,"#30282d");rect(x-r,y-r-6,static_cast<int>(r*2*u.hp/u.maxHp),3,u.faction==Faction::Enemy?"#c45f57":"#92bd75");}}}
   void drawProjectiles(){for(const auto&p:game.projectiles())if(visible(p.x,p.y)||visible(p.targetX,p.targetY)){const int x=static_cast<int>((p.x-camX)*zoom),y=static_cast<int>((p.y-camY)*zoom);const char*shade=p.kind==UnitKind::Sunweaver?"#d6a7ff":p.faction==Faction::Enemy?"#d9827c":"#f5df9a";circle(x,y,std::max(2,static_cast<int>(3*zoom)),shade,"#413742");}}
-  void drawMap(){const int mw=154,mh=92,mx=ViewW-mw-16,my=HeaderH+16;rect(mx-4,my-4,mw+8,mh+8,"#181a21","#b8a277");for(int ty=0;ty<game.height();++ty)for(int tx=0;tx<game.width();++tx){const auto&t=game.tile(tx,ty);if(!t.seen)continue;const int x0=tx*mw/game.width(),x1=std::max(x0+1,(tx+1)*mw/game.width()),y0=ty*mh/game.height(),y1=std::max(y0+1,(ty+1)*mh/game.height());rect(mx+x0,my+y0,x1-x0,y1-y0,t.visible?"#93a971":"#404942");}const int rx=static_cast<int>((camX+ViewW/(2*zoom))/(game.width()*TileSize)*mw),ry=static_cast<int>((camY+ViewH/(2*zoom))/(game.height()*TileSize)*mh);rect(mx+rx-2,my+ry-2,5,5,"#f3d16f");}
+  void drawMap(){
+    const int mw=154,mh=92,mx=ViewW-mw-16,my=HeaderH+16;
+    rect(mx-4,my-4,mw+8,mh+8,"#181a21","#b8a277");
+    for(int ty=0;ty<game.height();++ty)for(int tx=0;tx<game.width();++tx){const auto&t=game.tile(tx,ty);if(!t.seen)continue;const int x0=tx*mw/game.width(),x1=std::max(x0+1,(tx+1)*mw/game.width()),y0=ty*mh/game.height(),y1=std::max(y0+1,(ty+1)*mh/game.height());const char*shade="#66844c";switch(t.terrain){case Terrain::Grass:shade="#66844c";break;case Terrain::Meadow:shade="#829b55";break;case Terrain::Dirt:shade="#98764d";break;case Terrain::Cobble:shade="#77736c";break;case Terrain::Water:shade=game.winter()?"#a5c0c5":"#365d71";break;case Terrain::Hill:shade="#85914e";break;case Terrain::Cliff:shade="#71614e";break;case Terrain::Ramp:shade="#a99a61";break;case Terrain::Sand:shade="#b69b66";break;case Terrain::Corrupted:shade="#4e455d";break;case Terrain::Void:shade="#080a10";break;}if(!t.visible)shade=t.terrain==Terrain::Water?"#273741":"#343c37";rect(mx+x0,my+y0,x1-x0,y1-y0,shade);}
+    for(const auto&n:game.nodes())if(n.amount>0&&(n.kind==NodeKind::Stone||n.kind==NodeKind::Gold)&&game.tile(static_cast<int>(n.x/TileSize),static_cast<int>(n.y/TileSize)).seen){const int x=mx+static_cast<int>(n.x/(game.width()*TileSize)*mw),y=my+static_cast<int>(n.y/(game.height()*TileSize)*mh);rect(x-1,y-1,3,3,n.kind==NodeKind::Gold?"#f1c953":"#c1c8c4");}
+    for(const auto&b:game.buildings()){const auto&t=game.tile(static_cast<int>(b.x/TileSize),static_cast<int>(b.y/TileSize));if(b.faction==Faction::Enemy&&!t.visible)continue;const int x=mx+static_cast<int>(b.x/(game.width()*TileSize)*mw),y=my+static_cast<int>(b.y/(game.height()*TileSize)*mh),w=std::max(3,b.width*mw/game.width()),h=std::max(3,b.height*mh/game.height());rect(x-w/2,y-h/2,w,h,b.faction==Faction::Player?"#edd192":"#d67b70");}
+    for(const auto&u:game.units()){const auto&t=game.tile(static_cast<int>(u.x/TileSize),static_cast<int>(u.y/TileSize));if(u.faction==Faction::Enemy&&!t.visible)continue;const int x=mx+static_cast<int>(u.x/(game.width()*TileSize)*mw),y=my+static_cast<int>(u.y/(game.height()*TileSize)*mh);rect(x-1,y-1,3,3,u.faction==Faction::Player?"#f2d16f":"#ff4655");}
+    const int rawX=static_cast<int>(camX/(game.width()*TileSize)*mw),rawY=static_cast<int>(camY/(game.height()*TileSize)*mh),rawW=static_cast<int>(ViewW/zoom/(game.width()*TileSize)*mw),rawH=static_cast<int>(ViewH/zoom/(game.height()*TileSize)*mh),vx=std::max(0,rawX),vy=std::max(0,rawY),vr=std::min(mw,rawX+rawW),vb=std::min(mh,rawY+rawH);if(vr>vx&&vb>vy){XSetForeground(display,gc,color("#e0cf9a"));XDrawRectangle(display,window,gc,mx+vx,my+vy,vr-vx,vb-vy);}
+  }
   void drawObjectives(){
     const int x=14,y=HeaderH+34,w=236,h=82;rect(x,y,w,h,"#20242c","#8f7854");text(x+10,y+18,"CHAPTER OBJECTIVES","#f0d48a");
     text(x+10,y+38,std::string(game.builtLumberCamp()?"[x] ":"[ ] ")+"Build a Lumber Camp",game.builtLumberCamp()?"#9fc77b":"#d9d4c8");
@@ -131,7 +140,7 @@ struct Frontend {
   void drawRelicMenu(){overlayCard("CHOOSE A RELIC","Choose one permanent boon for this realm");const auto&choices=game.relicChoices();for(size_t i=0;i<choices.size();++i){const int y=ViewH/2-153+static_cast<int>(i)*84;text(ViewW/2-220,y,"["+std::to_string(i+1)+"]  "+relicName(choices[i]),"#f0d48a");text(ViewW/2-185,y+24,relicDescription(choices[i]),"#d5d0c5");}text(ViewW/2-220,ViewH/2+181,"Choice pauses the realm until selected.","#aaa79d");}
   std::string relicDescription(Relic r)const{switch(r){case Relic::VanguardBanner:return "Spearmen and Knights deal +5 damage.";case Relic::SunfeatherQuiver:return "Archers, Mages and towers attack faster.";case Relic::GoldenHarvest:return "Villagers carry more from each resource node.";case Relic::Hearthstone:return "+8 population capacity.";case Relic::LionheartCrest:return "Melee troops regenerate health over time.";case Relic::ArclandsConduit:return "Solar Flare recharges faster.";case Relic::RadiantPrism:return "Your troops and towers deal bonus damage.";}return "";}
   void render(){drawWorld();drawHud();XFlush(display);}
-  void zoomAt(int x,int y,double factor){const double wx=camX+x/zoom,wy=camY+y/zoom;const int step=factor>1?1:-1;zoom=std::clamp(std::round(zoom)+step,1.0,4.0);camX=wx-x/zoom;camY=wy-y/zoom;}
+  void zoomAt(int x,int y,double factor){const double wx=camX+x/zoom,wy=camY+y/zoom;const int step=factor>1?1:-1;zoom=std::clamp(std::round(zoom)+step,1.0,4.0);camX=wx-x/zoom;camY=wy-y/zoom;clampCamera();}
   void useTech(int n){if(n<0||n>=9)return;if(game.research(TechList[n]))techMenu=false;}
   void keyDown(XKeyEvent&e){const KeySym k=XLookupKeysym(&e,0);const bool shift=(e.state&ShiftMask)!=0;
     if(k==XK_w||k==XK_Up)panUp=true;if(k==XK_s||k==XK_Down)panDown=true;if(k==XK_a||k==XK_Left)panLeft=true;if(k==XK_d||k==XK_Right)panRight=true;if(e.keycode&&e.type==KeyPress&&e.state&ControlMask)return;
@@ -176,6 +185,7 @@ int main() {
       else if(e.type==ButtonPress){
         if(e.xbutton.button==Button4)ui.zoomAt(e.xbutton.x,e.xbutton.y,1.15);
         else if(e.xbutton.button==Button5)ui.zoomAt(e.xbutton.x,e.xbutton.y,1/1.15);
+        else if(e.xbutton.button==Button3){const bool onMinimap=e.xbutton.x>ViewW-180&&e.xbutton.y>=HeaderH+12&&e.xbutton.y<HeaderH+120;const bool inWorld=e.xbutton.y>HeaderH+24&&e.xbutton.y<ViewH-FooterH;if(inWorld&&!onMinimap&&!ui.techMenu&&!ui.campaignMenu&&!ui.helpMenu&&!ui.game.relicChoicePending()&&!ui.placing&&!ui.flareMode){ui.worldAt(e.xbutton.x,e.xbutton.y);ui.game.command(ui.mouseWX,ui.mouseWY,ui.attackMode);ui.attackMode=false;}}
         else if(e.xbutton.button==Button2||(e.xbutton.button==Button1&&(e.xbutton.state&Mod1Mask))){ui.dragging=true;ui.lastX=e.xbutton.x;ui.lastY=e.xbutton.y;}
         else if(e.xbutton.button==Button1){ui.worldAt(e.xbutton.x,e.xbutton.y);ui.selectDragging=true;ui.selectStartX=e.xbutton.x;ui.selectStartY=e.xbutton.y;ui.selectStartWX=ui.mouseWX;ui.selectStartWY=ui.mouseWY;}
       }
@@ -201,6 +211,7 @@ int main() {
     const double pan=470*std::min(dt,.05)/ui.zoom;
     ui.camX+=(static_cast<int>(ui.panRight)-static_cast<int>(ui.panLeft))*pan;
     ui.camY+=(static_cast<int>(ui.panDown)-static_cast<int>(ui.panUp))*pan;
+    ui.clampCamera();
     ui.game.update(std::min(dt,.05));
     if(std::chrono::duration<double>(now-lastSave).count()>8){ui.game.save(ui.savePath);lastSave=now;}
     ui.render();std::this_thread::sleep_for(std::chrono::milliseconds(16));
