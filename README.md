@@ -16,6 +16,8 @@ The redesigned entry point is `src/App.tsx`. It uses the strategy engine in `pro
 
 Use WASD or the arrow keys to pan, scroll to zoom, **H** to return to the Keep, and **Space** to pause. On touchscreens, drag to pan and use the Army tab to issue orders. The Field Guide in the bottom bar lists more controls. Your active chapter is saved locally in the browser.
 
+Elevated hills appear across all three realms (including the raised northern terrace above your starting Keep in Sunlit Meadowlands). Steep southern and side cliff faces block passage and building footprints must sit on level ground, while the flat northern slope lets units walk straight onto the plateau. High ground grants +2 tiles of vision, +42 px attack range for ranged units and defensive buildings, and +15% damage when attacking lower ground.
+
 Weather fronts periodically bring rain or snow and reduce unit and building vision. Summer and winter alternate every three minutes: winter freezes lakes and rivers into walkable ice, and summer thaws them. Current climate and weather timers are included in local saves.
 
 ## Art

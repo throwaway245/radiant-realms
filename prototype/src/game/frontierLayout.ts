@@ -62,6 +62,18 @@ export function frontierLedge(x: number) {
   return -Infinity;
 }
 
+/** Raised northern terrace directly above the authored Chapter I stone ledge. */
+export function isOnFrontierTerrace(x: number, y: number): boolean {
+  if (x <= -8.45 || x >= 14.3 || y <= -9.5) return false;
+  let ledge = frontierLedge(x);
+  if (!Number.isFinite(ledge)) {
+    if (x >= -6.0 && x <= -5.99) ledge = -5.56;
+    else if (x >= 2.86 && x <= 4.3) ledge = -5.45 + ((x - 2.86) / (4.3 - 2.86)) * 0.34;
+    else return false;
+  }
+  return y < ledge;
+}
+
 export function onFrontierBridge(x: number, y: number) {
   return Math.abs(x - FRONTIER_BRIDGE.x) <= FRONTIER_BRIDGE.halfWidth + 0.1 && y > FRONTIER_BRIDGE.top && y < FRONTIER_BRIDGE.bottom;
 }

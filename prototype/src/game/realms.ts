@@ -11,11 +11,14 @@ import {
   UnitKind,
 } from './types';
 
-import { FRONTIER_BUILDINGS, FRONTIER_CAMP_SITE, FRONTIER_GROVES, FRONTIER_PROPS, frontierTile } from './frontierLayout';
+import { FRONTIER_BUILDINGS, FRONTIER_CAMP_SITE, FRONTIER_GROVES, FRONTIER_PROPS, frontierTile, isOnFrontierTerrace } from './frontierLayout';
 
 export const PIXEL_SCALE = 3;
 export const TILE_SIZE = 48; // 16 logical px * 3
 export const CHUNK_TILES = 16; // terrain is baked lazily in 16x16-tile chunks
+export const HIGH_GROUND_VISION_BONUS = 2; // extra sight radius in tiles from hilltops
+export const HIGH_GROUND_RANGE_BONUS = 42; // extra world px range for ranged troops and towers
+export const HIGH_GROUND_DAMAGE_MULT = 1.15; // downhill damage bonus when striking lower ground
 
 export const BUILDING_DEFS: Record<BuildingKind, BuildingDef> = {
   keep: {
@@ -634,6 +637,7 @@ export interface GeneratedMapData {
   radius: number; // radius of the circular world, in tiles
   tiles: TileType[][];
   tileVariants: number[][];
+  elevation: number[][]; // 0 = lowland, 1 = elevated hill plateau
   nodes: ResourceNode[];
   enemySpawns: {
     kind: 'enemy_stronghold' | 'enemy_hut' | 'enemy_tower';
@@ -805,6 +809,97 @@ export function generateRealmMap(config: CampaignRealmConfig): GeneratedMapData 
     }
   }
 
+  // --- Elevated hills (south-facing multi-tile cliffs, flat northern slopes) ---
+  const elevation: number[][] = Array.from({ length: N }, () => new Array<number>(N).fill(0));
+  if (config.id === 1) {
+    for (let y = Math.floor(keepC.y - 10); y <= keepC.y + 11; y++) {
+      for (let x = Math.floor(keepC.x - 18); x <= keepC.x + 18; x++) {
+        if (!inside(x, y) || isBlockingTile(tiles[y][x])) continue;
+        if (isOnFrontierTerrace(x + 0.5 - keepC.x, y + 0.5 - keepC.y)) {
+          elevation[y][x] = 1;
+        }
+      }
+    }
+  }
+
+  const hillCenters: { x: number; y: number; halfW: number; depth: number }[] = [];
+  const tryPlaceHill = (cx: number, cy: number, halfW: number, depth: number, promOffset: number | null): boolean => {
+    const x0 = cx - halfW;
+    const x1 = cx + halfW;
+    const hasProm = promOffset !== null && halfW >= 4;
+    const promHalf = Math.max(1, Math.min(2, halfW - 2));
+    const p0 = hasProm ? Math.max(x0 + 2, Math.min(x1 - 2 - promHalf * 2, cx + promOffset - promHalf)) : 1;
+    const p1 = hasProm ? Math.min(x1 - 2, p0 + promHalf * 2) : 0;
+    const useProm = hasProm && p1 - p0 >= 2;
+    const southPad = depth + (useProm ? 4 : 3);
+
+    for (let ty = cy - 2; ty <= cy + southPad; ty++) {
+      for (let tx = x0 - 3; tx <= x1 + 3; tx++) {
+        if (!inside(tx, ty)) return false;
+        if (Math.hypot(tx + 0.5 - R, ty + 0.5 - R) >= R - 2.6) return false;
+        if (!isGrass(tiles[ty][tx]) || elevation[ty][tx] !== 0) return false;
+        if (
+          config.id === 1 &&
+          Math.abs(tx + 0.5 - keepC.x) < 18.2 &&
+          ty + 0.5 - keepC.y > -10.2 &&
+          ty + 0.5 - keepC.y < 11.2
+        ) {
+          return false;
+        }
+      }
+    }
+    const center = { x: cx + 0.5, y: cy + depth * 0.5 };
+    if (dist(center, keepC) < 10 + halfW) return false;
+    if (campCenters.some((c) => dist(center, c) < 7.5 + halfW)) return false;
+
+    for (let ty = cy; ty < cy + depth; ty++) {
+      for (let tx = x0; tx <= x1; tx++) {
+        elevation[ty][tx] = 1;
+        tiles[ty][tx] = (tx + ty) % 3 === 0 || rand() < 0.35 ? 'meadow' : 'grass';
+      }
+    }
+    if (useProm) {
+      for (let tx = p0; tx <= p1; tx++) {
+        elevation[cy + depth][tx] = 1;
+        tiles[cy + depth][tx] = rand() < 0.45 ? 'meadow' : 'grass';
+      }
+    }
+    for (let tx = x0; tx <= x1; tx++) {
+      const cliffTop = useProm && tx >= p0 && tx <= p1 ? cy + depth + 1 : cy + depth;
+      tiles[cliffTop][tx] = 'cliff';
+      tiles[cliffTop + 1][tx] = 'cliff';
+    }
+    for (let ty = cy + 1; ty <= cy + depth + 1; ty++) {
+      tiles[ty][x0 - 1] = 'cliff';
+      tiles[ty][x1 + 1] = 'cliff';
+    }
+    hillCenters.push({ x: cx, y: cy + Math.floor(depth / 2), halfW, depth });
+    return true;
+  };
+
+  const targetHills = config.id === 1 ? 5 : config.id === 2 ? 7 : 9;
+  const preferredSectors = [
+    { r: 0.46, a: -135 },
+    { r: 0.44, a: -72 },
+    { r: 0.48, a: -18 },
+    { r: 0.5, a: 34 },
+    { r: 0.54, a: 84 },
+    { r: 0.62, a: -162 },
+    { r: 0.64, a: 170 },
+    { r: 0.62, a: 112 },
+    { r: 0.62, a: 56 },
+  ];
+  for (let attempt = 0; attempt < targetHills * 42 && hillCenters.length < targetHills; attempt++) {
+    const sector = attempt < preferredSectors.length ? preferredSectors[attempt] : null;
+    const p = sector
+      ? polar(sector.r + (rand() - 0.5) * 0.14, sector.a + (rand() - 0.5) * 18)
+      : polar(0.18 + rand() * 0.66, rand() * 360);
+    const halfW = attempt > targetHills * 20 ? 3 : 3 + Math.floor(rand() * 2.4);
+    const depth = 3 + (rand() < 0.45 ? 1 : 0);
+    const promOffset = halfW >= 4 && rand() < 0.72 ? Math.floor(rand() * 3) - 1 : null;
+    tryPlaceHill(Math.round(p.x), Math.round(p.y - depth * 0.5), halfW, depth, promOffset);
+  }
+
   // --- Resources -----------------------------------------------------------
   const occupied = new Set<string>();
   const markRect = (x0: number, y0: number, x1: number, y1: number) => {
@@ -836,6 +931,7 @@ export function generateRealmMap(config: CampaignRealmConfig): GeneratedMapData 
     if (occupied.has(key)) return;
     const t = tiles[ty][tx];
     if (t === 'water' || t === 'cliff' || t === 'void' || t === 'dirt' || t === 'cobble' || t === 'corrupted') return;
+    if (elevation[ty][tx] > 0 && tiles[ty + 1]?.[tx] === 'cliff') return;
     occupied.add(key);
     nodes.push({
       id: `node_${nodeSeq++}`,
@@ -905,12 +1001,21 @@ export function generateRealmMap(config: CampaignRealmConfig): GeneratedMapData 
     addCluster(c.x + 7.5, c.y + 1, 'gold', 4);
     addCluster(c.x - 7.5, c.y - 1, 'stone', 4);
   }
+  // Reward claiming hilltop plateaus with a compact crown vein leaving overlook room
+  hillCenters.forEach((h, idx) => {
+    if (idx % 2 !== 0) return;
+    const vein: ResourceNode['kind'] = idx % 4 === 0 ? 'stone' : 'gold';
+    const side = idx % 4 === 0 ? -Math.max(1, h.halfW - 1) : Math.max(1, h.halfW - 1);
+    tryAddNode(vein, h.x + side, h.y - 1, AMOUNT[vein]);
+    tryAddNode(vein, h.x + side - Math.sign(side), h.y - 1, AMOUNT[vein]);
+  });
 
   return {
     size: N,
     radius: R,
     tiles,
     tileVariants,
+    elevation,
     nodes,
     enemySpawns,
     playerKeep: { x: keepC.x * T, y: keepC.y * T },
