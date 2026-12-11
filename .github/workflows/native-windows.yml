@@ -1,0 +1,56 @@
+name: Native Windows game
+
+on:
+  push:
+    paths:
+      - "app/**"
+      - ".github/workflows/native-windows.yml"
+  pull_request:
+    paths:
+      - "app/**"
+      - ".github/workflows/native-windows.yml"
+  workflow_dispatch:
+
+jobs:
+  build-test-smoke:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure MSVC build
+        run: cmake -S app -B build -A x64 -DCMAKE_BUILD_TYPE=Release
+      - name: Build game and tests
+        run: cmake --build build --config Release --parallel
+      - name: Run engine tests
+        run: ctest --test-dir build -C Release --output-on-failure
+      - name: Launch and close the native game window
+        shell: pwsh
+        run: |
+          $exe = (Resolve-Path "build/Release/radiant-realms.exe").Path
+          $save = Join-Path $env:APPDATA "RadiantRealms/save.dat"
+          Remove-Item $save -ErrorAction SilentlyContinue
+          $process = Start-Process -FilePath $exe -PassThru -WindowStyle Normal
+          $deadline = (Get-Date).AddSeconds(20)
+          do {
+            $process.Refresh()
+            if ($process.HasExited -or $process.MainWindowHandle -ne [IntPtr]::Zero) { break }
+            Start-Sleep -Milliseconds 250
+          } while ((Get-Date) -lt $deadline)
+          if ($process.HasExited -or $process.MainWindowHandle -eq [IntPtr]::Zero) {
+            if (!$process.HasExited) { Stop-Process -Id $process.Id -Force }
+            throw "The game did not create its main window."
+          }
+          Add-Type -TypeDefinition @'
+          using System;
+          using System.Runtime.InteropServices;
+          public static class WindowSmoke {
+            [DllImport("user32.dll", SetLastError=true)]
+            public static extern bool PostMessage(IntPtr hWnd, uint message, IntPtr wParam, IntPtr lParam);
+          }
+          '@
+          [void][WindowSmoke]::PostMessage($process.MainWindowHandle, 0x0010, [IntPtr]::Zero, [IntPtr]::Zero)
+          if (!$process.WaitForExit(15000)) {
+            Stop-Process -Id $process.Id -Force
+            throw "The game window did not close in response to WM_CLOSE."
+          }
+          if ($process.ExitCode -ne 0) { throw "Game exited with code $($process.ExitCode)." }
+          if (!(Test-Path $save) -or (Get-Item $save).Length -eq 0) { throw "The game did not write its Windows user save file." }
