@@ -70,7 +70,15 @@ struct Frontend {
       if(!t.visible)c="#343c37";rect(sx,sy,sz,sz,c);
       if(t.visible&&t.terrain==Terrain::Hill)rect(sx+sz/5,sy+sz/5,sz*3/5,sz*3/5,"#9aa55a","#384535");
       if(t.visible&&t.terrain==Terrain::Ramp)rect(sx+sz/4,sy+sz/4,sz/2,sz/2,"#c9b771","#625b42");
-      if(t.visible&&t.terrain==Terrain::Water&&(tx+ty)%3==0)line(sx+3,sy+sz/2,sx+sz-3,sy+sz/2,"#67889a");
+      if(t.visible&&t.terrain==Terrain::Water&&game.winter()){
+        const int shore=std::max(1,static_cast<int>(4*z));
+        if(game.tile(tx,ty-1).terrain!=Terrain::Water)rect(sx,sy,sz,shore,"#c6d5ce");
+        if(game.tile(tx,ty+1).terrain!=Terrain::Water)rect(sx,sy+sz-shore,sz,shore,"#c6d5ce");
+        if(game.tile(tx-1,ty).terrain!=Terrain::Water)rect(sx,sy,shore,sz,"#c6d5ce");
+        if(game.tile(tx+1,ty).terrain!=Terrain::Water)rect(sx+sz-shore,sy,shore,sz,"#c6d5ce");
+        if((tx*31+ty*17)%3!=0){const int ix=sx+static_cast<int>((8+(tx*7+ty*3)%12)*z),iy=sy+static_cast<int>((7+(tx*5+ty*11)%14)*z);line(ix,iy,ix+static_cast<int>(9*z),iy+static_cast<int>(2*z),"#6e929f");line(ix+static_cast<int>(9*z),iy+static_cast<int>(2*z),ix+static_cast<int>(13*z),iy+static_cast<int>(8*z),"#6e929f");line(ix-2,iy-3,ix+static_cast<int>(5*z),iy-2,"#c6d5ce");}
+      }
+      if(t.visible&&t.terrain==Terrain::Water&&!game.winter()&&(tx+ty)%3==0)line(sx+3,sy+sz/2,sx+sz-3,sy+sz/2,"#67889a");
       if(t.visible&&t.terrain!=Terrain::Water&&(tx*7+ty*3)%6==0)rect(sx+sz/2,sy+sz/2,2,2,"#b2ac69");
     }
     drawWeather();drawNodes();drawBuildings();drawUnits();drawProjectiles();
