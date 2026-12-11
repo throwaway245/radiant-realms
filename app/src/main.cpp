@@ -130,7 +130,7 @@ struct Frontend {
     std::string mode=placing?"PLACE  "+name(placement)+" - left-click a free site":flareMode?"SOLAR FLARE  - left-click to cast (Q)":rallyMode?"RALLY POINT  - right-click explored ground":attackMode?"ATTACK ORDER  - right-click a target":"Right-click: move / focus target  |  X: attack order  |  F: select army";
     text(20,ViewH-FooterH+25,mode,"#f0d48a");
     text(20,ViewH-FooterH+51,"BUILD  1 Cottage  2 Lumber  3 Quarry  4 Windmill  5 Barracks  6 Archery  7 Tower  8 Smith  9 Sanctum  0 Wall","#d7d1c3");
-    text(20,ViewH-FooterH+75,"TRAIN  V Villager  R Spearman  K Knight  E Archer  M Mage  P Paladin    Shift+R rally point  T Research  U Keep upgrade  C Campaign  J Guide","#c2c0b7");
+    text(20,ViewH-FooterH+75,"TRAIN  V Villager  R Spearman  K Knight  E Archer  M Mage  P Paladin    Shift+R rally point (select a trainer)  T Research  U Keep upgrade  C Campaign  J Guide","#c2c0b7");
     text(20,ViewH-FooterH+99,"WASD pan | wheel zoom | Space pause | +/- speed | Y raid horn | H Keep | Q Flare | G/B/N stance | F1-F5 workers","#9da39e");
     if(!game.banner().empty()){rect(ViewW/2-230,HeaderH+4,460,26,"#24262f","#79664c");text(ViewW/2-220,HeaderH+22,game.banner(),"#ecd18f");}
     if(game.paused()&&!game.relicChoicePending()){rect(ViewW/2-78,ViewH/2-24,156,48,"#252a32","#f0d48a");text(ViewW/2-30,ViewH/2+6,"PAUSED","#f0d48a");}
@@ -158,7 +158,7 @@ struct Frontend {
     else if(k==XK_u||k==XK_U)game.upgradeKeep();else if(k==XK_f||k==XK_F)game.selectArmy();else if(k==XK_x||k==XK_X){attackMode=!attackMode;placing=flareMode=false;}
     else if(k==XK_q||k==XK_Q){flareMode=true;placing=attackMode=false;}
     else if(k==XK_g||k==XK_G)game.setArmyStance(ArmyStance::Aggressive);else if(k==XK_b||k==XK_B)game.setArmyStance(ArmyStance::Hold);else if(k==XK_n||k==XK_N)game.setArmyStance(ArmyStance::Defend);
-    else if((k==XK_r||k==XK_R)&&shift&&game.canSetRallyPoint(game.selectedBuildingId())){rallyMode=true;placing=flareMode=attackMode=false;}else if(k==XK_v||k==XK_V)game.recruit(UnitKind::Villager);else if(k==XK_r||k==XK_R)game.recruit(UnitKind::Spearman);else if(k==XK_k||k==XK_K)game.recruit(UnitKind::Swordsman);else if(k==XK_e||k==XK_E)game.recruit(UnitKind::Archer);else if(k==XK_m||k==XK_M)game.recruit(UnitKind::Sunweaver);else if(k==XK_p||k==XK_P)game.recruit(UnitKind::PrismPaladin);
+    else if((k==XK_r||k==XK_R)&&shift){if(game.canSetRallyPoint(game.selectedBuildingId())){rallyMode=true;placing=flareMode=attackMode=false;}}else if(k==XK_v||k==XK_V)game.recruit(UnitKind::Villager);else if(k==XK_r||k==XK_R)game.recruit(UnitKind::Spearman);else if(k==XK_k||k==XK_K)game.recruit(UnitKind::Swordsman);else if(k==XK_e||k==XK_E)game.recruit(UnitKind::Archer);else if(k==XK_m||k==XK_M)game.recruit(UnitKind::Sunweaver);else if(k==XK_p||k==XK_P)game.recruit(UnitKind::PrismPaladin);
     else if(k>=XK_1&&k<=XK_9){placement=BuildKeys[static_cast<int>(k-XK_1)];placing=true;flareMode=attackMode=false;}else if(k==XK_0){placement=BuildKeys[9];placing=true;flareMode=attackMode=false;}
     else if(k>=XK_F1&&k<=XK_F5){const int i=static_cast<int>(k-XK_F1);const WorkerRole role=static_cast<WorkerRole>(i+1);game.assignWorkerRole(role,shift?-1:1);}
     else if(k==XK_bracketleft)game.adjustWorkerRole(selectedRole,-1);else if(k==XK_bracketright)game.adjustWorkerRole(selectedRole,1);
