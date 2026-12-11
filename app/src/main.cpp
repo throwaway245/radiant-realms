@@ -346,7 +346,8 @@ struct Frontend {
 };
 }
 
-int main() {
+int main(int argc,char**argv) {
+  (void)argc;(void)argv;
   RRDisplay* display=rrOpenDisplay(nullptr);
   if(!display){std::cerr<<"Could not initialize the game display.\n";return 1;}
   const int screen=rrDefaultScreen(display);
