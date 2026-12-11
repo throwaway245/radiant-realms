@@ -96,6 +96,7 @@ class Engine {
   int wave() const { return wave_; }
   int keepId() const { return keepId_; }
   int selectedBuildingId() const { return selectedBuildingId_; }
+  const Node* selectedNode() const { return selectedNodeIndex_>=0&&selectedNodeIndex_<static_cast<int>(nodes_.size())?&nodes_[static_cast<size_t>(selectedNodeIndex_)]:nullptr; }
   int realmId() const { return realmId_; }
   int unlockedRealm() const { return unlockedRealm_; }
   int kills() const { return kills_; }
@@ -121,7 +122,7 @@ class Engine {
   void reveal(double x, double y, int radius);
 
  private:
-  int width_, height_, nextId_{1}, keepId_{-1}, selectedBuildingId_{-1}, realmId_{1}, keepTier_{1}, unlockedRealm_{1};
+  int width_, height_, nextId_{1}, keepId_{-1}, selectedBuildingId_{-1}, selectedNodeIndex_{-1}, realmId_{1}, keepTier_{1}, unlockedRealm_{1};
   bool realmSizedMaps_{};
   double homeX_{}, homeY_{};
   std::string realmName_{"Sunlit Meadowlands"}, banner_;
