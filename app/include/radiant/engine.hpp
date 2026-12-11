@@ -69,6 +69,7 @@ class Engine {
   bool canSetRallyPoint(int buildingId) const;
   bool setRallyPoint(int buildingId, double x, double y);
   void selectArmy();
+  void clearSelection();
   void togglePause();
   void toggleSpeed();
   void restart();

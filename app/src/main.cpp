@@ -148,6 +148,7 @@ struct Frontend {
   void render(){drawWorld();drawHud();XFlush(display);}
   void zoomAt(int x,int y,double factor){const double oldZoom=viewZoom(),wx=camX+x/oldZoom,wy=camY+y/oldZoom;const int step=factor>1?1:-1;zoom=std::clamp(std::round(zoom)+step,1.0,4.0);const double newZoom=viewZoom();camX=wx-x/newZoom;camY=wy-y/newZoom;clampCamera();}
   void useTech(int n){if(n<0||n>=9)return;if(game.research(TechList[n]))techMenu=false;}
+  void togglePlacement(BuildingKind kind){if(placing&&placement==kind)placing=false;else{placement=kind;placing=true;game.clearSelection();}flareMode=attackMode=moveMode=rallyMode=false;}
   void keyDown(XKeyEvent&e){const KeySym k=XLookupKeysym(&e,0);const bool shift=(e.state&ShiftMask)!=0;
     if(k==XK_w||k==XK_Up)panUp=true;if(k==XK_s||k==XK_Down)panDown=true;if(k==XK_a||k==XK_Left)panLeft=true;if(k==XK_d||k==XK_Right)panRight=true;if(e.keycode&&e.type==KeyPress&&e.state&ControlMask)return;
     if(game.relicChoicePending()){if(k>=XK_1&&k<=XK_3){int i=static_cast<int>(k-XK_1);if(i<static_cast<int>(game.relicChoices().size()))game.chooseRelic(game.relicChoices()[i]);}return;}
@@ -161,7 +162,7 @@ struct Frontend {
     else if(k==XK_q||k==XK_Q){flareMode=true;placing=attackMode=moveMode=rallyMode=false;}
     else if(k==XK_g||k==XK_G)game.setArmyStance(ArmyStance::Aggressive);else if(k==XK_b||k==XK_B)game.setArmyStance(ArmyStance::Hold);else if(k==XK_n||k==XK_N)game.setArmyStance(ArmyStance::Defend);
     else if((k==XK_r||k==XK_R)&&shift){if(game.canSetRallyPoint(game.selectedBuildingId())){rallyMode=true;placing=flareMode=attackMode=moveMode=false;}}else if(k==XK_v||k==XK_V)game.recruit(UnitKind::Villager);else if(k==XK_r||k==XK_R)game.recruit(UnitKind::Spearman);else if(k==XK_k||k==XK_K)game.recruit(UnitKind::Swordsman);else if(k==XK_e||k==XK_E)game.recruit(UnitKind::Archer);else if(k==XK_m||k==XK_M)game.recruit(UnitKind::Sunweaver);else if(k==XK_p||k==XK_P)game.recruit(UnitKind::PrismPaladin);
-    else if(k>=XK_1&&k<=XK_9){placement=BuildKeys[static_cast<int>(k-XK_1)];placing=true;flareMode=attackMode=moveMode=rallyMode=false;}else if(k==XK_0){placement=BuildKeys[9];placing=true;flareMode=attackMode=moveMode=rallyMode=false;}
+    else if(k>=XK_1&&k<=XK_9)togglePlacement(BuildKeys[static_cast<int>(k-XK_1)]);else if(k==XK_0)togglePlacement(BuildKeys[9]);
     else if(k>=XK_F1&&k<=XK_F5){const int i=static_cast<int>(k-XK_F1);const WorkerRole role=static_cast<WorkerRole>(i+1);game.assignWorkerRole(role,shift?-1:1);}
     else if(k==XK_bracketleft)game.adjustWorkerRole(selectedRole,-1);else if(k==XK_bracketright)game.adjustWorkerRole(selectedRole,1);
   }
