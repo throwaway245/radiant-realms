@@ -264,7 +264,7 @@ bool Engine::canPlace(BuildingKind k,double x,double y)const{
 bool Engine::place(BuildingKind k,double x,double y){if(!canPlace(k,x,y))return false;const auto s=spec(k);if(resources_.wood<s.cost.wood||resources_.stone<s.cost.stone||resources_.food<s.cost.food||resources_.gold<s.cost.gold)return false;resources_.wood-=s.cost.wood;resources_.stone-=s.cost.stone;resources_.food-=s.cost.food;resources_.gold-=s.cost.gold;addBuilding(k,Faction::Player,x,y,0);
   // Send the nearest available villager to start the new structure.
   Unit* worker=nullptr;double best=1e9;for(auto& u:units_)if(u.kind==UnitKind::Villager&&u.faction==Faction::Player&&u.order!=UnitOrder::Build){double d=dist(x,y,u.x,u.y);if(d<best){best=d;worker=&u;}}
-  if(worker){worker->gatherTargetSet=false;worker->order=UnitOrder::Build;worker->targetId=buildings_.back().id;worker->targetX=x;worker->targetY=y;}
+  if(worker){worker->gatherTargetSet=false;worker->attackMove=false;worker->order=UnitOrder::Build;worker->targetId=buildings_.back().id;worker->targetX=x;worker->targetY=y;}
   const Building&placed=buildings_.back();for(auto&u:units_){const double dx=u.x-placed.x,dy=u.y-placed.y,ox=placed.width*TileSize*.5+11-std::abs(dx),oy=placed.height*TileSize*.5+11-std::abs(dy);if(ox>0&&oy>0){if(ox<oy)u.x+=(dx>=0?1:-1)*ox;else u.y+=(dy>=0?1:-1)*oy;u.path.clear();u.pathIndex=0;}}showBanner("Construction started: "+name(k));return true;}
 
 int Engine::population()const{return static_cast<int>(std::count_if(units_.begin(),units_.end(),[](const Unit&u){return u.faction==Faction::Player;}));}
@@ -359,7 +359,7 @@ void Engine::updateBuildings(double dt){
 
 void Engine::updateEconomy(double dt){
   for(auto&u:units_)if(u.faction==Faction::Player&&u.kind==UnitKind::Villager&&u.order!=UnitOrder::Build){
-    if((u.role==WorkerRole::Build||u.role==WorkerRole::Auto)&&u.order==UnitOrder::Idle){Building*job=nullptr;double best=1e9;for(auto&b:buildings_)if(b.faction==Faction::Player&&b.buildProgress<1){double d=dist(u.x,u.y,b.x,b.y);if(d<best){best=d;job=&b;}}if(job){u.order=UnitOrder::Build;u.targetId=job->id;u.targetX=job->x;u.targetY=job->y;continue;}if(u.role==WorkerRole::Build)u.role=WorkerRole::Auto;}
+    if((u.role==WorkerRole::Build||u.role==WorkerRole::Auto)&&u.order==UnitOrder::Idle){Building*job=nullptr;double best=1e9;for(auto&b:buildings_)if(b.faction==Faction::Player&&b.buildProgress<1){double d=dist(u.x,u.y,b.x,b.y);if(d<best){best=d;job=&b;}}if(job){u.order=UnitOrder::Build;u.attackMove=false;u.targetId=job->id;u.targetX=job->x;u.targetY=job->y;continue;}if(u.role==WorkerRole::Build)u.role=WorkerRole::Auto;}
     if(u.carry>0){
       Building*depot=nullptr;double nearest=1e9;
       for(auto&b:buildings_)if(b.faction==Faction::Player&&b.buildProgress>=1){const bool valid=b.kind==BuildingKind::Keep||(u.carryKind==NodeKind::Tree&&b.kind==BuildingKind::LumberCamp)||((u.carryKind==NodeKind::Stone||u.carryKind==NodeKind::Gold)&&b.kind==BuildingKind::Quarry)||(u.carryKind==NodeKind::Berry&&b.kind==BuildingKind::Windmill);const double d=dist(u.x,u.y,b.x,b.y);if(valid&&d<nearest){nearest=d;depot=&b;}}
