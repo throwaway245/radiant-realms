@@ -189,7 +189,7 @@ int main() {
       if(e.type==ClientMessage&&static_cast<Atom>(e.xclient.data.l[0])==wmDelete)running=false;
       else if(e.type==ConfigureNotify){if(e.xconfigure.width!=ViewW||e.xconfigure.height!=ViewH)ui.resizeView(e.xconfigure.width,e.xconfigure.height);}
       else if(e.type==KeyPress)ui.keyDown(e.xkey);
-      else if(e.type==KeyRelease)ui.keyUp(e.xkey);
+      else if(e.type==KeyRelease){XEvent next{};if(XPending(display)&&XPeekEvent(display,&next)&&next.type==KeyPress&&next.xkey.keycode==e.xkey.keycode&&next.xkey.time==e.xkey.time){XNextEvent(display,&next);continue;}ui.keyUp(e.xkey);}
       else if(e.type==ButtonPress){
         if(e.xbutton.button==Button4)ui.zoomAt(e.xbutton.x,e.xbutton.y,1.15);
         else if(e.xbutton.button==Button5)ui.zoomAt(e.xbutton.x,e.xbutton.y,1/1.15);
