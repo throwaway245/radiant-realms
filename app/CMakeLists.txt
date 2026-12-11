@@ -23,4 +23,6 @@ endif()
 enable_testing()
 add_executable(engine-tests tests/engine_tests.cpp)
 target_link_libraries(engine-tests PRIVATE radiant_engine)
+# The regression suite uses assert expressions as checks (some also execute setup); keep them active in Release builds.
+target_compile_options(engine-tests PRIVATE -UNDEBUG)
 add_test(NAME engine-tests COMMAND engine-tests)
