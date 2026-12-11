@@ -28,12 +28,12 @@ struct Unit {
   int id{}; UnitKind kind{UnitKind::Villager}; Faction faction{Faction::Player};
   double x{}, y{}, hp{}, maxHp{}, damage{}, armor{}, speed{}, range{};
   double targetX{}, targetY{}; int targetId{-1};
-  double attackTimer{}, gatherTimer{}, abilityTimer{}, carry{}, pathGoalX{}, pathGoalY{};
+  double attackTimer{}, gatherTimer{}, abilityTimer{}, carry{}, pathGoalX{}, pathGoalY{}, gatherX{}, gatherY{};
   NodeKind carryKind{NodeKind::Tree};
   std::vector<std::pair<double,double>> path;
   size_t pathIndex{};
   WorkerRole role{WorkerRole::Auto}; ArmyStance stance{ArmyStance::Defend}; UnitOrder order{UnitOrder::Idle};
-  bool selected{false}, ranged{false}, attackMove{false};
+  bool selected{false}, ranged{false}, attackMove{false}, gatherTargetSet{false};
 };
 struct TrainingOrder { UnitKind kind; double remaining; };
 struct Projectile { int targetId{-1}; int sourceId{-1}; Faction faction{Faction::Player}; UnitKind kind{UnitKind::Archer}; double x{}, y{}, targetX{}, targetY{}, speed{340}, damage{}, splash{}, heal{}; };
