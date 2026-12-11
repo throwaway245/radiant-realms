@@ -20,6 +20,8 @@
 #endif
 #elif defined(RR_HAS_WIN32)
 #include "radiant/win32_x11_compat.hpp"
+#include <gdiplus.h>
+#include <memory>
 #endif
 
 using namespace radiant;
@@ -48,6 +50,10 @@ struct Frontend {
 #ifdef RR_HAS_PNG_RENDER
   struct ArtImage{Pixmap pixmap{};int width{},height{};std::unordered_map<std::string,Picture> scaled;};
   std::unordered_map<std::string,ArtImage> artImages;Picture windowPicture{},artGhostMask{};XRenderPictFormat* argbFormat{};
+#elif defined(RR_HAS_WIN32)
+  struct ArtImage { std::unique_ptr<Gdiplus::Bitmap> bitmap; int width{},height{},cropX{},cropY{}; };
+  std::unordered_map<std::string,ArtImage> artImages;
+  ULONG_PTR gdiplusToken{};
 #endif
   Display* display{}; Window window{}; GC gc{}; int screen{}; Engine game;
   double camX{},camY{},zoom{1},mouseWX{},mouseWY{};
@@ -60,16 +66,25 @@ struct Frontend {
 #ifdef RR_HAS_PNG_RENDER
     const auto*visualFormat=XRenderFindVisualFormat(display,DefaultVisual(display,screen));if(visualFormat)windowPicture=XRenderCreatePicture(display,window,const_cast<XRenderPictFormat*>(visualFormat),0,nullptr);argbFormat=XRenderFindStandardFormat(display,PictStandardARGB32);XRenderColor ghostAlpha{65535,65535,65535,51000};artGhostMask=XRenderCreateSolidFill(display,&ghostAlpha);loadArt("fir_tree.png","fir_tree",false);loadArt("fir_tree.png","fir_tree_dim",true);loadArt("oak_tree.png","oak_tree",false);loadArt("oak_tree.png","oak_tree_dim",true);loadArt("stone_big.png","stone_big",false);loadArt("stone_big.png","stone_big_dim",true);loadArt("stone_small.png","stone_small",false);loadArt("stone_small.png","stone_small_dim",true);loadArt("hovel.png","cottage",false,0,0,0,0,true);loadArt("wagon.png","wagon",false);loadArt("crate.png","crate",false);loadArt("jar.png","jar",false);loadArt("mushroom.png","mushroom",false);for(int frame=0;frame<11;++frame){loadArt("citizen_idle.png",("worker_idle_"+std::to_string(frame)).c_str(),false,frame*19,0,19,27);loadArt("citizen_idle_2.png",("worker_alt_idle_"+std::to_string(frame)).c_str(),false,frame*19,0,19,27);}for(int frame=0;frame<8;++frame){loadArt("citizen_walk.png",("worker_walk_"+std::to_string(frame)).c_str(),false,frame*32,0,32,30);loadArt("citizen_walk_2.png",("worker_alt_walk_"+std::to_string(frame)).c_str(),false,frame*32,0,32,30);loadArt("spearknight_walk.png",("knight_walk_"+std::to_string(frame)).c_str(),false,frame*48,0,48,33);}for(int frame=0;frame<12;++frame)loadArt("spearknight_idle.png",("knight_idle_"+std::to_string(frame)).c_str(),false,frame*46,0,46,32);
 #endif
+#ifdef RR_HAS_WIN32
+    Gdiplus::GdiplusStartupInput startup; Gdiplus::GdiplusStartup(&gdiplusToken,&startup,nullptr);
+    loadArt("fir_tree.png","fir_tree",false);loadArt("fir_tree.png","fir_tree_dim",true);loadArt("oak_tree.png","oak_tree",false);loadArt("oak_tree.png","oak_tree_dim",true);loadArt("stone_big.png","stone_big",false);loadArt("stone_big.png","stone_big_dim",true);loadArt("stone_small.png","stone_small",false);loadArt("stone_small.png","stone_small_dim",true);loadArt("hovel.png","cottage",false,0,0,0,0,true);loadArt("wagon.png","wagon",false);loadArt("crate.png","crate",false);loadArt("jar.png","jar",false);loadArt("mushroom.png","mushroom",false);for(int frame=0;frame<11;++frame){loadArt("citizen_idle.png",("worker_idle_"+std::to_string(frame)).c_str(),false,frame*19,0,19,27);loadArt("citizen_idle_2.png",("worker_alt_idle_"+std::to_string(frame)).c_str(),false,frame*19,0,19,27);}for(int frame=0;frame<8;++frame){loadArt("citizen_walk.png",("worker_walk_"+std::to_string(frame)).c_str(),false,frame*32,0,32,30);loadArt("citizen_walk_2.png",("worker_alt_walk_"+std::to_string(frame)).c_str(),false,frame*32,0,32,30);loadArt("spearknight_walk.png",("knight_walk_"+std::to_string(frame)).c_str(),false,frame*48,0,48,33);}for(int frame=0;frame<12;++frame)loadArt("spearknight_idle.png",("knight_idle_"+std::to_string(frame)).c_str(),false,frame*46,0,46,32);
+#endif
     if(!game.load(savePath))game.startRealm(1);centerOnKeep();
   }
   ~Frontend(){
 #ifdef RR_HAS_PNG_RENDER
     for(auto&entry:artImages){for(const auto&scaled:entry.second.scaled)XRenderFreePicture(display,scaled.second);if(entry.second.pixmap)XFreePixmap(display,entry.second.pixmap);}if(windowPicture)XRenderFreePicture(display,windowPicture);if(artGhostMask)XRenderFreePicture(display,artGhostMask);
+#elif defined(RR_HAS_WIN32)
+    artImages.clear(); if(gdiplusToken) Gdiplus::GdiplusShutdown(gdiplusToken);
 #endif
   }
 #ifdef RR_HAS_PNG_RENDER
   bool loadArt(const char*file,const char*key,bool dim,int cropX=0,int cropY=0,int cropW=0,int cropH=0,bool hearth=false){if(!argbFormat)return false;png_image image{};image.version=PNG_IMAGE_VERSION;const std::string path=std::string(RR_ART_DIR)+"/"+file;if(!png_image_begin_read_from_file(&image,path.c_str()))return false;const int sourceW=static_cast<int>(image.width),sourceH=static_cast<int>(image.height);if(cropW<=0)cropW=sourceW;if(cropH<=0)cropH=sourceH;if(cropX<0||cropY<0||cropW<=0||cropH<=0||cropX+cropW>sourceW||cropY+cropH>sourceH){png_image_free(&image);return false;}image.format=PNG_FORMAT_RGBA;std::vector<png_byte> rgba(PNG_IMAGE_SIZE(image));if(!png_image_finish_read(&image,nullptr,rgba.data(),0,nullptr)){png_image_free(&image);return false;}const int w=cropW,h=cropH;Pixmap pixmap=XCreatePixmap(display,window,w,h,32);XImage*xi=XCreateImage(display,DefaultVisual(display,screen),32,ZPixmap,0,nullptr,w,h,32,0);if(!xi){XFreePixmap(display,pixmap);png_image_free(&image);return false;}xi->data=static_cast<char*>(std::calloc(static_cast<size_t>(xi->bytes_per_line),static_cast<size_t>(h)));if(!xi->data){XDestroyImage(xi);XFreePixmap(display,pixmap);png_image_free(&image);return false;}for(int y=0;y<h;++y)for(int x=0;x<w;++x){const size_t i=(static_cast<size_t>(y+cropY)*sourceW+(x+cropX))*4;unsigned r=rgba[i],g=rgba[i+1],b=rgba[i+2],a=rgba[i+3];if(dim){r=r*.48+34;g=g*.48+34;b=b*.48+38;}else if(hearth&&b>r+37&&g>r+13&&r<112){const unsigned oldR=r,oldB=b;r=std::min(255u,static_cast<unsigned>(oldR*.54+oldB*.54+49));g=std::min(255u,static_cast<unsigned>(g*.65+11));b=std::min(255u,static_cast<unsigned>(oldB*.32+16));}r=(r*a+127)/255;g=(g*a+127)/255;b=(b*a+127)/255;XPutPixel(xi,x,y,(a<<24)|(r<<16)|(g<<8)|b);}GC imageGc=XCreateGC(display,pixmap,0,nullptr);XPutImage(display,pixmap,imageGc,xi,0,0,0,0,w,h);XFreeGC(display,imageGc);XDestroyImage(xi);artImages[key]={pixmap,w,h,{}};png_image_free(&image);return true;}
   bool drawArt(const std::string&key,int x,int y,int w,int h,bool flip=false,double opacity=1.0){ auto it=artImages.find(key);if(it==artImages.end()||!windowPicture||w<=0||h<=0)return false;auto&a=it->second;const std::string variant=std::to_string(w)+"x"+std::to_string(h)+(flip?"f":"n");auto cached=a.scaled.find(variant);Picture picture;if(cached!=a.scaled.end())picture=cached->second;else{const double sx=static_cast<double>(a.width)/w,sy=static_cast<double>(a.height)/h;XTransform transform={{{XDoubleToFixed(flip?-sx:sx),0,XDoubleToFixed(flip?a.width:0)},{0,XDoubleToFixed(sy),0},{0,0,XDoubleToFixed(1)}}};picture=XRenderCreatePicture(display,a.pixmap,argbFormat,0,nullptr);XRenderSetPictureTransform(display,picture,&transform);XRenderSetPictureFilter(display,picture,FilterNearest,nullptr,0);a.scaled.emplace(variant,picture);}XRenderComposite(display,PictOpOver,picture,opacity<.999?artGhostMask:None,windowPicture,0,0,0,0,x,y,w,h);return true;}
+#elif defined(RR_HAS_WIN32)
+  bool loadArt(const char*file,const char*key,bool dim,int cropX=0,int cropY=0,int cropW=0,int cropH=0,bool hearth=false){const std::string path=std::string(RR_ART_DIR)+"/"+file;auto image=std::make_unique<Gdiplus::Bitmap>(std::wstring(path.begin(),path.end()).c_str());if(image->GetLastStatus()!=Gdiplus::Ok)return false;const int sw=static_cast<int>(image->GetWidth()),sh=static_cast<int>(image->GetHeight());if(cropW<=0)cropW=sw;if(cropH<=0)cropH=sh;if(cropX<0||cropY<0||cropX+cropW>sw||cropY+cropH>sh)return false;artImages[key]={std::move(image),cropW,cropH,cropX,cropY};return true;}
+  bool drawArt(const std::string&key,int x,int y,int w,int h,bool flip=false,double opacity=1.0){auto it=artImages.find(key);if(it==artImages.end()||w<=0||h<=0)return false;Gdiplus::Graphics graphics(display->backDc);graphics.SetInterpolationMode(Gdiplus::InterpolationModeNearestNeighbor);graphics.SetPixelOffsetMode(Gdiplus::PixelOffsetModeHalf);if(flip){graphics.TranslateTransform(static_cast<Gdiplus::REAL>(2*x+w),0);graphics.ScaleTransform(-1,1);}Gdiplus::Rect dest(x,y,w,h);Gdiplus::ImageAttributes attributes;const auto alpha=static_cast<BYTE>(std::clamp(opacity,0.0,1.0)*255);Gdiplus::ColorMatrix matrix{{{1,0,0,0,0},{0,1,0,0,0},{0,0,1,0,0},{0,0,0,alpha/255.0f,0},{0,0,0,0,1}}};attributes.SetColorMatrix(&matrix,Gdiplus::ColorMatrixFlagsDefault,Gdiplus::ColorAdjustTypeBitmap);const auto&a=it->second;return graphics.DrawImage(it->second.bitmap.get(),dest,a.cropX,a.cropY,a.width,a.height,Gdiplus::UnitPixel,&attributes)==Gdiplus::Ok;}
 #endif
   unsigned long color(const std::string&hex){auto it=colors.find(hex);if(it!=colors.end())return it->second;XColor c{};auto cmap=DefaultColormap(display,screen);if(!XParseColor(display,cmap,hex.c_str(),&c)||!XAllocColor(display,cmap,&c))return BlackPixel(display,screen);colors[hex]=c.pixel;return c.pixel;}
   void rect(int x,int y,int w,int h,const char*fill,const char*outline=nullptr){XSetForeground(display,gc,color(fill));XFillRectangle(display,window,gc,x,y,std::max(1,w),std::max(1,h));if(outline){XSetForeground(display,gc,color(outline));XDrawRectangle(display,window,gc,x,y,std::max(1,w),std::max(1,h));}}
@@ -167,13 +182,13 @@ struct Frontend {
     }
   }
   void drawTreeSprite(int x,int y,int s,bool inSight,bool oak,int tileX,int tileY){
-#ifdef RR_HAS_PNG_RENDER
+#if defined(RR_HAS_PNG_RENDER) || defined(RR_HAS_WIN32)
     const char*key=oak?(inSight?"oak_tree":"oak_tree_dim"):(inSight?"fir_tree":"fir_tree_dim");auto it=artImages.find(key);if(it!=artImages.end()){static const double scales[]={.50,.55,.46,.61,.53,.43};std::uint32_t hash=static_cast<std::uint32_t>(tileX)*1664525u+static_cast<std::uint32_t>(tileY)*1013904223u;hash^=hash>>16;const unsigned variant=hash%6;const double z=viewZoom(),scale=scales[variant];const int w=std::max(1,static_cast<int>(std::round(it->second.width*scale*3*z))),h=std::max(1,static_cast<int>(std::round(it->second.height*scale*3*z)));XSetForeground(display,gc,color("#34343a"));XFillArc(display,window,gc,x-static_cast<int>(w*.31),y+static_cast<int>(3*z),static_cast<unsigned>(std::max(2,static_cast<int>(w*.62))),static_cast<unsigned>(std::max(2,static_cast<int>(9*z))),0,360*64);if(drawArt(key,x-w/2,y+static_cast<int>(16*z)-h,w,h,variant%2==0))return;}
 #endif
     drawTree(x,y,s,inSight,oak);
   }
   bool drawRockSprite(int x,int y,bool inSight){
-#ifdef RR_HAS_PNG_RENDER
+#if defined(RR_HAS_PNG_RENDER) || defined(RR_HAS_WIN32)
     const char*key=inSight?"stone_big":"stone_big_dim";auto it=artImages.find(key);if(it!=artImages.end()){const double z=viewZoom();const int w=static_cast<int>(std::round(it->second.width*.8*3*z)),h=static_cast<int>(std::round(it->second.height*.8*3*z));XSetForeground(display,gc,color("#34343a"));XFillArc(display,window,gc,x-static_cast<int>(w*.34),y+static_cast<int>(3*z),static_cast<unsigned>(std::max(2,static_cast<int>(w*.68))),static_cast<unsigned>(std::max(2,static_cast<int>(10*z))),0,360*64);if(!drawArt(key,x-w/2,y+static_cast<int>(16*z)-h,w,h))return false;auto small=artImages.find(inSight?"stone_small":"stone_small_dim");if(small!=artImages.end()){const int sw=static_cast<int>(std::round(small->second.width*.64*3*z)),sh=static_cast<int>(std::round(small->second.height*.64*3*z));drawArt(inSight?"stone_small":"stone_small_dim",x-static_cast<int>(20*z),y+static_cast<int>(16*z)-sh,sw,sh);}return true;}
 #endif
     return false;
@@ -186,7 +201,7 @@ struct Frontend {
     auto barrel=[&](int x,int y){rect(x-5*s,y-8*s,10*s,14*s,"#80533f","#362d32");rect(x-4*s,y-7*s,8*s,3*s,"#bd8d59");rect(x-4*s,y+3*s,8*s,2*s,"#4a3b38");rect(x-3*s,y-5*s,2*s,8*s,"#a8754b");};
     auto fence=[&](double dx,double dy){if(!inLayer(dy))return;auto [x,y]=point(dx,dy);rect(x-9*s,y-7*s,3*s,13*s,"#77523e","#382f32");rect(x+6*s,y-7*s,3*s,13*s,"#77523e","#382f32");rect(x-7*s,y-5*s,14*s,3*s,"#b18252","#443337");rect(x-7*s,y+1*s,14*s,3*s,"#946747","#443337");};
     if(inLayer(2.75)){auto [wx,wy]=point(-2.65,2.75);
-#ifdef RR_HAS_PNG_RENDER
+#if defined(RR_HAS_PNG_RENDER) || defined(RR_HAS_WIN32)
       const auto wagon=artImages.find("wagon");if(wagon!=artImages.end()){const int ww=static_cast<int>(wagon->second.width*.87*z),wh=static_cast<int>(wagon->second.height*.87*z);drawArt("wagon",wx-ww/2,wy-wh,ww,wh);}else
 #endif
       {XSetForeground(display,gc,color("#36343a"));XFillArc(display,window,gc,wx-15*s,wy-6*s,30*s,12*s,0,360*64);circle(wx,wy-4*s,9*s,"#777773","#38343a");circle(wx,wy-4*s,5*s,"#397e8f","#36343a");rect(wx-10*s,wy-20*s,3*s,16*s,"#8a6548","#3c3033");rect(wx+7*s,wy-20*s,3*s,16*s,"#8a6548","#3c3033");XPoint roof[]={{static_cast<short>(wx-14*s),static_cast<short>(wy-18*s)},{static_cast<short>(wx),static_cast<short>(wy-29*s)},{static_cast<short>(wx+14*s),static_cast<short>(wy-18*s)}};polygon(roof,3,"#a54d48","#372e34");}}
@@ -196,7 +211,7 @@ struct Frontend {
     for(const auto&at:std::initializer_list<std::pair<double,double>>{{-.94,1.51},{.97,1.51},{5.42,3.43},{6.64,3.43}}){if(!inLayer(at.second))continue;auto [x,y]=point(at.first,at.second);rect(x-2*s,y-13*s,4*s,13*s,"#80563f","#342c32");rect(x-4*s,y-16*s,8*s,4*s,"#d66b47","#49343a");rect(x-2*s,y-20*s,4*s,5*s,"#ffe182");}
     for(const auto&at:std::initializer_list<std::pair<double,double>>{{6.52,-1.46},{8.11,-1.46},{7.39,-2.78}}){if(!inLayer(at.second))continue;auto [x,y]=point(at.first,at.second);rect(x-14*s,y-10*s,28*s,19*s,"#754d43","#3e3337");for(int row=0;row<3;++row){const int ry=y-7*s+row*6*s;line(x-11*s,ry,x+11*s,ry,"#d0ae60");for(int col=-2;col<=2;++col)rect(x+col*4*s,ry-3*s,2*s,3*s,"#eed58a");}}
     for(const auto&at:std::initializer_list<std::pair<double,double>>{{-9.5,2.07},{-7.07,3.78},{-6.12,5.94},{2.56,4.2},{7.86,5.75},{9.14,2.72},{13.7,4.0},{-11.96,-3.91}}){if(!inLayer(at.second))continue;auto [x,y]=point(at.first,at.second);for(int i=0;i<6;++i){const int rx=x+(i-3)*3*s,top=y-(4+(i*7)%7)*s;line(rx,y,rx-((i%3)-1)*2*s,top,i%2?"#58815f":"#80a058");if(i%2==0)rect(rx-2*s,top,4*s,3*s,"#a28657");}
-#ifdef RR_HAS_PNG_RENDER
+#if defined(RR_HAS_PNG_RENDER) || defined(RR_HAS_WIN32)
       if(at.first==-7.07||at.first==7.86){const auto mushroom=artImages.find("mushroom");if(mushroom!=artImages.end()){const int mw=static_cast<int>(mushroom->second.width*1.1*z),mh=static_cast<int>(mushroom->second.height*1.1*z);drawArt("mushroom",x+3*s,y-mh,mw,mh);}}
 #endif
     }
@@ -205,7 +220,7 @@ struct Frontend {
     for(const auto&at:std::initializer_list<std::pair<double,double>>{{-7.31,-.54},{-8.31,2.17},{-12.26,-2.2},{8.08,1.3},{12.12,-1.11}}){if(!inLayer(at.second))continue;auto [x,y]=point(at.first,at.second);XPoint rock[]={{static_cast<short>(x-6*s),static_cast<short>(y)},{static_cast<short>(x-4*s),static_cast<short>(y-5*s)},{static_cast<short>(x+2*s),static_cast<short>(y-7*s)},{static_cast<short>(x+7*s),static_cast<short>(y-3*s)},{static_cast<short>(x+6*s),static_cast<short>(y+2*s)},{static_cast<short>(x-5*s),static_cast<short>(y+2*s)}};polygon(rock,6,"#85898a","#3b4142");rect(x-3*s,y-4*s,3*s,2*s,"#b7b7ad");}
     for(const auto&at:std::initializer_list<std::pair<double,double>>{{-6.96,-1.61},{-8.25,-2.14},{-1.15,-8.35},{2.46,-3.31},{10.68,-2.92},{13.54,.25}}){if(!inLayer(at.second))continue;auto [x,y]=point(at.first,at.second);rect(x-2*s,y-6*s,4*s,6*s,"#e2c9a2");XPoint cap[]={{static_cast<short>(x-6*s),static_cast<short>(y-5*s)},{static_cast<short>(x-4*s),static_cast<short>(y-10*s)},{static_cast<short>(x+4*s),static_cast<short>(y-10*s)},{static_cast<short>(x+6*s),static_cast<short>(y-5*s)}};polygon(cap,4,"#b65e58","#49353a");rect(x-2*s,y-9*s,2*s,2*s,"#ead4bd");}
     for(const auto&at:std::initializer_list<std::pair<double,double>>{{-5.38,3.22},{4.53,3.45},{6.42,-.74},{1.82,-.48}}){if(!inLayer(at.second))continue;auto [x,y]=point(at.first,at.second);const bool useJar=at.first==-5.38||at.first==6.42;bool usedSprite=false;
-#ifdef RR_HAS_PNG_RENDER
+#if defined(RR_HAS_PNG_RENDER) || defined(RR_HAS_WIN32)
       const std::string key=useJar?"jar":"crate";const auto supply=artImages.find(key);if(supply!=artImages.end()){const double scale=useJar?1.12:1.3;const int sw=static_cast<int>(supply->second.width*scale*z),sh=static_cast<int>(supply->second.height*scale*z);usedSprite=drawArt(key,x-sw/2,y-sh,sw,sh);}
 #endif
       if(!usedSprite){rect(x-7*s,y-8*s,14*s,12*s,"#986747","#3c3033");rect(x-6*s,y-7*s,12*s,3*s,"#c0945e");line(x-5*s,y-1*s,x+5*s,y-1*s,"#d5b170");rect(x-2*s,y-4*s,4*s,4*s,"#6a5040");}}
@@ -231,7 +246,7 @@ struct Frontend {
     for(int row=0;row<10;++row)for(int col=0;col<12;++col){const char p=rows[row][col];if(p=='.'||p=='\0')continue;const char*shade=p=='#'?"#28262d":p=='h'?(u.faction==Faction::Enemy?"#95685d":"#d4aa82"):p=='g'?"#e4bd5c":p=='a'?"#b2b9b8":p=='w'?"#e9ddb8":p=='d'?"#4c3c39":p=='c'?(u.faction==Faction::Enemy?"#5c414c":"#bb5556"):base;const int step=walking&&p=='d'&&row>=7?(col<6?gait:-gait)*cell:0;rect(x+(col-6)*cell+step,ground-10*cell+row*cell,cell,cell,shade);}
   }
   bool drawUnitSprite(const Unit&u,int x,int ground,double z){
-#ifdef RR_HAS_PNG_RENDER
+#if defined(RR_HAS_PNG_RENDER) || defined(RR_HAS_WIN32)
     const bool moving=u.pathIndex<u.path.size();int frames=0;std::string prefix;if(u.kind==UnitKind::Villager){frames=moving?8:11;prefix=u.id%2==0?(moving?"worker_alt_walk_":"worker_alt_idle_"):(moving?"worker_walk_":"worker_idle_");}else if(u.kind==UnitKind::Spearman){frames=moving?8:12;prefix=moving?"knight_walk_":"knight_idle_";}else return false;const int frame=(static_cast<int>(game.elapsed()*(moving?1.3:.75))+u.id)%frames;const std::string key=prefix+std::to_string(frame);auto it=artImages.find(key);if(it==artImages.end())return false;const int w=std::max(1,static_cast<int>(std::round(it->second.width*z))),h=std::max(1,static_cast<int>(std::round(it->second.height*z)));const bool flip=moving&&u.path[u.pathIndex].first<u.x;return drawArt(key,x-w/2,ground+static_cast<int>(6*z)-h,w,h,flip);
 #else
     (void)u;(void)x;(void)ground;(void)z;return false;
@@ -250,7 +265,7 @@ struct Frontend {
       else if(b.kind==BuildingKind::Windmill&&b.buildProgress>=1){const int cx=x+w/2,cy=y+roofH/2,bladeRadius=std::max(8,w/3);const double phase=game.elapsed()*2.617993878;for(int blade=0;blade<4;++blade){const double angle=phase+blade*1.57079632679,dx=std::cos(angle),dy=std::sin(angle);const int tx=cx+static_cast<int>(dx*bladeRadius),ty=cy+static_cast<int>(dy*bladeRadius);line(cx,cy,tx,ty,"#493b3c");line(cx,cy,tx,ty,"#ede1bd");const int sx=cx+static_cast<int>(dx*bladeRadius*.52),sy=cy+static_cast<int>(dy*bladeRadius*.52),px=static_cast<int>(-dy*bladeRadius*.24),py=static_cast<int>(dx*bladeRadius*.24);line(sx,sy,sx+px,sy+py,"#8c714b");line(sx+2,sy+2,sx+px+2,sy+py+2,"#f0ddad");}circle(cx,cy,std::max(2,static_cast<int>(2*z)),"#6b5545","#332d32");}
       else if(b.kind==BuildingKind::Keep||b.kind==BuildingKind::Stronghold){const char*flag=hostile?"#d86b6a":"#f0d476";const char*stone=hostile?"#594352":"#9c8870";for(int side=0;side<2;++side){const int tw=std::max(8,w/5),th=static_cast<int>(h*(side==0?.53:.67)),tx=x+(side==0?w/12:w-w/12-tw),ty=y+h-th;rect(tx,ty,tw,th,stone,"#29282d");for(int cell=1;cell<4;++cell)rect(tx+cell*tw/4,ty+3*static_cast<int>(z),std::max(2,static_cast<int>(3*z)),std::max(2,static_cast<int>(3*z)),flag,"#332c2d");XPoint cap[]={{static_cast<short>(tx-2),static_cast<short>(ty+4)},{static_cast<short>(tx+tw/2),static_cast<short>(ty-static_cast<int>(h*.16))},{static_cast<short>(tx+tw+2),static_cast<short>(ty+4)}};polygon(cap,3,hostile?"#8c5261":"#d2af62","#28272b");rect(tx+tw/2-2,ty+th/3,4,std::max(6,th/5),"#3b3338","#2c292e");}line(x+w/2,y-2,x+w/2,y-h/4,hostile?"#342938":"#453c35");rect(x+w/2,y-h/4,w/5,std::max(3,h/10),flag,"#332c2d");if(b.tier>=2&&!hostile){line(x+w/2,y-h/4,x+w/2,y-h/3,"#f1d17d");circle(x+w/2,y-h/3,3,"#f2d17a","#49373a");}}
       else if(b.kind==BuildingKind::Cottage){bool customCottage=false;
-#ifdef RR_HAS_PNG_RENDER
+#if defined(RR_HAS_PNG_RENDER) || defined(RR_HAS_WIN32)
         if(b.buildProgress>=1){const auto art=artImages.find("cottage");if(art!=artImages.end()){const int cw=static_cast<int>(std::round(art->second.width*z)),ch=static_cast<int>(std::round(art->second.height*z));customCottage=drawArt("cottage",x+w/2-cw/2,y+h-ch,cw,ch);}}
 #endif
         if(!customCottage)rect(x+w/2-3,y+h/2,6,std::max(4,h/4),"#493b38","#28272b");const int chimneyX=x+3*w/4,chimneyY=y+roofH/2;if(b.buildProgress>=1){rect(chimneyX-3,chimneyY-7,6,10,"#795247","#382f34");for(int puff=0;puff<3;++puff){const double age=std::fmod(game.elapsed()*.37+puff/3.0+std::fmod(b.x,100.0)*.02,1.0);const int px=chimneyX+static_cast<int>(age*21*z),py=chimneyY-static_cast<int>((8+age*28)*z),size=std::max(2,static_cast<int>((3+age*2)*z));rect(px,py,size*2,size,"#aaa9a3");rect(px+size,py-size,size,size,"#c0bdb2");}}}

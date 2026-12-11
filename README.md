@@ -25,7 +25,7 @@ Native controls: WASD/arrows pan; mouse wheel zooms; left-click selects, box-sel
 
 ### Windows native build
 
-The native frontend now has a Win32/GDI backend, so Windows does not need X11, WSL, a VM, or third-party runtime libraries. Open `app/` in CLion with the Visual Studio toolchain, build the `radiant-realms` target, and run it. The Windows build currently uses the procedural renderer (licensed optional sprites are enabled only on the X11 build). An automated MSVC build/test and window-start/close smoke check runs through `.github/workflows/native-windows.yml`; the Windows runner result is the remaining validation gate before calling this port fully verified.
+The native frontend now has a Win32/GDI backend, so Windows does not need X11, WSL, a VM, or third-party runtime libraries. Open `app/` in CLion with the Visual Studio toolchain, build the `radiant-realms` target, and run it. The Windows build uses the bundled Arclands sprites for villagers, spearmen, trees, rocks, cottages, and frontier props through GDI+; other entities still use the procedural renderer. An automated MSVC build/test and window-start/close smoke check runs through `.github/workflows/native-windows.yml`; the Windows runner result is the remaining validation gate before calling this port fully verified.
 
 ## Play the first chapter
 
