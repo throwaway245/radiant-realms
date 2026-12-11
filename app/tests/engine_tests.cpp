@@ -227,6 +227,8 @@ int main() {
 
   Engine enemySelectTest(56,40,108);const auto selectEnemyBuilding=std::find_if(enemySelectTest.buildings().begin(),enemySelectTest.buildings().end(),[](const Building&b){return b.faction==Faction::Enemy;});assert(selectEnemyBuilding!=enemySelectTest.buildings().end());const int enemySelectId=selectEnemyBuilding->id;enemySelectTest.selectAt(selectEnemyBuilding->x,selectEnemyBuilding->y);assert(enemySelectTest.selectedBuildingId()!=enemySelectId);enemySelectTest.reveal(selectEnemyBuilding->x,selectEnemyBuilding->y,0);enemySelectTest.selectAt(selectEnemyBuilding->x,selectEnemyBuilding->y);assert(enemySelectTest.selectedBuildingId()==enemySelectId);
 
+  Engine researchFeedbackTest(56,40,100);assert(!researchFeedbackTest.research(Technology::SanctumBlueprint));assert(researchFeedbackTest.banner().find("Citadel Tier II")!=std::string::npos);
+
   Engine placementFeedbackTest(56,40,101);assert(!placementFeedbackTest.place(BuildingKind::ArcheryRange,300,300));assert(placementFeedbackTest.banner().find("Royal Codex")!=std::string::npos);
 
   Engine trainingFeedbackTest(56,40,102);const auto feedbackBarracks=std::find_if(trainingFeedbackTest.buildings().begin(),trainingFeedbackTest.buildings().end(),[](const Building&b){return b.kind==BuildingKind::Barracks&&b.faction==Faction::Player;});assert(feedbackBarracks!=trainingFeedbackTest.buildings().end());assert(!trainingFeedbackTest.queueTraining(feedbackBarracks->id,UnitKind::Swordsman));assert(trainingFeedbackTest.banner().find("Requires Chivalric Order")!=std::string::npos);
