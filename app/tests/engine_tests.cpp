@@ -51,12 +51,12 @@ int main() {
   assert(!game.canPlace(BuildingKind::Cottage, px, py));
   const auto extraBuilder = std::find_if(game.units().begin(), game.units().end(), [](const Unit& u) { return u.kind == UnitKind::Villager && u.order != UnitOrder::Build; });
   assert(extraBuilder != game.units().end());
-  const int extraBuilderId = extraBuilder->id;
+  const int extraBuilderId = extraBuilder->id;const WorkerRole originalBuilderRole=extraBuilder->role;
   game.selectAt(extraBuilder->x, extraBuilder->y);
   game.command(px, py);
   const auto commandedBuilder = std::find_if(game.units().begin(), game.units().end(), [&](const Unit& u) { return u.id == extraBuilderId; });
   const auto newCottage = std::find_if(game.buildings().begin(), game.buildings().end(), [&](const Building& b) { return b.kind == BuildingKind::Cottage && std::abs(b.x-px)<2 && std::abs(b.y-py)<2; });
-  assert(commandedBuilder != game.units().end() && newCottage != game.buildings().end() && commandedBuilder->order == UnitOrder::Build && commandedBuilder->targetId == newCottage->id);
+  assert(commandedBuilder != game.units().end() && newCottage != game.buildings().end() && commandedBuilder->order == UnitOrder::Build && commandedBuilder->targetId == newCottage->id && commandedBuilder->role == originalBuilderRole);
   assert(newCottage->buildProgress == .05 && newCottage->hp == newCottage->maxHp*.25);
   game.selectRectangle(-100, -100, -50, -50, false);
   const auto hero = std::find_if(game.units().begin(), game.units().end(), [](const Unit& u) { return u.kind == UnitKind::Warden; });
@@ -83,7 +83,7 @@ int main() {
   for (int i = 0; i < 140; ++i) game.update(.05);
   assert(game.trainedSoldiers() == 2);
   const auto cottage = std::find_if(game.buildings().begin(), game.buildings().end(), [&](const Building& b) { return b.kind == BuildingKind::Cottage && std::abs(b.x - px) < 2 && std::abs(b.y - py) < 2; });
-  assert(cottage != game.buildings().end() && cottage->buildProgress > .05 && cottage->hp > cottage->maxHp*.25);
+  assert(cottage != game.buildings().end() && cottage->buildProgress > .05 && cottage->hp > cottage->maxHp*.25);for(int i=0;i<400&&cottage->buildProgress<1;++i)game.update(.05);assert(cottage->buildProgress>=1);const auto finishedBuilder=std::find_if(game.units().begin(),game.units().end(),[&](const Unit&u){return u.id==extraBuilderId;});assert(finishedBuilder!=game.units().end()&&finishedBuilder->role==originalBuilderRole);
   Engine bannerSpeedTest(56,40,89);bannerSpeedTest.setArmyStance(ArmyStance::Hold);bannerSpeedTest.toggleSpeed();for(int i=0;i<70;++i)bannerSpeedTest.update(.05);assert(bannerSpeedTest.elapsed()>6.9&&bannerSpeedTest.banner().find("Hold")!=std::string::npos);for(int i=0;i<25;++i)bannerSpeedTest.update(.05);assert(bannerSpeedTest.banner().empty());Engine bannerHitchTest(56,40,105);bannerHitchTest.setArmyStance(ArmyStance::Hold);bannerHitchTest.update(5.0);assert(bannerHitchTest.banner().empty()&&bannerHitchTest.elapsed()<=.05);
 
   game.togglePause();
