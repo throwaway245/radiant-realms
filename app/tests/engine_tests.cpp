@@ -161,6 +161,8 @@ int main() {
   assert(tutorialResumed.load("/tmp/radiant-realms-tutorial.save"));
   assert(tutorialResumed.builtLumberCamp());
 
+  Engine heroTrainingTest(56,40,106);assert(!heroTrainingTest.recruit(UnitKind::Warden));const auto heroKeep=std::find_if(heroTrainingTest.buildings().begin(),heroTrainingTest.buildings().end(),[](const Building&b){return b.kind==BuildingKind::Keep&&b.faction==Faction::Player;});assert(heroKeep!=heroTrainingTest.buildings().end()&&!heroTrainingTest.queueTraining(heroKeep->id,UnitKind::Warden));
+
   Engine workerRoleTest(56, 40, 92);
   int initialMaxUnitId=0;std::vector<int>initialWoodWorkers;for(const auto&u:workerRoleTest.units()){initialMaxUnitId=std::max(initialMaxUnitId,u.id);if(u.kind==UnitKind::Villager&&u.faction==Faction::Player&&u.role==WorkerRole::Wood)initialWoodWorkers.push_back(u.id);}
   assert(workerRoleTest.recruit(UnitKind::Villager));for(int i=0;i<120;++i)workerRoleTest.update(.05);
