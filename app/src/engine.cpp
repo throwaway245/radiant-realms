@@ -430,12 +430,12 @@ bool Engine::findPath(Unit&u,double x,double y){
 }
 void Engine::move(Unit&u,double x,double y,double dt){
   auto blocked=[&](double px,double py){if(!walkable(px,py))return true;for(const auto&b:buildings_){const double hx=b.width*TileSize*.5+7,hy=b.height*TileSize*.5+7;if(std::abs(px-b.x)<hx&&std::abs(py-b.y)<hy)return true;}return false;};
-  double d=dist(u.x,u.y,x,y);if(d<1)return;const double moveSpeed=u.speed*(u.kind==UnitKind::Villager&&u.faction==Faction::Player&&researched(Technology::ForesterAxes)?1.15:1.0);const double step=std::min(moveSpeed*dt,d);double nx=u.x+(x-u.x)/d*step,ny=u.y+(y-u.y)/d*step;
+  double d=dist(u.x,u.y,x,y);if(d<1)return;const double step=std::min(u.speed*dt,d);double nx=u.x+(x-u.x)/d*step,ny=u.y+(y-u.y)/d*step;
   bool clear=true;for(double t=0;t<=1;t+=.15)if(blocked(u.x+(nx-u.x)*t,u.y+(ny-u.y)*t)){clear=false;break;}
   if(clear){u.path.clear();u.pathIndex=0;u.x=nx;u.y=ny;return;}
   if(u.path.empty()||dist(u.pathGoalX,u.pathGoalY,x,y)>TileSize*1.5||u.pathIndex>=u.path.size()){if(!findPath(u,x,y)){if(!blocked(nx,u.y))u.x=nx;else if(!blocked(u.x,ny))u.y=ny;return;}}
   while(u.pathIndex<u.path.size()&&dist(u.x,u.y,u.path[u.pathIndex].first,u.path[u.pathIndex].second)<8)++u.pathIndex;
-  const double tx=u.pathIndex<u.path.size()?u.path[u.pathIndex].first:x,ty=u.pathIndex<u.path.size()?u.path[u.pathIndex].second:y;const double dx=tx-u.x,dy=ty-u.y,pd=std::hypot(dx,dy);if(pd>0){const double ps=std::min(moveSpeed*dt,pd),sx=dx/pd*ps,sy=dy/pd*ps;auto attempt=[&](double ox,double oy){if(blocked(u.x+ox,u.y+oy))return false;u.x+=ox;u.y+=oy;return true;};if(!attempt(sx,sy)&&!attempt(sx,0)&&!attempt(0,sy)){const double px=-dy/pd*ps,py=dx/pd*ps;if(!attempt(px,py)&&!attempt(-px,-py)){u.path.clear();u.pathIndex=0;}}}
+  const double tx=u.pathIndex<u.path.size()?u.path[u.pathIndex].first:x,ty=u.pathIndex<u.path.size()?u.path[u.pathIndex].second:y;const double dx=tx-u.x,dy=ty-u.y,pd=std::hypot(dx,dy);if(pd>0){const double ps=std::min(u.speed*dt,pd),sx=dx/pd*ps,sy=dy/pd*ps;auto attempt=[&](double ox,double oy){if(blocked(u.x+ox,u.y+oy))return false;u.x+=ox;u.y+=oy;return true;};if(!attempt(sx,sy)&&!attempt(sx,0)&&!attempt(0,sy)){const double px=-dy/pd*ps,py=dx/pd*ps;if(!attempt(px,py)&&!attempt(-px,-py)){u.path.clear();u.pathIndex=0;}}}
 }
 
 void Engine::spawnRaid(){
