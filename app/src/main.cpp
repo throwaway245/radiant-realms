@@ -368,9 +368,9 @@ int main() {
           ui.dragging=false;ui.worldAt(e.xbutton.x,e.xbutton.y);
           if(ui.selectDragging){
             const bool box=std::abs(e.xbutton.x-ui.selectStartX)>7||std::abs(e.xbutton.y-ui.selectStartY)>7;
-            const bool inWorld=e.xbutton.y>HeaderH+24&&e.xbutton.y<ViewH-FooterH&&!ui.onMinimap(e.xbutton.x,e.xbutton.y);
-            if((ui.moveMode||ui.attackMode)&&inWorld&&!ui.placing&&!ui.flareMode&&!ui.techMenu&&!ui.campaignMenu&&!ui.helpMenu&&!ui.game.relicChoicePending()){ui.worldAt(e.xbutton.x,e.xbutton.y);ui.game.command(ui.mouseWX,ui.mouseWY,ui.attackMode,ui.moveMode);ui.attackMode=ui.moveMode=false;}
-            else if(box&&inWorld&&!ui.placing&&!ui.flareMode&&!ui.techMenu&&!ui.campaignMenu&&!ui.helpMenu&&!ui.game.relicChoicePending())ui.game.selectRectangle(ui.selectStartWX,ui.selectStartWY,ui.mouseWX,ui.mouseWY,(e.xbutton.state&ShiftMask)!=0);
+            const bool inWorld=e.xbutton.y>HeaderH+24&&e.xbutton.y<ViewH-FooterH&&!ui.onMinimap(e.xbutton.x,e.xbutton.y);const bool startInWorld=ui.selectStartY>HeaderH+24&&ui.selectStartY<ViewH-FooterH&&!ui.onMinimap(ui.selectStartX,ui.selectStartY);
+            if((ui.moveMode||ui.attackMode)&&inWorld&&(!box||startInWorld)&&!ui.placing&&!ui.flareMode&&!ui.techMenu&&!ui.campaignMenu&&!ui.helpMenu&&!ui.game.relicChoicePending()){ui.worldAt(e.xbutton.x,e.xbutton.y);ui.game.command(ui.mouseWX,ui.mouseWY,ui.attackMode,ui.moveMode);ui.attackMode=ui.moveMode=false;}
+            else if(box){if(startInWorld&&inWorld&&!ui.placing&&!ui.flareMode&&!ui.techMenu&&!ui.campaignMenu&&!ui.helpMenu&&!ui.game.relicChoicePending())ui.game.selectRectangle(ui.selectStartWX,ui.selectStartWY,ui.mouseWX,ui.mouseWY,(e.xbutton.state&ShiftMask)!=0);}
             else ui.click(e.xbutton.x,e.xbutton.y,e.xbutton.state);
           }
           ui.selectDragging=false;
