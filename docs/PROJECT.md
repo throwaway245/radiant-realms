@@ -50,3 +50,7 @@ The entire game window, meaning the world/level and the UI, is pixel perfect. Ba
 So zoom in once and then each pixel of the level takes up e.g. 2x2 game pixel, and thus maybe 8x8 screen pixels. Zoom in again and it scales to 3x or maybe 4x scaling.
 
 The game window is designed to be 16x9 aspect ratio. Both taller and wider aspect ratios are allowed and supported by both the 2D camera and the UI but it has to be made sure that a player does not gain any unfair advantage from that during play: e.g. it should not be the case that the player can see more of the world at once due to a different aspect ratio.
+
+# Technical aspects
+
+The final playable game, Radiant Realms, is written in C++ and uses SDL3 and more specifically SDL_GPU.

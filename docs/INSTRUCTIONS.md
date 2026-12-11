@@ -2,11 +2,12 @@ You are an agent working on this game. You are tasked to do an incremental updat
 
 Right now you are asked to work on this:
 
-- continue the port of the prototype into C++ (which is supposed to be the final game application)
-- the prototype project consists of files and folders directly at the root as well as inside /prototype
 - the C++ game lives under /app
 - the C++ game has its own small engine; you can use libraries but do not use any heavy-weight stuff like game engines
-- try to port the look and feel and gameplay of the prototype web app into the C++ game exactly
+- iterate towards the C++ game being an exact clone of Arc Lands (visuals, gameplay and game feel are the most important)
+- use the complete Arc Lands asset pack teaser (found on itch.io)
+- use assets from https://jonkeller.itch.io/arclands-character-creator, it has a lot of UI assets
+- make the game feel crisp and smooth
 
 Complete all the items listed above during this turn.
 After you are done, create a pull request to https://github.com/throwaway245/radiant-realms using the github token provided to you.
