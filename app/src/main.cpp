@@ -61,14 +61,24 @@ struct Frontend {
   void resizeView(int width,int height){const double oldZoom=viewZoom(),centerX=camX+ViewW/(2*oldZoom),centerY=camY+ViewH/(2*oldZoom);ViewW=std::max(DesignW,width);ViewH=std::max(DesignH,height);const double z=viewZoom();camX=centerX-ViewW/(2*z);camY=centerY-ViewH/(2*z);clampCamera();}
   void centerOnKeep(){for(const auto&b:game.buildings())if(b.id==game.keepId()){const double z=viewZoom();camX=b.x-ViewW*.5/z;camY=b.y-ViewH*.52/z;clampCamera();return;}}
   void worldAt(int x,int y){const double z=viewZoom();mouseWX=camX+x/z;mouseWY=camY+y/z;}
+  std::uint32_t terrainHash(std::uint32_t x,std::uint32_t y)const{std::uint32_t h=(x+373u)*0x1f123bb5u^((y+419u)*0x5f356495u);h=(h^(h>>15))*0x85ebca6bu;return h^(h>>13);}
+  void drawTerrainDetails(Terrain terrain,int tx,int ty,int sx,int sy,int sz,double z,bool inSight){
+    if(terrain==Terrain::Water||terrain==Terrain::Void)return;
+    const char*light="#779452";const char*dark="#577345";
+    switch(terrain){case Terrain::Grass:light=inSight?"#789451":"#494852";dark=inSight?"#587648":"#393a43";break;case Terrain::Meadow:light=inSight?"#a1b466":"#55545e";dark=inSight?"#6e8d4e":"#44444d";break;case Terrain::Dirt:light=inSight?"#ad8859":"#4b484e";dark=inSight?"#806744":"#3c3b43";break;case Terrain::Cobble:light=inSight?"#969181":"#46454d";dark=inSight?"#625f57":"#393840";break;case Terrain::Hill:light=inSight?"#a0ad5c":"#55545d";dark=inSight?"#627447":"#414149";break;case Terrain::Cliff:light=inSight?"#887562":"#3e3c42";dark=inSight?"#534d47":"#34333a";break;case Terrain::Ramp:light=inSight?"#c4ae6e":"#53515a";dark=inSight?"#8d8056":"#424149";break;case Terrain::Sand:light=inSight?"#c4aa72":"#58565e";dark=inSight?"#a5895a":"#49484f";break;case Terrain::Corrupted:light=inSight?"#67566a":"#34313b";dark=inSight?"#433848":"#2b2932";break;default:break;}
+    const int pixel=std::max(1,static_cast<int>(std::round(z))),span=std::max(1,sz-6*pixel);
+    for(std::uint32_t i=0;i<2;++i){const auto h=terrainHash(static_cast<std::uint32_t>(tx*7)+i,static_cast<std::uint32_t>(ty*11)+i*3);const int px=sx+2*pixel+static_cast<int>(h%static_cast<std::uint32_t>(span)),py=sy+2*pixel+static_cast<int>((h>>9)%static_cast<std::uint32_t>(span));rect(px,py,static_cast<int>((1+h%2)*pixel),pixel,(h&4)?light:dark);}
+    if(terrain==Terrain::Cobble){const int seam=sy+static_cast<int>((terrainHash(tx,ty)>>5)%static_cast<std::uint32_t>(std::max(1,sz/2)));line(sx+2*pixel,seam,sx+sz-2*pixel,seam,inSight?"#625f57":"#393840");}
+  }
   void drawWorld(){
+
     const double z=viewZoom();rect(0,0,ViewW,ViewH,"#10151b");
     const int left=clampi(static_cast<int>(camX/TileSize)-1,0,game.width()-1),top=clampi(static_cast<int>(camY/TileSize)-1,0,game.height()-1);
     const int right=clampi(static_cast<int>((camX+ViewW/z)/TileSize)+2,0,game.width()),bottom=clampi(static_cast<int>((camY+ViewH/z)/TileSize)+2,0,game.height());
     for(int ty=top;ty<bottom;++ty)for(int tx=left;tx<right;++tx){const auto&t=game.tile(tx,ty);const int sx=static_cast<int>((tx*TileSize-camX)*z),sy=static_cast<int>((ty*TileSize-camY)*z),sz=std::max(1,static_cast<int>(TileSize*z+1));
       if(!t.seen||t.terrain==Terrain::Void){rect(sx,sy,sz,sz,"#080a10");continue;}const char*c="#66844c";
       switch(t.terrain){case Terrain::Grass:c="#66844c";break;case Terrain::Meadow:c="#829b55";break;case Terrain::Dirt:c="#98764d";break;case Terrain::Cobble:c="#77736c";break;case Terrain::Water:c=game.winter()?"#a5c0c5":"#365d71";break;case Terrain::Hill:c="#85914e";break;case Terrain::Cliff:c="#71614e";break;case Terrain::Ramp:c="#a99a61";break;case Terrain::Sand:c="#b69b66";break;case Terrain::Corrupted:c="#4e455d";break;case Terrain::Void:c="#080a10";break;}
-      if(!t.visible)c=fogTerrainShade(t.terrain);rect(sx,sy,sz,sz,c);
+      if(!t.visible)c=fogTerrainShade(t.terrain);rect(sx,sy,sz,sz,c);drawTerrainDetails(t.terrain,tx,ty,sx,sy,sz,z,t.visible);
       if(t.visible&&t.terrain==Terrain::Hill)rect(sx+sz/5,sy+sz/5,sz*3/5,sz*3/5,"#9aa55a","#384535");
       if(t.visible&&t.terrain==Terrain::Ramp)rect(sx+sz/4,sy+sz/4,sz/2,sz/2,"#c9b771","#625b42");
       if(t.visible&&t.terrain==Terrain::Water&&game.winter()){
