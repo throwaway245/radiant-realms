@@ -7,7 +7,7 @@ Right now you are asked to work on this:
 - the C++ game lives under /app
 - the C++ game should have its own small engine; you can use libraries but do not use any heavy-weight stuff like game engines
 - you do not have to port the prototype 1 to 1, instead try to improve the project according to PROJECT.md
-- use all the assets of the prototype web app!
+- use all the assets of the prototype web app (but make sure that the C++ game is self contained in /app)!
 
 Complete all the items listed above during this turn.
 After you are done, create a pull request to https://github.com/throwaway245/radiant-realms using the github token provided to you.
