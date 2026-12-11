@@ -1,4 +1,5 @@
 #include "radiant/engine.hpp"
+#include "radiant/user_paths.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -53,7 +54,7 @@ struct Frontend {
   BuildingKind placement{BuildingKind::LumberCamp}; WorkerRole selectedRole{WorkerRole::Wood};
   int lastX{},lastY{},selectStartX{},selectStartY{};double selectStartWX{},selectStartWY{};std::string savePath;std::unordered_map<std::string,unsigned long> colors;std::chrono::steady_clock::time_point lastUnitClick{};UnitKind lastUnitKind{UnitKind::Villager};bool hasLastUnitClick{};
   explicit Frontend(Display*d,int s,Window w,GC g):display(d),window(w),gc(g),screen(s),game(0,0,245){
-    const char*home=std::getenv("HOME");savePath=home?std::string(home)+"/.radiant-realms-save":"radiant-realms.save";
+    const auto path=saveFilePath();ensureParentDirectory(path);savePath=path.string();
 #ifdef RR_HAS_PNG_RENDER
     const auto*visualFormat=XRenderFindVisualFormat(display,DefaultVisual(display,screen));if(visualFormat)windowPicture=XRenderCreatePicture(display,window,const_cast<XRenderPictFormat*>(visualFormat),0,nullptr);argbFormat=XRenderFindStandardFormat(display,PictStandardARGB32);XRenderColor ghostAlpha{65535,65535,65535,51000};artGhostMask=XRenderCreateSolidFill(display,&ghostAlpha);loadArt("fir_tree.png","fir_tree",false);loadArt("fir_tree.png","fir_tree_dim",true);loadArt("oak_tree.png","oak_tree",false);loadArt("oak_tree.png","oak_tree_dim",true);loadArt("stone_big.png","stone_big",false);loadArt("stone_big.png","stone_big_dim",true);loadArt("stone_small.png","stone_small",false);loadArt("stone_small.png","stone_small_dim",true);loadArt("hovel.png","cottage",false,0,0,0,0,true);loadArt("wagon.png","wagon",false);loadArt("crate.png","crate",false);loadArt("jar.png","jar",false);loadArt("mushroom.png","mushroom",false);for(int frame=0;frame<11;++frame){loadArt("citizen_idle.png",("worker_idle_"+std::to_string(frame)).c_str(),false,frame*19,0,19,27);loadArt("citizen_idle_2.png",("worker_alt_idle_"+std::to_string(frame)).c_str(),false,frame*19,0,19,27);}for(int frame=0;frame<8;++frame){loadArt("citizen_walk.png",("worker_walk_"+std::to_string(frame)).c_str(),false,frame*32,0,32,30);loadArt("citizen_walk_2.png",("worker_alt_walk_"+std::to_string(frame)).c_str(),false,frame*32,0,32,30);loadArt("spearknight_walk.png",("knight_walk_"+std::to_string(frame)).c_str(),false,frame*48,0,48,33);}for(int frame=0;frame<12;++frame)loadArt("spearknight_idle.png",("knight_idle_"+std::to_string(frame)).c_str(),false,frame*46,0,46,32);
 #endif
