@@ -41,7 +41,7 @@ int clampi(int x,int lo,int hi){return std::max(lo,std::min(hi,x));}
 struct Frontend {
 #ifdef RR_HAS_SDL
   struct ArtImage{RRPixmap pixmap{};int width{},height{};std::unordered_map<std::string,RRPicture> scaled;};
-  std::unordered_map<std::string,ArtImage> artImages;RRPicture windowPicture{},artGhostMask{};RRRenderFormat* argbFormat{};
+  std::unordered_map<std::string,ArtImage> artImages;RRPicture windowPicture{},artGhostMask{};RRRenderFormat* argbFormat{};SDL_Texture* minimapTerrain{};std::chrono::steady_clock::time_point minimapUpdated{};
 #endif
   RRDisplay* display{}; RRWindow window{}; RRGC gc{}; int screen{}; Engine game;
   double camX{},camY{},zoom{1},mouseWX{},mouseWY{};
@@ -53,12 +53,13 @@ struct Frontend {
     const auto path=saveFilePath();ensureParentDirectory(path);savePath=path.string();
 #ifdef RR_HAS_SDL
     const auto*visualFormat=rrRenderFindVisualFormat(display,rrDefaultVisual(display,screen));if(visualFormat)windowPicture=rrRenderCreatePicture(display,window,const_cast<RRRenderFormat*>(visualFormat),0,nullptr);argbFormat=rrRenderFindStandardFormat(display,PictStandardARGB32);RRRenderColor ghostAlpha{65535,65535,65535,51000};artGhostMask=rrRenderCreateSolidFill(display,&ghostAlpha);for(int tile=0;tile<15;++tile)loadArt("arclands/Tiles/basic_nature.png",("ground_"+std::to_string(tile)).c_str(),false,tile*16,0,16,16);loadArt("arclands/Tiles/basic_nature.png","cliff_face",false,0,80,16,16);loadArt("arclands/Tiles/basic_nature.png","cliff_top",false,0,80,48,16);loadArt("fir_tree.png","fir_tree",false);loadArt("fir_tree.png","fir_tree_dim",true);loadArt("oak_tree.png","oak_tree",false);loadArt("oak_tree.png","oak_tree_dim",true);loadArt("stone_big.png","stone_big",false);loadArt("stone_big.png","stone_big_dim",true);loadArt("stone_small.png","stone_small",false);loadArt("stone_small.png","stone_small_dim",true);loadArt("hovel.png","cottage",false,0,0,0,0,true);loadArt("wagon.png","wagon",false);loadArt("crate.png","crate",false);loadArt("jar.png","jar",false);loadArt("mushroom.png","mushroom",false);for(int frame=0;frame<11;++frame){loadArt("citizen_idle.png",("worker_idle_"+std::to_string(frame)).c_str(),false,frame*19,0,19,27);loadArt("citizen_idle_2.png",("worker_alt_idle_"+std::to_string(frame)).c_str(),false,frame*19,0,19,27);}for(int frame=0;frame<8;++frame){loadArt("citizen_walk.png",("worker_walk_"+std::to_string(frame)).c_str(),false,frame*32,0,32,30);loadArt("citizen_walk_2.png",("worker_alt_walk_"+std::to_string(frame)).c_str(),false,frame*32,0,32,30);loadArt("spearknight_walk.png",("knight_walk_"+std::to_string(frame)).c_str(),false,frame*48,0,48,33);}for(int frame=0;frame<12;++frame)loadArt("spearknight_idle.png",("knight_idle_"+std::to_string(frame)).c_str(),false,frame*46,0,46,32);
+    minimapTerrain=SDL_CreateTexture(display->renderer,SDL_PIXELFORMAT_ARGB8888,SDL_TEXTUREACCESS_STATIC,128,128);if(minimapTerrain)SDL_SetTextureBlendMode(minimapTerrain,SDL_BLENDMODE_NONE);
 #endif
     if(!game.load(savePath))game.startRealm(1);centerOnKeep();
   }
   ~Frontend(){
 #ifdef RR_HAS_SDL
-    for(auto&entry:artImages){for(const auto&scaled:entry.second.scaled)rrRenderFreePicture(display,scaled.second);if(entry.second.pixmap)rrFreePixmap(display,entry.second.pixmap);}if(windowPicture)rrRenderFreePicture(display,windowPicture);if(artGhostMask)rrRenderFreePicture(display,artGhostMask);
+    for(auto&entry:artImages){for(const auto&scaled:entry.second.scaled)rrRenderFreePicture(display,scaled.second);if(entry.second.pixmap)rrFreePixmap(display,entry.second.pixmap);}if(windowPicture)rrRenderFreePicture(display,windowPicture);if(artGhostMask)rrRenderFreePicture(display,artGhostMask);if(minimapTerrain)SDL_DestroyTexture(minimapTerrain);
 #endif
   }
 #ifdef RR_HAS_SDL
@@ -281,7 +282,11 @@ struct Frontend {
   void drawMap(){
     const int mw=128,mh=128,mx=ViewW-mw-16,my=HeaderH+16;
     rect(mx-4,my-4,mw+8,mh+8,"#181a21","#b8a277");
-    for(int ty=0;ty<game.height();++ty)for(int tx=0;tx<game.width();++tx){const auto&t=game.tile(tx,ty);if(!t.seen)continue;const int x0=tx*mw/game.width(),x1=std::max(x0+1,(tx+1)*mw/game.width()),y0=ty*mh/game.height(),y1=std::max(y0+1,(ty+1)*mh/game.height());const char*shade="#66844c";switch(t.terrain){case Terrain::Grass:shade="#66844c";break;case Terrain::Meadow:shade="#829b55";break;case Terrain::Dirt:shade="#98764d";break;case Terrain::Cobble:shade="#77736c";break;case Terrain::Water:shade=game.winter()?"#a5c0c5":"#365d71";break;case Terrain::Hill:shade="#85914e";break;case Terrain::Cliff:shade="#71614e";break;case Terrain::Ramp:shade="#a99a61";break;case Terrain::Sand:shade="#b69b66";break;case Terrain::Corrupted:shade="#4e455d";break;case Terrain::Void:shade="#080a10";break;}if(!t.visible)shade=fogTerrainShade(t.terrain);rect(mx+x0,my+y0,x1-x0,y1-y0,shade);}
+#ifdef RR_HAS_SDL
+    const auto now=std::chrono::steady_clock::now();if(minimapTerrain&&(minimapUpdated.time_since_epoch().count()==0||now-minimapUpdated>std::chrono::milliseconds(250))){std::array<std::uint32_t,128*128> pixels{};for(int py=0;py<mh;++py)for(int px=0;px<mw;++px){const int tx=std::min(game.width()-1,px*game.width()/mw),ty=std::min(game.height()-1,py*game.height()/mh);const auto&t=game.tile(tx,ty);const char*shade="#080a10";if(t.seen){switch(t.terrain){case Terrain::Grass:shade="#66844c";break;case Terrain::Meadow:shade="#829b55";break;case Terrain::Dirt:shade="#98764d";break;case Terrain::Cobble:shade="#77736c";break;case Terrain::Water:shade=game.winter()?"#a5c0c5":"#365d71";break;case Terrain::Hill:shade="#85914e";break;case Terrain::Cliff:shade="#71614e";break;case Terrain::Ramp:shade="#a99a61";break;case Terrain::Sand:shade="#b69b66";break;case Terrain::Corrupted:shade="#4e455d";break;case Terrain::Void:break;}if(!t.visible)shade=fogTerrainShade(t.terrain);}pixels[py*mw+px]=0xff000000u|static_cast<std::uint32_t>(color(shade));}SDL_UpdateTexture(minimapTerrain,nullptr,pixels.data(),mw*sizeof(std::uint32_t));minimapUpdated=now;}if(minimapTerrain){SDL_Rect dst{mx,my,mw,mh};SDL_RenderCopy(display->renderer,minimapTerrain,nullptr,&dst);}
+#else
+    for(int ty=0;ty<game.height();++ty)for(int tx=0;tx<game.width();++tx){const auto&t=game.tile(tx,ty);if(!t.seen)continue;const int x0=tx*mw/game.width(),x1=std::max(x0+1,(tx+1)*mw/game.width()),y0=ty*mh/game.height(),y1=std::max(y0+1,(ty+1)*mh/game.height());rect(mx+x0,my+y0,x1-x0,y1-y0,"#66844c");}
+#endif
     for(const auto&n:game.nodes())if(n.amount>0&&(n.kind==NodeKind::Stone||n.kind==NodeKind::Gold)&&game.tile(static_cast<int>(n.x/TileSize),static_cast<int>(n.y/TileSize)).seen){const int x=mx+static_cast<int>(n.x/(game.width()*TileSize)*mw),y=my+static_cast<int>(n.y/(game.height()*TileSize)*mh);rect(x-1,y-1,3,3,n.kind==NodeKind::Gold?"#f1c953":"#c1c8c4");}
     for(const auto&b:game.buildings()){if(b.faction==Faction::Enemy&&!visible(b))continue;const int x=mx+static_cast<int>(b.x/(game.width()*TileSize)*mw),y=my+static_cast<int>(b.y/(game.height()*TileSize)*mh),w=std::max(3,b.width*mw/game.width()),h=std::max(3,b.height*mh/game.height());rect(x-w/2,y-h/2,w,h,b.faction==Faction::Player?"#edd192":"#d67b70");}
     for(const auto&u:game.units()){const auto&t=game.tile(static_cast<int>(u.x/TileSize),static_cast<int>(u.y/TileSize));if(u.faction==Faction::Enemy&&!t.visible)continue;const int x=mx+static_cast<int>(u.x/(game.width()*TileSize)*mw),y=my+static_cast<int>(u.y/(game.height()*TileSize)*mh);rect(x-1,y-1,3,3,u.faction==Faction::Player?"#f2d16f":"#ff4655");}
@@ -362,6 +367,7 @@ int main(int argc,char**argv) {
   Frontend ui(display,screen,window,gc);bool running=true;
   auto previous=std::chrono::steady_clock::now(),lastSave=previous;
   while(running){
+    const auto frameStart=std::chrono::steady_clock::now();
     while(rrPollEvents(display)){
       RRUiEvent e;rrNextEvent(display,&e);
       if(e.type==ClientMessage&&static_cast<RRAtom>(e.xclient.data.l[0])==wmDelete)running=false;
@@ -401,7 +407,7 @@ int main(int argc,char**argv) {
     ui.clampCamera();
     ui.game.update(std::min(dt,.05));
     if(std::chrono::duration<double>(now-lastSave).count()>8){ui.game.save(ui.savePath);lastSave=now;}
-    ui.render();std::this_thread::sleep_for(std::chrono::milliseconds(16));
+    ui.render();const auto frameElapsed=std::chrono::steady_clock::now()-frameStart;const auto targetFrame=std::chrono::milliseconds(16);if(frameElapsed<targetFrame)std::this_thread::sleep_for(targetFrame-frameElapsed);
   }
   ui.game.save(ui.savePath);rrFreeGC(display,gc);rrDestroyWindow(display,window);rrCloseDisplay(display);return 0;
 }
