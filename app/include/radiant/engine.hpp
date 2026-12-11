@@ -134,7 +134,7 @@ class Engine {
   std::vector<Building> buildings_;
   std::vector<Projectile> projectiles_;
   Resources resources_;
-  double elapsed_{}, seasonTimer_{180.0}, weatherTimer_{32.0}, raidTimer_{45.0}, passiveTimer_{}, bannerTimer_{};
+  double elapsed_{}, seasonTimer_{180.0}, weatherTimer_{32.0}, raidTimer_{45.0}, passiveTimer_{}, bannerTimer_{}, fogTimer_{};
   int wave_{}, kills_{}, campsRazed_{}, trainedSoldiers_{};
   bool builtLumberCamp_{};
   Weather weather_{Weather::Clear};
