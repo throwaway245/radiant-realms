@@ -49,6 +49,7 @@ int main() {
   assert(found);
   const int beforeWood = game.resources().wood;
   assert(game.place(BuildingKind::Cottage, px, py));
+  assert(game.selectedBuildingId()==game.buildings().back().id);
   assert(game.resources().wood == beforeWood - 65);
   assert(!game.canPlace(BuildingKind::Cottage, px, py));
   const auto extraBuilder = std::find_if(game.units().begin(), game.units().end(), [](const Unit& u) { return u.kind == UnitKind::Villager && u.order != UnitOrder::Build; });
