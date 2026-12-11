@@ -225,6 +225,8 @@ int main() {
 
   Engine enemySelectTest(56,40,108);const auto selectEnemyBuilding=std::find_if(enemySelectTest.buildings().begin(),enemySelectTest.buildings().end(),[](const Building&b){return b.faction==Faction::Enemy;});assert(selectEnemyBuilding!=enemySelectTest.buildings().end());const int enemySelectId=selectEnemyBuilding->id;enemySelectTest.selectAt(selectEnemyBuilding->x,selectEnemyBuilding->y);assert(enemySelectTest.selectedBuildingId()!=enemySelectId);enemySelectTest.reveal(selectEnemyBuilding->x,selectEnemyBuilding->y,0);enemySelectTest.selectAt(selectEnemyBuilding->x,selectEnemyBuilding->y);assert(enemySelectTest.selectedBuildingId()==enemySelectId);
 
+  Engine sameKindSelectionTest(56,40,106);const auto sameKindUnit=std::find_if(sameKindSelectionTest.units().begin(),sameKindSelectionTest.units().end(),[](const Unit&u){return u.faction==Faction::Player&&u.kind==UnitKind::Spearman;});assert(sameKindUnit!=sameKindSelectionTest.units().end());sameKindSelectionTest.selectAt(sameKindUnit->x,sameKindUnit->y,false,true);assert(sameKindSelectionTest.selectedCount()==2);
+
   Engine additiveSelectionTest(56,40,107);additiveSelectionTest.selectArmy();assert(additiveSelectionTest.selectedCount()>0);additiveSelectionTest.selectAt(-500,-500,true);assert(additiveSelectionTest.selectedCount()==0);
 
   Engine affordabilityTest(56,40,108);assert(affordabilityTest.canAfford(BuildingKind::Cottage));assert(!affordabilityTest.canAfford(BuildingKind::Keep));

@@ -63,7 +63,7 @@ class Engine {
   bool solarFlare(double x, double y);
   void callWaveEarly();
   void chooseRelic(Relic relic);
-  void selectAt(double x, double y, bool add = false);
+  void selectAt(double x, double y, bool add = false, bool selectSameKind = false);
   void selectRectangle(double x1, double y1, double x2, double y2, bool add = false);
   void command(double x, double y, bool attack = false, bool forceMove = false);
   bool canSetRallyPoint(int buildingId) const;
