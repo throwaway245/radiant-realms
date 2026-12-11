@@ -9,20 +9,22 @@
 #include <initializer_list>
 #include <string>
 #include <thread>
+#include <unordered_map>
 #ifdef RR_HAS_X11
 #include <X11/Xlib.h>
 #include <X11/Xutil.h>
 #include <X11/keysym.h>
-#include <unordered_map>
 #ifdef RR_HAS_PNG_RENDER
 #include <png.h>
 #include <X11/extensions/Xrender.h>
 #endif
+#elif defined(RR_HAS_WIN32)
+#include "radiant/win32_x11_compat.hpp"
 #endif
 
 using namespace radiant;
 
-#ifndef RR_HAS_X11
+#if !defined(RR_HAS_X11) && !defined(RR_HAS_WIN32)
 int main() {
   Engine game;
   std::cout << "Radiant Realms - C++ campaign engine (headless build)\n"
@@ -313,7 +315,7 @@ struct Frontend {
   void drawHelp(){overlayCard("FRONTIER FIELD GUIDE","Controls and strategy");const char*rows[]={"WASD / arrows     Pan camera; wheel zooms around the pointer.","Left-click           Select units, place buildings, or cast the Flare.","Right-click          Move selected troops; click enemies to engage.","1-0                   Select building placement; Escape cancels.","V / R / K / E       Train villagers, spearmen, knights, archers.","M / P                 Train Sunweavers and Prism Paladins.","F / Z / X / Q         Army select / move / attack / Solar Flare.","T / U / C / J       Research / upgrade / campaign / guide.","Space                  Pause. F1-F5 assign worker resource roles.","Explore outward: fog hides enemy camps until your scouts approach.","Villagers gather finite nearby deposits and return to settlement.","Winter freezes lakes; rain and snow reduce vision."};int y=ViewH/2-155;for(auto row:rows){text(ViewW/2-222,y,row,"#ded6c5");y+=27;}text(ViewW/2-220,ViewH/2+188,"Press Escape or J to close.","#e7c978");}
   void drawRelicMenu(){overlayCard("CHOOSE A RELIC","Choose one permanent boon for this realm");const auto&choices=game.relicChoices();for(size_t i=0;i<choices.size();++i){const int y=ViewH/2-153+static_cast<int>(i)*84;text(ViewW/2-220,y,"["+std::to_string(i+1)+"]  "+relicName(choices[i]),"#f0d48a");text(ViewW/2-185,y+24,relicDescription(choices[i]),"#d5d0c5");}text(ViewW/2-220,ViewH/2+181,"Choice pauses the realm until selected.","#aaa79d");}
   std::string relicDescription(Relic r)const{switch(r){case Relic::VanguardBanner:return "Spearmen and Knights deal +5 damage.";case Relic::SunfeatherQuiver:return "Archers, Mages and towers attack faster.";case Relic::GoldenHarvest:return "Villagers carry more from each resource node.";case Relic::Hearthstone:return "+8 population capacity.";case Relic::LionheartCrest:return "Melee troops regenerate health over time.";case Relic::ArclandsConduit:return "Solar Flare recharges faster.";case Relic::RadiantPrism:return "Your troops and towers deal bonus damage.";}return "";}
-  void render(){drawWorld();drawHud();XFlush(display);}
+  void render(){rect(0,0,ViewW,ViewH,"#080a10");drawWorld();drawHud();XFlush(display);}
   void zoomAt(int x,int y,double factor){const double oldZoom=viewZoom(),wx=camX+x/oldZoom,wy=camY+y/oldZoom;const int step=factor>1?1:-1;zoom=std::clamp(std::round(zoom)+step,1.0,4.0);const double newZoom=viewZoom();camX=wx-x/newZoom;camY=wy-y/newZoom;clampCamera();}
   void useTech(int n){if(n<0||n>=9)return;if(game.research(TechList[n]))techMenu=false;}
   void togglePlacement(BuildingKind kind){if(!game.isBuildingUnlocked(kind)){techMenu=true;placing=flareMode=attackMode=moveMode=rallyMode=false;return;}if(placing&&placement==kind)placing=false;else{placement=kind;placing=true;}game.clearSelection();flareMode=attackMode=moveMode=rallyMode=false;}
@@ -341,9 +343,10 @@ struct Frontend {
 
 int main() {
   Display* display=XOpenDisplay(nullptr);
-  if(!display){std::cerr<<"Could not open X display. Install X11 or use a headless build.\n";return 1;}
+  if(!display){std::cerr<<"Could not initialize the game display.\n";return 1;}
   const int screen=DefaultScreen(display);
   Window window=XCreateSimpleWindow(display,RootWindow(display,screen),40,40,ViewW,ViewH,1,BlackPixel(display,screen),BlackPixel(display,screen));
+  if(!window){std::cerr<<"Could not create the game window.\n";XCloseDisplay(display);return 1;}
   XStoreName(display,window,"Radiant Realms - Frontier Campaign");
   XSelectInput(display,window,ExposureMask|KeyPressMask|KeyReleaseMask|ButtonPressMask|ButtonReleaseMask|PointerMotionMask|StructureNotifyMask);
   Atom wmDelete=XInternAtom(display,"WM_DELETE_WINDOW",False);XSetWMProtocols(display,window,&wmDelete,1);
