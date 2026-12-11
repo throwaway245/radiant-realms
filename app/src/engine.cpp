@@ -261,7 +261,8 @@ bool Engine::canPlace(BuildingKind k,double x,double y)const{
   for(const auto&n:nodes_)if(n.amount>0){const double dx=std::max({left-n.x,0.0,n.x-right}),dy=std::max({top-n.y,0.0,n.y-bottom});if(std::hypot(dx,dy)<17)return false;}
   return true;
 }
-bool Engine::place(BuildingKind k,double x,double y){if(!canPlace(k,x,y))return false;const auto s=spec(k);if(resources_.wood<s.cost.wood||resources_.stone<s.cost.stone||resources_.food<s.cost.food||resources_.gold<s.cost.gold)return false;resources_.wood-=s.cost.wood;resources_.stone-=s.cost.stone;resources_.food-=s.cost.food;resources_.gold-=s.cost.gold;addBuilding(k,Faction::Player,x,y,0);
+bool Engine::canAfford(BuildingKind k)const{const auto s=spec(k);return resources_.wood>=s.cost.wood&&resources_.stone>=s.cost.stone&&resources_.food>=s.cost.food&&resources_.gold>=s.cost.gold;}
+bool Engine::place(BuildingKind k,double x,double y){if(!canPlace(k,x,y)||!canAfford(k))return false;const auto s=spec(k);resources_.wood-=s.cost.wood;resources_.stone-=s.cost.stone;resources_.food-=s.cost.food;resources_.gold-=s.cost.gold;addBuilding(k,Faction::Player,x,y,0);
   // Send the nearest available villager to start the new structure.
   Unit* worker=nullptr;double best=1e9;for(auto& u:units_)if(u.kind==UnitKind::Villager&&u.faction==Faction::Player&&u.order!=UnitOrder::Build){double d=dist(x,y,u.x,u.y);if(d<best){best=d;worker=&u;}}
   if(worker){worker->gatherTargetSet=false;worker->attackMove=false;worker->order=UnitOrder::Build;worker->targetId=buildings_.back().id;worker->targetX=x;worker->targetY=y;}

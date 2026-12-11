@@ -73,7 +73,7 @@ struct Frontend {
       if(t.visible&&t.terrain!=Terrain::Water&&(tx*7+ty*3)%6==0)rect(sx+sz/2,sy+sz/2,2,2,"#b2ac69");
     }
     drawWeather();drawNodes();drawBuildings();drawUnits();drawProjectiles();
-    if(placing){const auto footprint=specFootprint(placement);const int w=std::max(10,static_cast<int>(footprint.first*TileSize*z*.72)),h=std::max(10,static_cast<int>(footprint.second*TileSize*z*.62)),x=static_cast<int>((mouseWX-camX)*z),y=static_cast<int>((mouseWY-camY)*z);const bool valid=game.canPlace(placement,mouseWX,mouseWY);rect(x-w/2,y-h/2,w,h,valid?"#607d48":"#8f4d4d",valid?"#d0df8e":"#e7a09a");}
+    if(placing){const auto footprint=specFootprint(placement);const int w=std::max(10,static_cast<int>(footprint.first*TileSize*z*.72)),h=std::max(10,static_cast<int>(footprint.second*TileSize*z*.62)),x=static_cast<int>((mouseWX-camX)*z),y=static_cast<int>((mouseWY-camY)*z);const bool valid=game.canPlace(placement,mouseWX,mouseWY)&&game.canAfford(placement);rect(x-w/2,y-h/2,w,h,valid?"#607d48":"#8f4d4d",valid?"#d0df8e":"#e7a09a");}
     if(flareMode){const int x=static_cast<int>((mouseWX-camX)*z),y=static_cast<int>((mouseWY-camY)*z);XSetForeground(display,gc,color("#ffe17a"));XDrawArc(display,window,gc,x-static_cast<int>(118*z),y-static_cast<int>(118*z),static_cast<unsigned>(236*z),static_cast<unsigned>(236*z),0,360*64);}
     if(selectDragging){const int x=std::min(selectStartX,static_cast<int>((mouseWX-camX)*z)),y=std::min(selectStartY,static_cast<int>((mouseWY-camY)*z));const int w=std::abs(selectStartX-static_cast<int>((mouseWX-camX)*z)),h=std::abs(selectStartY-static_cast<int>((mouseWY-camY)*z));XSetForeground(display,gc,color("#f0d17b"));XDrawRectangle(display,window,gc,x,y,w,h);}
   }

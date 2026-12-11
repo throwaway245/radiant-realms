@@ -118,6 +118,7 @@ class Engine {
   const std::vector<Relic>& relics() const { return relics_; }
   const std::string& banner() const { return banner_; }
   bool canPlace(BuildingKind kind, double x, double y) const;
+  bool canAfford(BuildingKind kind) const;
   bool walkable(double x, double y) const;
   void reveal(double x, double y, int radius);
 

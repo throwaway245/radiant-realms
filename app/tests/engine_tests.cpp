@@ -225,6 +225,8 @@ int main() {
 
   Engine enemySelectTest(56,40,108);const auto selectEnemyBuilding=std::find_if(enemySelectTest.buildings().begin(),enemySelectTest.buildings().end(),[](const Building&b){return b.faction==Faction::Enemy;});assert(selectEnemyBuilding!=enemySelectTest.buildings().end());const int enemySelectId=selectEnemyBuilding->id;enemySelectTest.selectAt(selectEnemyBuilding->x,selectEnemyBuilding->y);assert(enemySelectTest.selectedBuildingId()!=enemySelectId);enemySelectTest.reveal(selectEnemyBuilding->x,selectEnemyBuilding->y,0);enemySelectTest.selectAt(selectEnemyBuilding->x,selectEnemyBuilding->y);assert(enemySelectTest.selectedBuildingId()==enemySelectId);
 
+  Engine affordabilityTest(56,40,108);assert(affordabilityTest.canAfford(BuildingKind::Cottage));assert(!affordabilityTest.canAfford(BuildingKind::Keep));
+
   Engine nodeSelectTest(56,40,109);const Node&selectNode=nodeSelectTest.nodes().front();nodeSelectTest.reveal(selectNode.x,selectNode.y,0);nodeSelectTest.selectAt(selectNode.x,selectNode.y);assert(nodeSelectTest.selectedNode()!=nullptr&&nodeSelectTest.selectedNode()->x==selectNode.x);nodeSelectTest.selectAt(-500,-500);assert(nodeSelectTest.selectedNode()==nullptr);
 
   Engine commandTest(56, 40, 96);
