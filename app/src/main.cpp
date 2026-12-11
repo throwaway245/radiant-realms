@@ -156,7 +156,7 @@ struct Frontend {
     if(campaignMenu){if(k>=XK_1&&k<=XK_3){const int id=static_cast<int>(k-XK_0);if(id<=game.unlockedRealm()){game.startRealm(id);campaignMenu=false;centerOnKeep();}}else if(k==XK_Escape||k==XK_c)campaignMenu=false;return;}
     if(helpMenu){if(k==XK_Escape||k==XK_j||k==XK_question)helpMenu=false;return;}
     if(game.won()||game.defeated()){if(k==XK_Return||k==XK_KP_Enter){game.restart();centerOnKeep();}else if(k==XK_c){campaignMenu=true;}return;}
-    if(k==XK_Escape){placing=flareMode=attackMode=moveMode=rallyMode=false;}
+    if(k==XK_Escape){placing=flareMode=attackMode=moveMode=rallyMode=false;game.clearSelection();}
     else if(k==XK_space)game.togglePause();else if(k==XK_plus||k==XK_equal||k==XK_minus)game.toggleSpeed();else if(k==XK_y||k==XK_Y)game.callWaveEarly();else if(k==XK_h||k==XK_H)centerOnKeep();else if(k==XK_t||k==XK_T){techMenu=true;rallyMode=moveMode=attackMode=false;}else if(k==XK_c||k==XK_C){campaignMenu=true;rallyMode=moveMode=attackMode=false;}else if(k==XK_j||k==XK_J||k==XK_question){helpMenu=true;rallyMode=moveMode=attackMode=false;}
     else if(k==XK_u||k==XK_U)game.upgradeKeep();else if(k==XK_f||k==XK_F)game.selectArmy();else if(k==XK_z||k==XK_Z){if(game.selectedCount()==0)game.selectArmy();moveMode=!moveMode;placing=flareMode=attackMode=rallyMode=false;}else if(k==XK_x||k==XK_X){if(game.selectedCount()==0)game.selectArmy();attackMode=!attackMode;placing=flareMode=moveMode=rallyMode=false;}
     else if(k==XK_q||k==XK_Q){const bool hasReadyWarden=game.heroCooldown()<=0&&std::any_of(game.units().begin(),game.units().end(),[](const Unit&u){return u.faction==Faction::Player&&u.kind==UnitKind::Warden;});if(hasReadyWarden){flareMode=!flareMode;placing=attackMode=moveMode=rallyMode=false;}}
