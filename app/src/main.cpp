@@ -52,7 +52,7 @@ struct Frontend {
   explicit Frontend(RRDisplay*d,int s,RRWindow w,RRGC g):display(d),window(w),gc(g),screen(s),game(0,0,245){
     const auto path=saveFilePath();ensureParentDirectory(path);savePath=path.string();
 #ifdef RR_HAS_SDL
-    const auto*visualFormat=rrRenderFindVisualFormat(display,rrDefaultVisual(display,screen));if(visualFormat)windowPicture=rrRenderCreatePicture(display,window,const_cast<RRRenderFormat*>(visualFormat),0,nullptr);argbFormat=rrRenderFindStandardFormat(display,PictStandardARGB32);RRRenderColor ghostAlpha{65535,65535,65535,51000};artGhostMask=rrRenderCreateSolidFill(display,&ghostAlpha);loadArt("fir_tree.png","fir_tree",false);loadArt("fir_tree.png","fir_tree_dim",true);loadArt("oak_tree.png","oak_tree",false);loadArt("oak_tree.png","oak_tree_dim",true);loadArt("stone_big.png","stone_big",false);loadArt("stone_big.png","stone_big_dim",true);loadArt("stone_small.png","stone_small",false);loadArt("stone_small.png","stone_small_dim",true);loadArt("hovel.png","cottage",false,0,0,0,0,true);loadArt("wagon.png","wagon",false);loadArt("crate.png","crate",false);loadArt("jar.png","jar",false);loadArt("mushroom.png","mushroom",false);for(int frame=0;frame<11;++frame){loadArt("citizen_idle.png",("worker_idle_"+std::to_string(frame)).c_str(),false,frame*19,0,19,27);loadArt("citizen_idle_2.png",("worker_alt_idle_"+std::to_string(frame)).c_str(),false,frame*19,0,19,27);}for(int frame=0;frame<8;++frame){loadArt("citizen_walk.png",("worker_walk_"+std::to_string(frame)).c_str(),false,frame*32,0,32,30);loadArt("citizen_walk_2.png",("worker_alt_walk_"+std::to_string(frame)).c_str(),false,frame*32,0,32,30);loadArt("spearknight_walk.png",("knight_walk_"+std::to_string(frame)).c_str(),false,frame*48,0,48,33);}for(int frame=0;frame<12;++frame)loadArt("spearknight_idle.png",("knight_idle_"+std::to_string(frame)).c_str(),false,frame*46,0,46,32);
+    const auto*visualFormat=rrRenderFindVisualFormat(display,rrDefaultVisual(display,screen));if(visualFormat)windowPicture=rrRenderCreatePicture(display,window,const_cast<RRRenderFormat*>(visualFormat),0,nullptr);argbFormat=rrRenderFindStandardFormat(display,PictStandardARGB32);RRRenderColor ghostAlpha{65535,65535,65535,51000};artGhostMask=rrRenderCreateSolidFill(display,&ghostAlpha);for(int tile=0;tile<15;++tile)loadArt("arclands/Tiles/basic_nature.png",("ground_"+std::to_string(tile)).c_str(),false,tile*16,0,16,16);loadArt("arclands/Tiles/basic_nature.png","cliff_face",false,0,80,16,16);loadArt("arclands/Tiles/basic_nature.png","cliff_top",false,0,80,48,16);loadArt("fir_tree.png","fir_tree",false);loadArt("fir_tree.png","fir_tree_dim",true);loadArt("oak_tree.png","oak_tree",false);loadArt("oak_tree.png","oak_tree_dim",true);loadArt("stone_big.png","stone_big",false);loadArt("stone_big.png","stone_big_dim",true);loadArt("stone_small.png","stone_small",false);loadArt("stone_small.png","stone_small_dim",true);loadArt("hovel.png","cottage",false,0,0,0,0,true);loadArt("wagon.png","wagon",false);loadArt("crate.png","crate",false);loadArt("jar.png","jar",false);loadArt("mushroom.png","mushroom",false);for(int frame=0;frame<11;++frame){loadArt("citizen_idle.png",("worker_idle_"+std::to_string(frame)).c_str(),false,frame*19,0,19,27);loadArt("citizen_idle_2.png",("worker_alt_idle_"+std::to_string(frame)).c_str(),false,frame*19,0,19,27);}for(int frame=0;frame<8;++frame){loadArt("citizen_walk.png",("worker_walk_"+std::to_string(frame)).c_str(),false,frame*32,0,32,30);loadArt("citizen_walk_2.png",("worker_alt_walk_"+std::to_string(frame)).c_str(),false,frame*32,0,32,30);loadArt("spearknight_walk.png",("knight_walk_"+std::to_string(frame)).c_str(),false,frame*48,0,48,33);}for(int frame=0;frame<12;++frame)loadArt("spearknight_idle.png",("knight_idle_"+std::to_string(frame)).c_str(),false,frame*46,0,46,32);
 #endif
     if(!game.load(savePath))game.startRealm(1);centerOnKeep();
   }
@@ -108,21 +108,22 @@ struct Frontend {
     const int left=clampi(static_cast<int>(camX/TileSize)-1,0,game.width()-1),top=clampi(static_cast<int>(camY/TileSize)-1,0,game.height()-1);
     const int right=clampi(static_cast<int>((camX+ViewW/z)/TileSize)+2,0,game.width()),bottom=clampi(static_cast<int>((camY+ViewH/z)/TileSize)+2,0,game.height());
     for(int ty=top;ty<bottom;++ty)for(int tx=left;tx<right;++tx){const auto&t=game.tile(tx,ty);const int sx=static_cast<int>((tx*TileSize-camX)*z),sy=static_cast<int>((ty*TileSize-camY)*z),sz=std::max(1,static_cast<int>(TileSize*z+1));
-      if(!t.seen||t.terrain==Terrain::Void){rect(sx,sy,sz,sz,"#080a10");continue;}const char*c="#66844c";
-      switch(t.terrain){case Terrain::Grass:c="#66844c";break;case Terrain::Meadow:c="#829b55";break;case Terrain::Dirt:c="#98764d";break;case Terrain::Cobble:c="#77736c";break;case Terrain::Water:c=game.winter()?"#a5c0c5":"#365d71";break;case Terrain::Hill:c="#85914e";break;case Terrain::Cliff:c="#71614e";break;case Terrain::Ramp:c="#a99a61";break;case Terrain::Sand:c="#b69b66";break;case Terrain::Corrupted:c="#4e455d";break;case Terrain::Void:c="#080a10";break;}
-      if(!t.visible)c=fogTerrainShade(t.terrain);rect(sx,sy,sz,sz,c);drawTerrainDetails(t.terrain,tx,ty,sx,sy,sz,z,t.visible);if(t.terrain==Terrain::Cliff){const int face=hillFaceRow(tx,ty);if(face>=0)drawHillFace(tx,ty,sx,sy,sz,z,t.visible,face);}
-      if(t.visible&&t.terrain==Terrain::Hill)rect(sx+sz/5,sy+sz/5,sz*3/5,sz*3/5,"#9aa55a","#384535");
-      if(t.visible&&t.terrain==Terrain::Ramp)rect(sx+sz/4,sy+sz/4,sz/2,sz/2,"#c9b771","#625b42");
-      if(t.visible&&t.terrain==Terrain::Water&&game.winter()){
-        const int shore=std::max(1,static_cast<int>(4*z));
-        if(game.tile(tx,ty-1).terrain!=Terrain::Water)rect(sx,sy,sz,shore,"#c6d5ce");
-        if(game.tile(tx,ty+1).terrain!=Terrain::Water)rect(sx,sy+sz-shore,sz,shore,"#c6d5ce");
-        if(game.tile(tx-1,ty).terrain!=Terrain::Water)rect(sx,sy,shore,sz,"#c6d5ce");
-        if(game.tile(tx+1,ty).terrain!=Terrain::Water)rect(sx+sz-shore,sy,shore,sz,"#c6d5ce");
-        if((tx*31+ty*17)%3!=0){const int ix=sx+static_cast<int>((8+(tx*7+ty*3)%12)*z),iy=sy+static_cast<int>((7+(tx*5+ty*11)%14)*z);line(ix,iy,ix+static_cast<int>(9*z),iy+static_cast<int>(2*z),"#6e929f");line(ix+static_cast<int>(9*z),iy+static_cast<int>(2*z),ix+static_cast<int>(13*z),iy+static_cast<int>(8*z),"#6e929f");line(ix-2,iy-3,ix+static_cast<int>(5*z),iy-2,"#c6d5ce");}
-      }
-      if(t.visible&&t.terrain==Terrain::Water&&!game.winter()&&(tx+ty)%3==0)line(sx+3,sy+sz/2,sx+sz-3,sy+sz/2,"#67889a");
-      if(t.visible&&t.terrain!=Terrain::Water&&(tx*7+ty*3)%6==0)rect(sx+sz/2,sy+sz/2,2,2,"#b2ac69");
+      if(!t.seen||t.terrain==Terrain::Void){rect(sx,sy,sz,sz,"#080a10");continue;}
+      // Every visible world cell is textured from Jon Keller's bundled Arclands
+      // basic_nature atlas. Choose repeatable atlas variants per terrain; no
+      // procedural color/detail pass is painted over the authored tile artwork.
+      int variant=static_cast<int>(terrainHash(static_cast<std::uint32_t>(tx),static_cast<std::uint32_t>(ty))%15u);
+      if(t.terrain==Terrain::Water)variant=8+(variant%4);
+      else if(t.terrain==Terrain::Dirt||t.terrain==Terrain::Sand)variant=4+(variant%4);
+      else if(t.terrain==Terrain::Corrupted)variant=12+(variant%3);
+      else if(t.terrain==Terrain::Cliff)variant=0;
+      const std::string tileKey=t.terrain==Terrain::Cliff?"cliff_face":"ground_"+std::to_string(variant);
+#ifdef RR_HAS_SDL
+      if(!drawArt(tileKey,sx,sy,sz,sz))rect(sx,sy,sz,sz,"#66844c");
+#else
+      rect(sx,sy,sz,sz,"#66844c");
+#endif
+      if(!t.visible)rect(sx,sy,sz,sz,fogTerrainShade(t.terrain));
     }
     drawBuildingRange();drawGroundEffects();const double sortStart=camY-180,sortEnd=camY+ViewH/z+120,sortStep=12.0/z;for(double layerY=sortStart;layerY<sortEnd;layerY+=sortStep){drawFrontierProps(layerY,layerY+12);drawNodes(layerY,layerY+12);drawBuildings(layerY,layerY+12);drawUnits(layerY,layerY+12);}drawBuildingSelection();drawProjectiles();drawEffects();
     if(placing&&mouseInsideWorld()){const auto footprint=specFootprint(placement);const int w=std::max(10,static_cast<int>(footprint.first*TileSize*z)),h=std::max(10,static_cast<int>(footprint.second*TileSize*z)),x=static_cast<int>((mouseWX-camX)*z),y=static_cast<int>((mouseWY-camY)*z);const bool valid=game.canPlace(placement,mouseWX,mouseWY)&&game.canAfford(placement);rect(x-w/2,y-h/2,w,h,valid?"#607d48":"#8f4d4d",valid?"#d0df8e":"#e7a09a");
