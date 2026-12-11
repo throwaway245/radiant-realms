@@ -6,6 +6,8 @@
 #include <fstream>
 #include <iostream>
 #include <iterator>
+#include <sstream>
+#include <vector>
 
 using namespace radiant;
 
@@ -105,7 +107,7 @@ int main() {
   for (size_t i = 0; i < game.units().size(); ++i) assert(restored.units()[i].carryKind == game.units()[i].carryKind);
   assert(restored.campsRazed() == game.campsRazed());
   assert(restored.trainedSoldiers() == game.trainedSoldiers());
-  Engine oakSaveSource;const auto oakCount=std::count_if(oakSaveSource.nodes().begin(),oakSaveSource.nodes().end(),[](const Node&n){return n.oak;});assert(oakCount>0);assert(oakSaveSource.save("/tmp/radiant-realms-oak.save"));Engine oakSaveLoaded;assert(oakSaveLoaded.load("/tmp/radiant-realms-oak.save"));assert(std::count_if(oakSaveLoaded.nodes().begin(),oakSaveLoaded.nodes().end(),[](const Node&n){return n.oak;})==oakCount);for(const auto&node:oakSaveSource.nodes())if(node.oak){const auto loadedNode=std::find_if(oakSaveLoaded.nodes().begin(),oakSaveLoaded.nodes().end(),[&](const Node&candidate){return std::abs(candidate.x-node.x)<1e-8&&std::abs(candidate.y-node.y)<1e-8;});assert(loadedNode!=oakSaveLoaded.nodes().end()&&loadedNode->oak);break;}
+  Engine oakSaveSource;const auto oakCount=std::count_if(oakSaveSource.nodes().begin(),oakSaveSource.nodes().end(),[](const Node&n){return n.oak;});assert(oakCount>0);assert(oakSaveSource.save("/tmp/radiant-realms-oak.save"));Engine oakSaveLoaded;assert(oakSaveLoaded.load("/tmp/radiant-realms-oak.save"));assert(std::count_if(oakSaveLoaded.nodes().begin(),oakSaveLoaded.nodes().end(),[](const Node&n){return n.oak;})==oakCount);for(const auto&node:oakSaveSource.nodes())if(node.oak){const auto loadedNode=std::find_if(oakSaveLoaded.nodes().begin(),oakSaveLoaded.nodes().end(),[&](const Node&candidate){return std::abs(candidate.x-node.x)<1e-8&&std::abs(candidate.y-node.y)<1e-8;});assert(loadedNode!=oakSaveLoaded.nodes().end()&&loadedNode->oak);break;}std::ifstream oakInput("/tmp/radiant-realms-oak.save");std::vector<std::string> legacyRows;for(std::string row;std::getline(oakInput,row);)legacyRows.push_back(row);legacyRows[0]="RADIANT_SAVE 12";std::istringstream oakCountRow(legacyRows[6]);size_t legacyOakCount=0;oakCountRow>>legacyOakCount;for(size_t i=0;i<legacyOakCount;++i){std::istringstream nodeRow(legacyRows[7+i]);int kind,amount,oak;double x,y;nodeRow>>kind>>x>>y>>amount>>oak;std::ostringstream oldNodeRow;oldNodeRow<<kind<<' '<<x<<' '<<y<<' '<<amount;legacyRows[7+i]=oldNodeRow.str();}{std::ofstream legacyOut("/tmp/radiant-realms-oak-v12.save",std::ios::trunc);for(const auto&row:legacyRows)legacyOut<<row<<'\n';}Engine legacyOakLoaded;assert(legacyOakLoaded.load("/tmp/radiant-realms-oak-v12.save"));assert(std::none_of(legacyOakLoaded.nodes().begin(),legacyOakLoaded.nodes().end(),[](const Node&n){return n.oak;}));
   assert(restored.builtLumberCamp() == game.builtLumberCamp());
   game.restart();
   assert(game.elapsed() == 0);
