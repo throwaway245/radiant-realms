@@ -13,6 +13,9 @@ set(PNG_TOOLS OFF CACHE BOOL "" FORCE)
 set(SKIP_INSTALL_ALL ON CACHE BOOL "" FORCE)
 FetchContent_Declare(zlib URL https://codeload.github.com/madler/zlib/tar.gz/refs/tags/v1.3.1)
 FetchContent_MakeAvailable(zlib)
+# libpng's generated configuration check includes zlib.h using this directory;
+# make zlib's generated platform header visible beside the public headers.
+configure_file("${zlib_BINARY_DIR}/zconf.h" "${zlib_SOURCE_DIR}/zconf.h" COPYONLY)
 target_include_directories(zlibstatic PUBLIC "${zlib_SOURCE_DIR}" "${zlib_BINARY_DIR}")
 add_library(ZLIB::ZLIB ALIAS zlibstatic)
 set(ZLIB_INCLUDE_DIR "${zlib_SOURCE_DIR}")
