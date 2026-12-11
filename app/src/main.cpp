@@ -148,7 +148,7 @@ struct Frontend {
   void render(){drawWorld();drawHud();XFlush(display);}
   void zoomAt(int x,int y,double factor){const double oldZoom=viewZoom(),wx=camX+x/oldZoom,wy=camY+y/oldZoom;const int step=factor>1?1:-1;zoom=std::clamp(std::round(zoom)+step,1.0,4.0);const double newZoom=viewZoom();camX=wx-x/newZoom;camY=wy-y/newZoom;clampCamera();}
   void useTech(int n){if(n<0||n>=9)return;if(game.research(TechList[n]))techMenu=false;}
-  void togglePlacement(BuildingKind kind){if(placing&&placement==kind)placing=false;else{placement=kind;placing=true;game.clearSelection();}flareMode=attackMode=moveMode=rallyMode=false;}
+  void togglePlacement(BuildingKind kind){if(!game.isBuildingUnlocked(kind)){techMenu=true;placing=flareMode=attackMode=moveMode=rallyMode=false;return;}if(placing&&placement==kind)placing=false;else{placement=kind;placing=true;}game.clearSelection();flareMode=attackMode=moveMode=rallyMode=false;}
   void keyDown(XKeyEvent&e){const KeySym k=XLookupKeysym(&e,0);const bool shift=(e.state&ShiftMask)!=0;
     if(k==XK_w||k==XK_Up)panUp=true;if(k==XK_s||k==XK_Down)panDown=true;if(k==XK_a||k==XK_Left)panLeft=true;if(k==XK_d||k==XK_Right)panRight=true;if(e.keycode&&e.type==KeyPress&&e.state&ControlMask)return;
     if(game.relicChoicePending()){if(k>=XK_1&&k<=XK_3){int i=static_cast<int>(k-XK_1);if(i<static_cast<int>(game.relicChoices().size()))game.chooseRelic(game.relicChoices()[i]);}return;}

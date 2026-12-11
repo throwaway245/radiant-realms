@@ -244,12 +244,9 @@ void Engine::addUnit(UnitKind k,Faction f,double x,double y){auto blocked=[&](do
 bool Engine::walkable(double x,double y)const{const int tx=static_cast<int>(std::floor(x/TileSize)),ty=static_cast<int>(std::floor(y/TileSize));const Terrain terrain=tile(tx,ty).terrain;if((terrain==Terrain::Water&&!winter_)||terrain==Terrain::Cliff||terrain==Terrain::Void)return false;auto level=[&](int ix,int iy){const Terrain t=tile(ix,iy).terrain;if(t==Terrain::Hill)return 1;if(t==Terrain::Ramp||t==Terrain::Water||t==Terrain::Cliff||t==Terrain::Void)return -1;return 0;};const int own=level(tx,ty);if(own<0)return true;const int fx=static_cast<int>(x-tx*TileSize),fy=static_cast<int>(y-ty*TileSize);const int north=level(tx,ty-1),east=level(tx+1,ty),south=level(tx,ty+1),west=level(tx-1,ty);return !((north>=0&&north!=own&&fy<11)||(east>=0&&east!=own&&fx>TileSize-11)||(south>=0&&south!=own&&fy>TileSize-11)||(west>=0&&west!=own&&fx<11));}
 
 bool Engine::researched(Technology t)const{return std::find(techs_.begin(),techs_.end(),t)!=techs_.end();}
+bool Engine::isBuildingUnlocked(BuildingKind k)const{if(k==BuildingKind::ArcheryRange)return researched(Technology::Archery);if(k==BuildingKind::Watchtower||k==BuildingKind::StoneWall)return researched(Technology::WatchtowerBlueprint);if(k==BuildingKind::Blacksmith)return researched(Technology::BlacksmithBlueprint);if(k==BuildingKind::SunSanctum)return researched(Technology::SanctumBlueprint)&&keepTier_>=2;return k!=BuildingKind::Keep&&k!=BuildingKind::Stronghold&&k!=BuildingKind::EnemyHut&&k!=BuildingKind::EnemyTower;}
 bool Engine::canPlace(BuildingKind k,double x,double y)const{
-  if(k==BuildingKind::Keep||k==BuildingKind::Stronghold||k==BuildingKind::EnemyHut||k==BuildingKind::EnemyTower||defeated_||won_)return false;
-  if(k==BuildingKind::ArcheryRange&&!researched(Technology::Archery))return false;
-  if((k==BuildingKind::Watchtower||k==BuildingKind::StoneWall)&&!researched(Technology::WatchtowerBlueprint))return false;
-  if(k==BuildingKind::Blacksmith&&!researched(Technology::BlacksmithBlueprint))return false;
-  if(k==BuildingKind::SunSanctum&&(!researched(Technology::SanctumBlueprint)||keepTier_<2))return false;
+  if(!isBuildingUnlocked(k)||defeated_||won_)return false;
   const auto s=spec(k);const double halfW=s.width*TileSize*.5,halfH=s.height*TileSize*.5,left=x-halfW,right=x+halfW,top=y-halfH,bottom=y+halfH;
   const double cx=width_*TileSize*.5,cy=height_*TileSize*.5,worldRadius=std::min(width_,height_)*TileSize*.5;
   for(const auto&corner:std::vector<std::pair<double,double>>{{left,top},{right,top},{left,bottom},{right,bottom}})if(dist(corner.first,corner.second,cx,cy)>worldRadius-TileSize*1.6)return false;

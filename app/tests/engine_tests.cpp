@@ -32,8 +32,10 @@ int main() {
   assert(!game.canPlace(BuildingKind::Cottage, game.width() * TileSize / 2.0, game.height() * TileSize / 2.0));
 
   // Tech-gated structures stay locked until the blueprint is researched.
+  assert(!game.isBuildingUnlocked(BuildingKind::ArcheryRange));
   assert(!game.canPlace(BuildingKind::ArcheryRange, 300, 300));
   assert(game.research(Technology::Archery));
+  assert(game.isBuildingUnlocked(BuildingKind::ArcheryRange));
 
   // Find a valid, reachable footprint near the Keep rather than relying on a specific map tile.
   double px = 0, py = 0;
