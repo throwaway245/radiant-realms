@@ -105,6 +105,7 @@ int main() {
   for (size_t i = 0; i < game.units().size(); ++i) assert(restored.units()[i].carryKind == game.units()[i].carryKind);
   assert(restored.campsRazed() == game.campsRazed());
   assert(restored.trainedSoldiers() == game.trainedSoldiers());
+  Engine oakSaveSource;const auto oakCount=std::count_if(oakSaveSource.nodes().begin(),oakSaveSource.nodes().end(),[](const Node&n){return n.oak;});assert(oakCount>0);assert(oakSaveSource.save("/tmp/radiant-realms-oak.save"));Engine oakSaveLoaded;assert(oakSaveLoaded.load("/tmp/radiant-realms-oak.save"));assert(std::count_if(oakSaveLoaded.nodes().begin(),oakSaveLoaded.nodes().end(),[](const Node&n){return n.oak;})==oakCount);for(const auto&node:oakSaveSource.nodes())if(node.oak){const auto loadedNode=std::find_if(oakSaveLoaded.nodes().begin(),oakSaveLoaded.nodes().end(),[&](const Node&candidate){return std::abs(candidate.x-node.x)<1e-8&&std::abs(candidate.y-node.y)<1e-8;});assert(loadedNode!=oakSaveLoaded.nodes().end()&&loadedNode->oak);break;}
   assert(restored.builtLumberCamp() == game.builtLumberCamp());
   game.restart();
   assert(game.elapsed() == 0);

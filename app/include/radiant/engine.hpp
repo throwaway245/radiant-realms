@@ -23,7 +23,7 @@ enum class Technology { Archery, WatchtowerBlueprint, BlacksmithBlueprint, Knigh
 enum class Relic { VanguardBanner, SunfeatherQuiver, GoldenHarvest, Hearthstone, LionheartCrest, ArclandsConduit, RadiantPrism };
 
 struct Tile { Terrain terrain{Terrain::Grass}; bool seen{false}; bool visible{false}; };
-struct Node { NodeKind kind; double x{}, y{}; int amount{}; };
+struct Node { NodeKind kind; double x{}, y{}; int amount{}; bool oak{}; };
 struct Unit {
   int id{}; UnitKind kind{UnitKind::Villager}; Faction faction{Faction::Player};
   double x{}, y{}, hp{}, maxHp{}, damage{}, armor{}, speed{}, range{};
