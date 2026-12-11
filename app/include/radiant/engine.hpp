@@ -1,5 +1,7 @@
 #pragma once
 
+#include "radiant/sound.hpp"
+
 #include <array>
 #include <cstdint>
 #include <string>
@@ -124,6 +126,7 @@ class Engine {
   bool relicChoicePending() const { return relicChoicePending_; }
   const std::vector<Relic>& relicChoices() const { return relicChoices_; }
   const std::vector<Relic>& relics() const { return relics_; }
+  bool hasRelic(Relic relic) const;
   const std::string& banner() const { return banner_; }
   bool canPlace(BuildingKind kind, double x, double y) const;
   bool isBuildingUnlocked(BuildingKind kind) const;
@@ -158,6 +161,7 @@ class Engine {
   std::array<int, 6> workerRoles_{};
   bool relicChoicePending_{false};
   double heroReviveTimer_{};
+  SoundEngine sound_;
   ArmyStance stance_{ArmyStance::Defend};
   int speed_{1};
   bool winter_{false}, paused_{false}, defeated_{false}, won_{false};
@@ -179,7 +183,6 @@ class Engine {
   bool findPath(Unit& unit, double x, double y);
   void offerRelics();
   void showBanner(std::string text, double seconds = 4.5);
-  bool hasRelic(Relic relic) const;
 };
 
 int campaignMapDiameter(int realmId);
