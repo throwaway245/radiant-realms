@@ -1,0 +1,26 @@
+name: Native Linux game
+
+on:
+  push:
+    paths:
+      - "app/**"
+      - ".github/workflows/native-linux.yml"
+  pull_request:
+    paths:
+      - "app/**"
+      - ".github/workflows/native-linux.yml"
+  workflow_dispatch:
+
+jobs:
+  build-test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install native renderer dependencies
+        run: sudo apt-get update && sudo apt-get install -y cmake g++ pkg-config libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxfixes-dev libxi-dev libxss-dev libxinerama-dev libxrender-dev libxkbcommon-dev libwayland-dev wayland-protocols libegl1-mesa-dev libgles2-mesa-dev libdrm-dev libgbm-dev
+      - name: Configure native Linux frontend
+        run: cmake -S app -B build -DCMAKE_BUILD_TYPE=Release
+      - name: Build game and tests
+        run: cmake --build build --parallel
+      - name: Run engine tests
+        run: ctest --test-dir build --output-on-failure
