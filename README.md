@@ -6,7 +6,22 @@ Radiant Realms is a playable, real-time strategy prototype. Build a settlement, 
 
 From the repository root, run `npm install` and `npm run dev`. The game opens directly in Sunlit Meadowlands, with a Keep, villagers, and a small company ready to command. Run `npm run build` for a production build.
 
-The redesigned entry point is `src/App.tsx`. It uses the strategy engine in `prototype/src/game/`; the original prototype shell remains in `prototype/` for reference.
+The redesigned browser entry point is `src/App.tsx`. It uses the strategy engine in `prototype/src/game/`; the original prototype shell remains in `prototype/` for reference.
+
+## Native C++ port
+
+The native C++17 game lives in [`app/`](app/) alongside the browser prototype. Build and test it with CMake:
+
+```sh
+cmake -S app -B app/build -DCMAKE_BUILD_TYPE=Release
+cmake --build app/build
+ctest --test-dir app/build --output-on-failure
+./app/build/radiant-realms
+```
+
+With X11 development libraries installed, this opens the native RTS campaign in a resizable window with discrete zoom steps. The world zoom adapts to wider or taller windows so those aspect ratios do not reveal more map area than the 16:9 baseline. Campaign maps use their authored circular diameters (72, 88, and 104 tiles), southwest settlement starts, northeast strongholds, outlying camps, and distinct corrupted territories; the opening Frontier also has its Azure Ford, roads, bridge, village plaza, and climbable terraces. The C++ engine includes all player/enemy unit and building classes, continuous movement with a fine 24-pixel navigation grid, finite resource nodes and worker roles, construction and training queues, tech unlocks, Keep upgrades, combat/stances, the Warden's Solar Flare, relic choices, enemy camps and waves, three unlockable realms, saves, fog of war, biomes, sheer hill edges and ramps, rain/snow, and frozen winter lakes. The native renderer combines original X11-drawn pixel art with the prototype's licensed Arclands cottage, tree, rock, wagon, crate, jar, mushroom, villager, and spearman sprites when libpng and XRender are available; if either optional library is missing, it falls back to the procedural shapes. Visual parity work remains active, so this is not yet a pixel-for-pixel clone. On systems without X11, CMake builds a headless frontend so the core engine and tests remain available.
+
+Native controls: WASD/arrows pan; mouse wheel zooms; left-click selects, box-selects, places, or casts; right-click moves/attacks. The bottom command bar also accepts mouse clicks for building placement and unit training, and research/campaign entries can be selected by mouse or hotkey. Header buttons pause/resume, change simulation speed, and call an early raid. **1–0** select buildings; **V/R/K/E/M/P** queue units; **F** selects the army; **X** toggles attack-move; **Q** aims Solar Flare; **T/U/C/J** open research, Keep upgrade, campaign, and guide; **Space** pauses; **+/-** changes speed; **Y** calls the next raid early; **F1–F5** assign worker roles (Shift removes one); **H** returns to the Keep. Saves are written to `~/.radiant-realms-save`.
 
 ## Play the first chapter
 

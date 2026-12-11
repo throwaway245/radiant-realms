@@ -1,0 +1,271 @@
+#include "radiant/engine.hpp"
+
+#include <algorithm>
+#include <cassert>
+#include <cmath>
+#include <fstream>
+#include <iostream>
+#include <iterator>
+#include <sstream>
+#include <vector>
+
+using namespace radiant;
+
+int main() {
+  Engine game(56, 40, 7);
+  const int homeX = game.width() / 2, homeY = game.height() / 2;
+  assert(game.width() == 56 && game.height() == 40);
+  assert(game.selectedBuildingId() == game.keepId());
+  assert(game.units().size() >= 6);
+  for (const auto& u : game.units()) { const auto terrain = game.tile(static_cast<int>(u.x/TileSize), static_cast<int>(u.y/TileSize)).terrain; assert(terrain != Terrain::Water && terrain != Terrain::Cliff && terrain != Terrain::Void); }
+  assert(game.buildings().size() >= 5);
+  assert(game.populationCap() == 22);
+  assert(!game.builtLumberCamp() && game.trainedSoldiers() == 0 && game.campsRazed() == 0);
+  assert(!game.nodes().empty());
+  assert(game.tile(homeX + 15, homeY).visible); // Realm I Keep vision is 18 tiles before weather modifiers.
+  assert(!game.tile(homeX + 19, homeY).visible);
+  assert(game.tile(0, 0).terrain == Terrain::Void);
+  assert(game.tile(homeX + 6, homeY + 4).terrain == Terrain::Cobble); // Authored Azure Ford bridge.
+  assert(game.tile(homeX, homeY - 8).terrain == Terrain::Hill); // Raised northern terrace.
+  bool testedSheerHillEdge=false,testedHillRamp=false;
+  for(int y=1;y<game.height()-1;++y)for(int x=1;x<game.width()-1;++x){const auto t=game.tile(x,y).terrain;if(t==Terrain::Ramp&&game.walkable((x+.5)*TileSize,(y+.5)*TileSize))testedHillRamp=true;const auto east=game.tile(x+1,y).terrain;const auto plain=[](Terrain q){return q!=Terrain::Water&&q!=Terrain::Cliff&&q!=Terrain::Void&&q!=Terrain::Ramp;};if((t==Terrain::Hill&&plain(east)&&east!=Terrain::Hill)||(east==Terrain::Hill&&plain(t)&&t!=Terrain::Hill)){const double edge=(x+1)*TileSize,cy=(y+.5)*TileSize;assert(!game.walkable(edge-5,cy)&&!game.walkable(edge+5,cy));testedSheerHillEdge=true;break;}}
+  assert(testedSheerHillEdge&&testedHillRamp);
+  assert(game.resources().wood == 240);
+  assert(!game.canPlace(BuildingKind::Cottage, game.width() * TileSize / 2.0, game.height() * TileSize / 2.0));
+
+  // Tech-gated structures stay locked until the blueprint is researched.
+  assert(!game.isBuildingUnlocked(BuildingKind::ArcheryRange));
+  assert(!game.canPlace(BuildingKind::ArcheryRange, 300, 300));
+  assert(game.research(Technology::Archery));
+  assert(game.isBuildingUnlocked(BuildingKind::ArcheryRange));
+
+  // Find a valid, reachable footprint near the Keep rather than relying on a specific map tile.
+  double px = 0, py = 0;
+  bool found = false;
+  for (int radius = 3; radius <= 9 && !found; ++radius) {
+    for (int y = homeY - radius; y <= homeY + radius && !found; ++y) for (int x = homeX - radius; x <= homeX + radius; ++x) {
+      const double wx = (x + .5) * TileSize, wy = (y + .5) * TileSize;
+      if (game.canPlace(BuildingKind::Cottage, wx, wy)) { px = wx; py = wy; found = true; break; }
+    }
+  }
+  assert(found);
+  const int beforeWood = game.resources().wood;
+  assert(game.place(BuildingKind::Cottage, px, py));
+  assert(game.selectedBuildingId()==game.buildings().back().id);
+  assert(game.resources().wood == beforeWood - 65);
+  assert(!game.canPlace(BuildingKind::Cottage, px, py));
+  const auto extraBuilder = std::find_if(game.units().begin(), game.units().end(), [](const Unit& u) { return u.kind == UnitKind::Villager && u.order != UnitOrder::Build; });
+  assert(extraBuilder != game.units().end());
+  const int extraBuilderId = extraBuilder->id;const WorkerRole originalBuilderRole=extraBuilder->role;
+  game.selectAt(extraBuilder->x, extraBuilder->y);
+  game.command(px, py);
+  const auto commandedBuilder = std::find_if(game.units().begin(), game.units().end(), [&](const Unit& u) { return u.id == extraBuilderId; });
+  const auto newCottage = std::find_if(game.buildings().begin(), game.buildings().end(), [&](const Building& b) { return b.kind == BuildingKind::Cottage && std::abs(b.x-px)<2 && std::abs(b.y-py)<2; });
+  assert(commandedBuilder != game.units().end() && newCottage != game.buildings().end() && commandedBuilder->order == UnitOrder::Build && commandedBuilder->targetId == newCottage->id && commandedBuilder->role == originalBuilderRole);
+  assert(newCottage->buildProgress == .05 && newCottage->hp == newCottage->maxHp*.25);
+  game.selectRectangle(-100, -100, -50, -50, false);
+  const auto hero = std::find_if(game.units().begin(), game.units().end(), [](const Unit& u) { return u.kind == UnitKind::Warden; });
+  assert(hero != game.units().end());
+  assert(game.solarFlare(hero->x, hero->y));
+  assert(game.heroCooldown() == 14);
+
+  Engine conduitSource(56,40,90);assert(conduitSource.save("/tmp/radiant-realms-conduit.save"));std::ifstream conduitInput("/tmp/radiant-realms-conduit.save");std::string conduitSave((std::istreambuf_iterator<char>(conduitInput)),std::istreambuf_iterator<char>());const std::string emptyRelicRows="\n0\n0\n0 0\n";const auto relicRows=conduitSave.find(emptyRelicRows);assert(relicRows!=std::string::npos);conduitSave.replace(relicRows,emptyRelicRows.size(),"\n0\n1 5\n0 0\n");{std::ofstream conduitOutput("/tmp/radiant-realms-conduit.save",std::ios::trunc);conduitOutput<<conduitSave;}
+  Engine conduitLoaded(56,40,90);assert(conduitLoaded.load("/tmp/radiant-realms-conduit.save"));const auto conduitHero=std::find_if(conduitLoaded.units().begin(),conduitLoaded.units().end(),[](const Unit&u){return u.kind==UnitKind::Warden&&u.faction==Faction::Player;});assert(conduitHero!=conduitLoaded.units().end());assert(conduitLoaded.solarFlare(conduitHero->x,conduitHero->y));assert(std::abs(conduitLoaded.heroCooldown()-9.1)<1e-9);
+
+  const auto unitCount = game.units().size();
+  assert(game.recruit(UnitKind::Spearman));
+  assert(game.units().size() == unitCount);
+  assert(game.selectedCount() == 0);
+  game.selectArmy();
+  assert(game.selectedCount() >= 2);
+  game.command(px, py);
+  const auto before = game.elapsed();
+  for (int i = 0; i < 140; ++i) game.update(.05);
+  assert(game.elapsed() > before);
+  assert(game.units().size() == unitCount + 1);
+  assert(game.trainedSoldiers() == 1);
+  assert(game.recruit(UnitKind::Spearman));
+  for (int i = 0; i < 140; ++i) game.update(.05);
+  assert(game.trainedSoldiers() == 2);
+  const auto cottage = std::find_if(game.buildings().begin(), game.buildings().end(), [&](const Building& b) { return b.kind == BuildingKind::Cottage && std::abs(b.x - px) < 2 && std::abs(b.y - py) < 2; });
+  assert(cottage != game.buildings().end() && cottage->buildProgress > .05 && cottage->hp > cottage->maxHp*.25);for(int i=0;i<400&&cottage->buildProgress<1;++i)game.update(.05);assert(cottage->buildProgress>=1);const auto finishedBuilder=std::find_if(game.units().begin(),game.units().end(),[&](const Unit&u){return u.id==extraBuilderId;});assert(finishedBuilder!=game.units().end()&&finishedBuilder->role==originalBuilderRole);
+  Engine bannerSpeedTest(56,40,89);bannerSpeedTest.setArmyStance(ArmyStance::Hold);bannerSpeedTest.toggleSpeed();for(int i=0;i<70;++i)bannerSpeedTest.update(.05);assert(bannerSpeedTest.elapsed()>6.9&&bannerSpeedTest.banner().find("Hold")!=std::string::npos);for(int i=0;i<25;++i)bannerSpeedTest.update(.05);assert(bannerSpeedTest.banner().empty());Engine bannerHitchTest(56,40,105);bannerHitchTest.setArmyStance(ArmyStance::Hold);bannerHitchTest.update(5.0);assert(bannerHitchTest.banner().empty()&&bannerHitchTest.elapsed()<=.05);
+
+  game.togglePause();
+  const auto pausedAt = game.elapsed();
+  game.update(1.0);
+  assert(game.elapsed() == pausedAt);
+  game.togglePause();
+  assert(game.save("/tmp/radiant-realms-test.save"));
+  Engine restored(56, 40, 7);
+  assert(restored.load("/tmp/radiant-realms-test.save"));
+  assert(restored.realmId() == game.realmId());
+  assert(restored.selectedBuildingId() == restored.keepId());
+  assert(restored.researched(Technology::Archery));
+  assert(restored.resources().wood == game.resources().wood);
+  assert(restored.units().size() == game.units().size());
+  for (size_t i = 0; i < game.units().size(); ++i) assert(restored.units()[i].carryKind == game.units()[i].carryKind);
+  assert(restored.campsRazed() == game.campsRazed());
+  assert(restored.trainedSoldiers() == game.trainedSoldiers());
+  Engine oakSaveSource;const auto oakCount=std::count_if(oakSaveSource.nodes().begin(),oakSaveSource.nodes().end(),[](const Node&n){return n.oak;});assert(oakCount>0);assert(oakSaveSource.save("/tmp/radiant-realms-oak.save"));Engine oakSaveLoaded;assert(oakSaveLoaded.load("/tmp/radiant-realms-oak.save"));assert(std::count_if(oakSaveLoaded.nodes().begin(),oakSaveLoaded.nodes().end(),[](const Node&n){return n.oak;})==oakCount);for(const auto&node:oakSaveSource.nodes())if(node.oak){const auto loadedNode=std::find_if(oakSaveLoaded.nodes().begin(),oakSaveLoaded.nodes().end(),[&](const Node&candidate){return std::abs(candidate.x-node.x)<1e-8&&std::abs(candidate.y-node.y)<1e-8;});assert(loadedNode!=oakSaveLoaded.nodes().end()&&loadedNode->oak);break;}std::ifstream oakInput("/tmp/radiant-realms-oak.save");std::vector<std::string> legacyRows;for(std::string row;std::getline(oakInput,row);)legacyRows.push_back(row);legacyRows[0]="RADIANT_SAVE 12";std::istringstream oakCountRow(legacyRows[6]);size_t legacyOakCount=0;oakCountRow>>legacyOakCount;for(size_t i=0;i<legacyOakCount;++i){std::istringstream nodeRow(legacyRows[7+i]);int kind,amount,oak;double x,y;nodeRow>>kind>>x>>y>>amount>>oak;std::ostringstream oldNodeRow;oldNodeRow<<kind<<' '<<x<<' '<<y<<' '<<amount;legacyRows[7+i]=oldNodeRow.str();}{std::ofstream legacyOut("/tmp/radiant-realms-oak-v12.save",std::ios::trunc);for(const auto&row:legacyRows)legacyOut<<row<<'\n';}Engine legacyOakLoaded;assert(legacyOakLoaded.load("/tmp/radiant-realms-oak-v12.save"));assert(std::none_of(legacyOakLoaded.nodes().begin(),legacyOakLoaded.nodes().end(),[](const Node&n){return n.oak;}));
+  assert(restored.builtLumberCamp() == game.builtLumberCamp());
+  game.restart();
+  assert(game.elapsed() == 0);
+  assert(game.resources().wood == 240);
+  // The playable campaign uses each chapter's authored circular world radius and southwest start.
+  Engine campaign;
+  assert(campaign.width() == 72 && campaign.height() == 72);
+  assert(campaignMapDiameter(2) == 88 && campaignMapDiameter(3) == 104);
+  assert(campaign.tile(0, 0).terrain == Terrain::Void);
+  assert(campaign.tile(71, 36).terrain == Terrain::Cliff);
+  int campaignWater = 0, campaignCobble = 0, campaignSand = 0;
+  for (int y = 0; y < campaign.height(); ++y) for (int x = 0; x < campaign.width(); ++x) {
+    const auto terrain = campaign.tile(x, y).terrain;
+    campaignWater += terrain == Terrain::Water;
+    campaignCobble += terrain == Terrain::Cobble;
+    campaignSand += terrain == Terrain::Sand;
+  }
+  assert(campaignWater > 0 && campaignCobble > 0 && campaignSand > 0);
+  const auto campaignKeep = std::find_if(campaign.buildings().begin(), campaign.buildings().end(), [](const Building& b) { return b.kind == BuildingKind::Keep; });
+  const auto campaignStronghold = std::find_if(campaign.buildings().begin(), campaign.buildings().end(), [](const Building& b) { return b.kind == BuildingKind::Stronghold; });
+  assert(campaignKeep != campaign.buildings().end() && campaignStronghold != campaign.buildings().end());
+  assert(campaign.enemyBuildingsRemaining() == 4);
+  assert(campaignKeep->x < campaign.width() * TileSize / 2.0 && campaignKeep->y > campaign.height() * TileSize / 2.0);
+  assert(std::hypot(campaignStronghold->x - campaignKeep->x, campaignStronghold->y - campaignKeep->y) > 30 * TileSize);
+  assert(std::any_of(campaign.nodes().begin(), campaign.nodes().end(), [](const Node& node) { return node.amount >= 150; }));
+  assert(campaign.save("/tmp/radiant-realms-dynamic.save"));
+  Engine resumed;
+  assert(resumed.load("/tmp/radiant-realms-dynamic.save"));
+  assert(resumed.width() == 72 && resumed.height() == 72);
+
+  Engine waveTest(56, 40, 8);
+  auto enemyCount = [&] { return std::count_if(waveTest.units().begin(), waveTest.units().end(), [](const Unit& u) { return u.faction == Faction::Enemy; }); };
+  const auto enemiesBeforeWave = enemyCount();
+  waveTest.togglePause();waveTest.callWaveEarly();
+  assert(waveTest.waveNumber() == 1 && enemyCount() == enemiesBeforeWave + 3); // The prototype summons the wave synchronously, even if simulation is paused.
+  waveTest.update(.05);
+  assert(waveTest.waveNumber() == 1 && enemyCount() == enemiesBeforeWave + 3);waveTest.togglePause();
+  waveTest.callWaveEarly(); waveTest.update(.05);
+  waveTest.callWaveEarly(); waveTest.update(.05);
+  waveTest.callWaveEarly(); waveTest.update(.05);
+  const auto warlord = std::find_if(waveTest.units().begin(), waveTest.units().end(), [](const Unit& u) { return u.kind == UnitKind::DreadWarlord; });
+  assert(waveTest.waveNumber() == 4 && warlord != waveTest.units().end() && warlord->maxHp >= 1088);
+
+  Engine tutorial(56, 40, 12);
+  tutorial.reveal(tutorial.width() * TileSize / 2.0, tutorial.height() * TileSize / 2.0, 20);
+  double campX = 0, campY = 0; bool campSiteFound = false;
+  for (int radius = 3; radius <= 12 && !campSiteFound; ++radius) for (int y = homeY - radius; y <= homeY + radius && !campSiteFound; ++y) for (int x = homeX - radius; x <= homeX + radius; ++x) {
+    const double wx = (x + .5) * TileSize, wy = (y + .5) * TileSize;
+    if (tutorial.canPlace(BuildingKind::LumberCamp, wx, wy)) { campX = wx; campY = wy; campSiteFound = true; break; }
+  }
+  assert(campSiteFound && tutorial.place(BuildingKind::LumberCamp, campX, campY));
+  for (int i = 0; i < 600; ++i) tutorial.update(.05);
+  assert(tutorial.builtLumberCamp());
+  assert(tutorial.resources().food > 220);
+  assert(tutorial.save("/tmp/radiant-realms-tutorial.save"));
+  Engine tutorialResumed(56, 40, 12);
+  assert(tutorialResumed.load("/tmp/radiant-realms-tutorial.save"));
+  assert(tutorialResumed.builtLumberCamp());
+
+  Engine heroTrainingTest(56,40,106);assert(!heroTrainingTest.recruit(UnitKind::Warden));const auto heroKeep=std::find_if(heroTrainingTest.buildings().begin(),heroTrainingTest.buildings().end(),[](const Building&b){return b.kind==BuildingKind::Keep&&b.faction==Faction::Player;});assert(heroKeep!=heroTrainingTest.buildings().end()&&!heroTrainingTest.queueTraining(heroKeep->id,UnitKind::Warden));
+
+  Engine workerRoleTest(56, 40, 92);
+  int initialMaxUnitId=0;std::vector<int>initialWoodWorkers;for(const auto&u:workerRoleTest.units()){initialMaxUnitId=std::max(initialMaxUnitId,u.id);if(u.kind==UnitKind::Villager&&u.faction==Faction::Player&&u.role==WorkerRole::Wood)initialWoodWorkers.push_back(u.id);}
+  assert(workerRoleTest.recruit(UnitKind::Villager));for(int i=0;i<120;++i)workerRoleTest.update(.05);
+  const auto newWorker=std::find_if(workerRoleTest.units().begin(),workerRoleTest.units().end(),[&](const Unit&u){return u.id>initialMaxUnitId&&u.kind==UnitKind::Villager&&u.faction==Faction::Player;});assert(newWorker!=workerRoleTest.units().end()&&newWorker->role==WorkerRole::Auto);const int newWorkerId=newWorker->id;
+  workerRoleTest.assignWorkerRole(WorkerRole::Food,1);const auto assignedWorker=std::find_if(workerRoleTest.units().begin(),workerRoleTest.units().end(),[&](const Unit&u){return u.id==newWorkerId;});assert(assignedWorker!=workerRoleTest.units().end()&&assignedWorker->role==WorkerRole::Food);for(int id:initialWoodWorkers){const auto original=std::find_if(workerRoleTest.units().begin(),workerRoleTest.units().end(),[&](const Unit&u){return u.id==id;});assert(original!=workerRoleTest.units().end()&&original->role==WorkerRole::Wood);}
+
+  Engine upgradeTest(56, 40, 93);
+  const auto wardenBefore = std::find_if(upgradeTest.units().begin(), upgradeTest.units().end(), [](const Unit& u) { return u.kind == UnitKind::Warden; });
+  assert(wardenBefore != upgradeTest.units().end());
+  assert(upgradeTest.research(Technology::PlateArmor)); // The prototype lets the Codex research upgrades without a Blacksmith.
+  const auto upgradedWarden = std::find_if(upgradeTest.units().begin(), upgradeTest.units().end(), [](const Unit& u) { return u.kind == UnitKind::Warden; });
+  assert(upgradedWarden != upgradeTest.units().end() && upgradedWarden->maxHp == 425 && upgradedWarden->hp == 425 && upgradedWarden->armor == 7);
+  Engine bladeTest(56, 40, 94);
+  assert(bladeTest.research(Technology::TemperedBlades));
+  const auto temperedWarden = std::find_if(bladeTest.units().begin(), bladeTest.units().end(), [](const Unit& u) { return u.kind == UnitKind::Warden; });
+  assert(temperedWarden != bladeTest.units().end() && temperedWarden->damage == 33);
+
+  Engine flareTest(56, 40, 95);
+  const auto armoredEnemy = std::find_if(flareTest.units().begin(), flareTest.units().end(), [](const Unit& u) { return u.faction == Faction::Enemy && u.kind == UnitKind::OrcBrute; });
+  assert(armoredEnemy != flareTest.units().end());
+  const int enemyHpBeforeFlare = static_cast<int>(armoredEnemy->hp);
+  const double enemyArmor = armoredEnemy->armor;
+  assert(flareTest.solarFlare(armoredEnemy->x, armoredEnemy->y));
+  const auto scorchedEnemy = std::find_if(flareTest.units().begin(), flareTest.units().end(), [&](const Unit& u) { return u.id == armoredEnemy->id; });
+  assert(scorchedEnemy != flareTest.units().end() && scorchedEnemy->hp == enemyHpBeforeFlare - std::max(2.0, 85.0 - enemyArmor));assert(flareTest.particles().size()>=24&&flareTest.groundEffects().size()==1&&flareTest.groundEffects().front().kind==GroundEffectKind::SolarFlare);const double flareParticleLife=flareTest.particles().front().life,flareEffectLife=flareTest.groundEffects().front().life;flareTest.update(.05);assert(!flareTest.particles().empty()&&flareTest.particles().front().life<flareParticleLife&&!flareTest.groundEffects().empty()&&flareTest.groundEffects().front().life<flareEffectLife);
+
+  Engine gatherCycleTest(56,40,103);const auto cycleWorker=std::find_if(gatherCycleTest.units().begin(),gatherCycleTest.units().end(),[](const Unit&u){return u.kind==UnitKind::Villager&&u.faction==Faction::Player;});assert(cycleWorker!=gatherCycleTest.units().end());const auto cycleNode=std::min_element(gatherCycleTest.nodes().begin(),gatherCycleTest.nodes().end(),[&](const Node&a,const Node&b){const bool av=a.amount>30&&gatherCycleTest.tile(static_cast<int>(a.x/TileSize),static_cast<int>(a.y/TileSize)).seen,bv=b.amount>30&&gatherCycleTest.tile(static_cast<int>(b.x/TileSize),static_cast<int>(b.y/TileSize)).seen;if(av!=bv)return av;return std::hypot(a.x-cycleWorker->x,a.y-cycleWorker->y)<std::hypot(b.x-cycleWorker->x,b.y-cycleWorker->y);});assert(cycleNode!=gatherCycleTest.nodes().end()&&cycleNode->amount>30&&gatherCycleTest.tile(static_cast<int>(cycleNode->x/TileSize),static_cast<int>(cycleNode->y/TileSize)).seen);const int cycleWorkerId=cycleWorker->id;const double cycleNodeX=cycleNode->x,cycleNodeY=cycleNode->y;gatherCycleTest.selectAt(cycleWorker->x,cycleWorker->y);gatherCycleTest.command(cycleNodeX,cycleNodeY);bool stopsAtGatherRange=false;for(int i=0;i<300&&!stopsAtGatherRange;++i){gatherCycleTest.update(.05);const auto worker=std::find_if(gatherCycleTest.units().begin(),gatherCycleTest.units().end(),[&](const Unit&u){return u.id==cycleWorkerId;});assert(worker!=gatherCycleTest.units().end());const double nodeDistance=std::hypot(worker->x-cycleNodeX,worker->y-cycleNodeY);if(worker->order==UnitOrder::Gather&&nodeDistance<=30){stopsAtGatherRange=true;assert(nodeDistance>4);}}assert(stopsAtGatherRange);bool carriedResource=false,resumedSameNode=false;for(int i=0;i<2400&&!resumedSameNode;++i){gatherCycleTest.update(.05);const auto worker=std::find_if(gatherCycleTest.units().begin(),gatherCycleTest.units().end(),[&](const Unit&u){return u.id==cycleWorkerId;});assert(worker!=gatherCycleTest.units().end());if(worker->carry>0)carriedResource=true;if(carriedResource&&worker->carry<=0&&worker->order==UnitOrder::Gather&&worker->gatherTargetSet){resumedSameNode=std::hypot(worker->gatherX-cycleNodeX,worker->gatherY-cycleNodeY)<1;}}assert(resumedSameNode);assert(gatherCycleTest.save("/tmp/radiant-realms-gather-cycle.save"));Engine gatherCycleLoaded(56,40,104);assert(gatherCycleLoaded.load("/tmp/radiant-realms-gather-cycle.save"));const auto cycleLoadedWorker=std::find_if(gatherCycleLoaded.units().begin(),gatherCycleLoaded.units().end(),[&](const Unit&u){return u.id==cycleWorkerId;});assert(cycleLoadedWorker!=gatherCycleLoaded.units().end()&&cycleLoadedWorker->gatherTargetSet&&std::hypot(cycleLoadedWorker->gatherX-cycleNodeX,cycleLoadedWorker->gatherY-cycleNodeY)<1);
+
+  Engine gatherCommandTest(56, 40, 97);
+  const auto gatherer = std::find_if(gatherCommandTest.units().begin(), gatherCommandTest.units().end(), [](const Unit& u) { return u.kind == UnitKind::Villager && u.faction == Faction::Player; });
+  const auto targetNode = std::find_if(gatherCommandTest.nodes().begin(), gatherCommandTest.nodes().end(), [&](const Node& n) { return n.amount > 0 && gatherCommandTest.tile(static_cast<int>(n.x/TileSize), static_cast<int>(n.y/TileSize)).seen; });
+  assert(gatherer != gatherCommandTest.units().end() && targetNode != gatherCommandTest.nodes().end());
+  const int gathererId = gatherer->id;
+  const NodeKind requestedNode = targetNode->kind;
+  const double requestedX = targetNode->x, requestedY = targetNode->y;
+  gatherCommandTest.selectAt(gatherer->x, gatherer->y);
+  gatherCommandTest.command(requestedX, requestedY);
+  const auto orderedGatherer = std::find_if(gatherCommandTest.units().begin(), gatherCommandTest.units().end(), [&](const Unit& u) { return u.id == gathererId; });
+  const WorkerRole expectedRole = requestedNode == NodeKind::Tree ? WorkerRole::Wood : requestedNode == NodeKind::Stone ? WorkerRole::Stone : requestedNode == NodeKind::Gold ? WorkerRole::Gold : WorkerRole::Food;
+  assert(orderedGatherer != gatherCommandTest.units().end() && orderedGatherer->order == UnitOrder::Gather && orderedGatherer->role == expectedRole && orderedGatherer->carryKind == requestedNode);
+  gatherCommandTest.command(0, 0); // A manual move must not be overwritten by the villager's automatic gathering role.
+  gatherCommandTest.update(.05);
+  const auto movedGatherer = std::find_if(gatherCommandTest.units().begin(), gatherCommandTest.units().end(), [&](const Unit& u) { return u.id == gathererId; });
+  assert(movedGatherer != gatherCommandTest.units().end() && movedGatherer->order == UnitOrder::Move);
+
+  Engine moveOverrideTest(56,40,107);const auto overrideHero=std::find_if(moveOverrideTest.units().begin(),moveOverrideTest.units().end(),[](const Unit&u){return u.kind==UnitKind::Warden&&u.faction==Faction::Player;});const auto overrideEnemy=std::find_if(moveOverrideTest.units().begin(),moveOverrideTest.units().end(),[](const Unit&u){return u.faction==Faction::Enemy;});assert(overrideHero!=moveOverrideTest.units().end()&&overrideEnemy!=moveOverrideTest.units().end());const int overrideHeroId=overrideHero->id;const double overrideX=overrideEnemy->x,overrideY=overrideEnemy->y;moveOverrideTest.selectAt(overrideHero->x,overrideHero->y);moveOverrideTest.command(overrideX,overrideY,false,true);const auto forcedMover=std::find_if(moveOverrideTest.units().begin(),moveOverrideTest.units().end(),[&](const Unit&u){return u.id==overrideHeroId;});assert(forcedMover!=moveOverrideTest.units().end()&&forcedMover->order==UnitOrder::Move&&forcedMover->targetId==-1&&!forcedMover->attackMove);assert(moveOverrideTest.groundEffects().size()==1&&moveOverrideTest.groundEffects().front().kind==GroundEffectKind::MoveRing);
+
+  Engine attackMoveTest(56, 40, 98);
+  const auto movingHero = std::find_if(attackMoveTest.units().begin(), attackMoveTest.units().end(), [](const Unit& u) { return u.kind == UnitKind::Warden; });
+  assert(movingHero != attackMoveTest.units().end());
+  const int movingHeroId = movingHero->id;
+  const double attackMoveX = movingHero->x - 100, attackMoveY = movingHero->y;
+  attackMoveTest.selectAt(movingHero->x, movingHero->y);
+  attackMoveTest.command(attackMoveX, attackMoveY, true);
+  for (int i = 0; i < 50; ++i) attackMoveTest.update(.05);
+  const auto arrivedHero = std::find_if(attackMoveTest.units().begin(), attackMoveTest.units().end(), [&](const Unit& u) { return u.id == movingHeroId; });
+  assert(arrivedHero != attackMoveTest.units().end() && arrivedHero->order == UnitOrder::Idle && !arrivedHero->attackMove);
+
+  Engine obstaclePathTest(56,40,99);const auto pathHero=std::find_if(obstaclePathTest.units().begin(),obstaclePathTest.units().end(),[](const Unit&u){return u.kind==UnitKind::Warden&&u.faction==Faction::Player;});const auto pathKeep=std::find_if(obstaclePathTest.buildings().begin(),obstaclePathTest.buildings().end(),[](const Building&b){return b.kind==BuildingKind::Keep&&b.faction==Faction::Player;});assert(pathHero!=obstaclePathTest.units().end()&&pathKeep!=obstaclePathTest.buildings().end());const int pathHeroId=pathHero->id;const double pathGoalX=pathHero->x,pathGoalY=pathHero->y-160;assert(std::abs(pathGoalX-pathKeep->x)<24&&pathGoalY<pathKeep->y-pathKeep->height*TileSize*.5-7);obstaclePathTest.selectAt(pathHero->x,pathHero->y);obstaclePathTest.command(pathGoalX,pathGoalY);for(int i=0;i<200;++i)obstaclePathTest.update(.05);const auto pathArrived=std::find_if(obstaclePathTest.units().begin(),obstaclePathTest.units().end(),[&](const Unit&u){return u.id==pathHeroId;});assert(pathArrived!=obstaclePathTest.units().end()&&std::hypot(pathArrived->x-pathGoalX,pathArrived->y-pathGoalY)<24);
+
+  Engine enemySelectTest(56,40,108);const auto selectEnemyBuilding=std::find_if(enemySelectTest.buildings().begin(),enemySelectTest.buildings().end(),[](const Building&b){return b.faction==Faction::Enemy;});assert(selectEnemyBuilding!=enemySelectTest.buildings().end());const int enemySelectId=selectEnemyBuilding->id;enemySelectTest.selectAt(selectEnemyBuilding->x,selectEnemyBuilding->y);assert(enemySelectTest.selectedBuildingId()!=enemySelectId);enemySelectTest.reveal(selectEnemyBuilding->x,selectEnemyBuilding->y,0);enemySelectTest.selectAt(selectEnemyBuilding->x,selectEnemyBuilding->y);assert(enemySelectTest.selectedBuildingId()==enemySelectId);
+
+  Engine researchFeedbackTest(56,40,100);assert(!researchFeedbackTest.research(Technology::SanctumBlueprint));assert(researchFeedbackTest.banner().find("Citadel Tier II")!=std::string::npos);
+
+  Engine placementFeedbackTest(56,40,101);assert(!placementFeedbackTest.place(BuildingKind::ArcheryRange,300,300));assert(placementFeedbackTest.banner().find("Royal Codex")!=std::string::npos);
+
+  Engine trainingFeedbackTest(56,40,102);const auto feedbackBarracks=std::find_if(trainingFeedbackTest.buildings().begin(),trainingFeedbackTest.buildings().end(),[](const Building&b){return b.kind==BuildingKind::Barracks&&b.faction==Faction::Player;});assert(feedbackBarracks!=trainingFeedbackTest.buildings().end());assert(!trainingFeedbackTest.queueTraining(feedbackBarracks->id,UnitKind::Swordsman));assert(trainingFeedbackTest.banner().find("Requires Chivalric Order")!=std::string::npos);
+
+  Engine workerRoleResetTest(56,40,103);workerRoleResetTest.update(.05);const auto roleWorker=std::find_if(workerRoleResetTest.units().begin(),workerRoleResetTest.units().end(),[](const Unit&u){return u.kind==UnitKind::Villager&&u.faction==Faction::Player&&u.role==WorkerRole::Wood&&u.gatherTargetSet;});assert(roleWorker!=workerRoleResetTest.units().end());const int roleWorkerId=roleWorker->id;workerRoleResetTest.assignWorkerRole(WorkerRole::Wood,-1);const auto resetWorker=std::find_if(workerRoleResetTest.units().begin(),workerRoleResetTest.units().end(),[&](const Unit&u){return u.id==roleWorkerId;});assert(resetWorker!=workerRoleResetTest.units().end()&&resetWorker->role==WorkerRole::Auto&&!resetWorker->gatherTargetSet);
+
+  Engine clearSelectionTest(56,40,104);clearSelectionTest.selectArmy();assert(clearSelectionTest.selectedCount()>0);clearSelectionTest.clearSelection();assert(clearSelectionTest.selectedCount()==0&&clearSelectionTest.selectedBuildingId()==-1);
+
+  Engine rectangleSelectionTest(56,40,105);const auto rectangleUnit=std::find_if(rectangleSelectionTest.units().begin(),rectangleSelectionTest.units().end(),[](const Unit&u){return u.faction==Faction::Player;});assert(rectangleUnit!=rectangleSelectionTest.units().end());rectangleSelectionTest.selectRectangle(rectangleUnit->x-1,rectangleUnit->y-13,rectangleUnit->x+1,rectangleUnit->y-11);assert(rectangleSelectionTest.selectedCount()==1);
+
+  Engine sameKindSelectionTest(56,40,106);const auto sameKindUnit=std::find_if(sameKindSelectionTest.units().begin(),sameKindSelectionTest.units().end(),[](const Unit&u){return u.faction==Faction::Player&&u.kind==UnitKind::Spearman;});assert(sameKindUnit!=sameKindSelectionTest.units().end());sameKindSelectionTest.selectAt(sameKindUnit->x,sameKindUnit->y,false,true);assert(sameKindSelectionTest.selectedCount()==2);
+
+  Engine additiveSelectionTest(56,40,107);additiveSelectionTest.selectArmy();assert(additiveSelectionTest.selectedCount()>0);additiveSelectionTest.selectAt(-500,-500,true);assert(additiveSelectionTest.selectedCount()==0);
+
+  Engine affordabilityTest(56,40,108);assert(affordabilityTest.canAfford(BuildingKind::Cottage));assert(!affordabilityTest.canAfford(BuildingKind::Keep));
+
+  Engine workerSpeedBase(56,40,110),workerSpeedBoosted(56,40,110);assert(workerSpeedBoosted.research(Technology::ForesterAxes));const auto baseWorker=std::find_if(workerSpeedBase.units().begin(),workerSpeedBase.units().end(),[](const Unit&u){return u.kind==UnitKind::Villager&&u.faction==Faction::Player;});const auto boostedWorker=std::find_if(workerSpeedBoosted.units().begin(),workerSpeedBoosted.units().end(),[](const Unit&u){return u.kind==UnitKind::Villager&&u.faction==Faction::Player;});assert(baseWorker!=workerSpeedBase.units().end()&&boostedWorker!=workerSpeedBoosted.units().end());assert(std::abs(boostedWorker->speed/baseWorker->speed-1.15)<1e-9);const int baseWorkerId=baseWorker->id,boostedWorkerId=boostedWorker->id;const double baseX=baseWorker->x,baseY=baseWorker->y;workerSpeedBase.selectAt(baseX,baseY);workerSpeedBoosted.selectAt(boostedWorker->x,boostedWorker->y);workerSpeedBase.command(baseX+500,baseY,false,true);workerSpeedBoosted.command(baseX+500,baseY,false,true);workerSpeedBase.update(.05);workerSpeedBoosted.update(.05);const auto movedBaseWorker=std::find_if(workerSpeedBase.units().begin(),workerSpeedBase.units().end(),[&](const Unit&u){return u.id==baseWorkerId;});const auto movedBoostedWorker=std::find_if(workerSpeedBoosted.units().begin(),workerSpeedBoosted.units().end(),[&](const Unit&u){return u.id==boostedWorkerId;});assert(movedBaseWorker!=workerSpeedBase.units().end()&&movedBoostedWorker!=workerSpeedBoosted.units().end());assert(std::hypot(movedBoostedWorker->x-baseX,movedBoostedWorker->y-baseY)>std::hypot(movedBaseWorker->x-baseX,movedBaseWorker->y-baseY));
+
+  Engine nodeSelectTest(0,0,109);const auto selectNodeIt=std::find_if(nodeSelectTest.nodes().begin(),nodeSelectTest.nodes().end(),[&](const Node&n){return !nodeSelectTest.tile(static_cast<int>(n.x/TileSize),static_cast<int>(n.y/TileSize)).visible;});assert(selectNodeIt!=nodeSelectTest.nodes().end());const double selectNodeX=selectNodeIt->x,selectNodeY=selectNodeIt->y;nodeSelectTest.reveal(selectNodeX,selectNodeY,0);for(int i=0;i<3;++i)nodeSelectTest.update(.05);assert(nodeSelectTest.tile(static_cast<int>(selectNodeX/TileSize),static_cast<int>(selectNodeY/TileSize)).seen&&!nodeSelectTest.tile(static_cast<int>(selectNodeX/TileSize),static_cast<int>(selectNodeY/TileSize)).visible);nodeSelectTest.selectAt(selectNodeX,selectNodeY);assert(nodeSelectTest.selectedNode()!=nullptr&&nodeSelectTest.selectedNode()->x==selectNodeX);nodeSelectTest.selectAt(-500,-500);assert(nodeSelectTest.selectedNode()==nullptr);
+
+  Engine commandTest(56, 40, 96);
+  const auto testKeep = std::find_if(commandTest.buildings().begin(), commandTest.buildings().end(), [](const Building& b) { return b.kind == BuildingKind::Keep && b.faction == Faction::Player; });
+  assert(testKeep != commandTest.buildings().end());
+  commandTest.selectArmy();
+  commandTest.command(testKeep->x, testKeep->y);
+  for (const auto& u : commandTest.units()) if (u.selected) assert(std::abs(u.targetX - testKeep->x) >= testKeep->width * TileSize * .5 + 7 || std::abs(u.targetY - testKeep->y) >= testKeep->height * TileSize * .5 + 7);
+
+  Engine rallyTest(56, 40, 101);rallyTest.startRealm(1);const auto rallyBarracks=std::find_if(rallyTest.buildings().begin(),rallyTest.buildings().end(),[](const Building&b){return b.faction==Faction::Player&&b.kind==BuildingKind::Barracks;});assert(rallyBarracks!=rallyTest.buildings().end());const int rallyBarracksId=rallyBarracks->id;double rallyX=-1,rallyY=-1;for(int y=0;y<rallyTest.height()&&rallyX<0;++y)for(int x=0;x<rallyTest.width();++x){const auto&t=rallyTest.tile(x,y);const double px=(x+.5)*TileSize,py=(y+.5)*TileSize;if(t.seen&&rallyTest.walkable(px,py)&&std::none_of(rallyTest.buildings().begin(),rallyTest.buildings().end(),[&](const Building&b){return std::abs(px-b.x)<b.width*TileSize*.5+8&&std::abs(py-b.y)<b.height*TileSize*.5+8;})){rallyX=px;rallyY=py;break;}}assert(rallyX>=0&&rallyTest.setRallyPoint(rallyBarracksId,rallyX,rallyY));assert(rallyTest.canSetRallyPoint(rallyTest.keepId())&&rallyTest.setRallyPoint(rallyTest.keepId(),rallyX,rallyY));assert(!rallyTest.setRallyPoint(rallyBarracksId,rallyBarracks->x,rallyBarracks->y));assert(!rallyTest.setRallyPoint(-1,rallyX,rallyY));assert(rallyTest.save("/tmp/radiant-realms-rally.save"));Engine rallyLoaded(56,40,102);assert(rallyLoaded.load("/tmp/radiant-realms-rally.save"));const auto loadedBarracks=std::find_if(rallyLoaded.buildings().begin(),rallyLoaded.buildings().end(),[&](const Building&b){return b.id==rallyBarracksId;});assert(loadedBarracks!=rallyLoaded.buildings().end()&&loadedBarracks->rallySet&&loadedBarracks->rallyX==rallyX&&loadedBarracks->rallyY==rallyY);assert(rallyLoaded.queueTraining(rallyBarracksId,UnitKind::Spearman));int rallyMaxUnitId=0;for(const auto&u:rallyLoaded.units())rallyMaxUnitId=std::max(rallyMaxUnitId,u.id);for(int i=0;i<150;++i)rallyLoaded.update(.05);const auto ralliedUnit=std::find_if(rallyLoaded.units().begin(),rallyLoaded.units().end(),[&](const Unit&u){return u.id>rallyMaxUnitId&&u.kind==UnitKind::Spearman;});assert(ralliedUnit!=rallyLoaded.units().end()&&ralliedUnit->order==UnitOrder::Move&&ralliedUnit->targetX==rallyX&&ralliedUnit->targetY==rallyY);
+
+  Engine longRun(0,0,245);for(int i=0;i<6000&&!longRun.won()&&!longRun.defeated();++i)longRun.update(.05);assert(longRun.waveNumber()>=2);for(const auto&u:longRun.units())assert(std::isfinite(u.x)&&std::isfinite(u.y)&&std::isfinite(u.hp));
+
+  Engine climate(28, 20, 91);
+  for (int i = 0; i < 650; ++i) climate.update(.05);
+  assert(climate.weather() == Weather::Clear && !climate.winter()); // The authored opening weather remains sunny for at least the first half-minute.
+  std::cout << "Engine smoke tests passed.\n";
+}
