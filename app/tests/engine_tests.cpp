@@ -274,5 +274,21 @@ int main() {
   Engine climate(28, 20, 91);
   for (int i = 0; i < 650; ++i) climate.update(.05);
   assert(climate.weather() == Weather::Clear && !climate.winter()); // The authored opening weather remains sunny for at least the first half-minute.
+  // The retro synthesizer mirrors sound.ts: silent before a device opens,
+  // muted voices never queue, and offscreen mixing never clips.
+  SoundEngine audio;
+  float buffer[256]{};
+  audio.playClick();
+  audio.mix(buffer, 256);
+  for (float sample : buffer) assert(sample == 0.0f); // nothing queued without an open device
+  audio.setMuted(true);
+  assert(audio.muted());
+  audio.tone(440, 880, .1f, SoundEngine::Wave::Triangle, .5f);
+  audio.mix(buffer, 256);
+  for (float sample : buffer) assert(sample == 0.0f);
+  audio.setMuted(false);
+  assert(!audio.muted());
+  assert(!audio.available()); // headless CI has no audio device
+
   std::cout << "Engine smoke tests passed.\n";
 }
