@@ -47,7 +47,7 @@ struct Frontend {
   std::unordered_map<std::string,ArtImage> artImages;RRPicture windowPicture{},artGhostMask{};RRRenderFormat* argbFormat{};SDL_Texture* minimapTerrain{};std::chrono::steady_clock::time_point minimapUpdated{};
 #endif
   RRDisplay* display{}; RRWindow window{}; RRGC gc{}; int screen{}; Engine game;
-  double camX{},camY{},zoom{1},mouseWX{},mouseWY{};
+  double camX{},camY{},zoom{1},mouseWX{},mouseWY{};double camVX{},camVY{},panDirX{},panDirY{};
   bool panUp{},panDown{},panLeft{},panRight{},dragging{},selectDragging{},attackMode{},moveMode{},placing{},flareMode{},rallyMode{};
   bool techMenu{},campaignMenu{},helpMenu{};
   BuildingKind placement{BuildingKind::LumberCamp}; WorkerRole selectedRole{WorkerRole::Wood};
@@ -64,6 +64,11 @@ struct Frontend {
     loadArt("arclands/Buildings/tent.png","barracks",false);
     loadArt("arclands/Buildings/sanctuary.png","sunsanctum",false);
     loadArt("arclands/Buildings/wooden_wall.png","wooden_wall",false);
+    // Complete Arc Lands teaser-pack integration: the sapling (one of the six
+    // resource sprites) and the 9-glyph resource icon strip were bundled but
+    // never drawn. Wire both in so the whole pack is exercised by the game.
+    loadArt("arclands/Resources/sapling.png","sapling",false);
+    for(int r=0;r<9;++r)loadArt("arclands/Icons/resources.png",("res_"+std::to_string(r)).c_str(),false,r*16,0,16,16);
     minimapTerrain=SDL_CreateTexture(display->renderer,SDL_PIXELFORMAT_ARGB8888,SDL_TEXTUREACCESS_STATIC,200,108);if(minimapTerrain)SDL_SetTextureBlendMode(minimapTerrain,SDL_BLENDMODE_NONE);
 #endif
     if(!game.load(savePath))game.startRealm(1);centerOnKeep();
@@ -254,7 +259,15 @@ struct Frontend {
 #endif
     return false;
   }
-  void drawNodes(double layerMin=-1e30,double layerMax=1e30){const double z=viewZoom();const int s=std::max(1,static_cast<int>(std::round(3*z)));for(const auto&n:game.nodes())if(n.amount>0&&game.tile(static_cast<int>(n.x/TileSize),static_cast<int>(n.y/TileSize)).seen){const double sortY=n.y+12;if(sortY<layerMin||sortY>=layerMax)continue;const int x=static_cast<int>((n.x-camX)*z),y=static_cast<int>((n.y-camY)*z);const bool inSight=visible(n.x,n.y);if(n.kind==NodeKind::Tree){drawTreeSprite(x,y,s,inSight,n.oak,static_cast<int>(n.x/TileSize),static_cast<int>(n.y/TileSize));}else if(n.kind==NodeKind::Stone||n.kind==NodeKind::Gold){if(!drawRockSprite(x,y,inSight)){const char*rock=inSight?"#85898a":"#4b5050";const char*light=inSight?"#b7b7ad":"#62645e";rect(x-10*s,y-8*s,20*s,8*s,rock,"#3b4142");rect(x-8*s,y-14*s,16*s,8*s,light,"#3b4142");rect(x-3*s,y-19*s,9*s,7*s,rock,"#3b4142");}if(n.kind==NodeKind::Gold){rect(x-6*s,y-11*s,3*s,2*s,inSight?"#efc56d":"#77603b");rect(x+3*s,y-15*s,3*s,2*s,inSight?"#c18a48":"#665137");rect(x+5*s,y-7*s,3*s,2*s,inSight?"#efc56d":"#77603b");if(inSight&&static_cast<int>(game.elapsed()*4+n.x/TileSize)%5==0){const int glitter=std::max(2,static_cast<int>(2*z));rect(x-static_cast<int>(3*z),y-static_cast<int>(18*z),glitter,glitter,"#fff1be");}}}else{circle(x-5*s,y-6*s,7*s,inSight?"#476951":"#303d35","#28352c");circle(x+5*s,y-7*s,7*s,inSight?"#7e9d56":"#46533c","#28352c");circle(x,y-9*s,7*s,inSight?"#60814e":"#3c4b39","#28352c");const char*berry=inSight?"#bc635c":"#6c4849";circle(x-5*s,y-6*s,2*s,berry,"#533947");circle(x+5*s,y-7*s,2*s,berry,"#533947");circle(x+2*s,y-10*s,2*s,berry,"#533947");}if(game.selectedNode()==&n){rrSetLineStyle(display,gc,std::max(1u,static_cast<unsigned>(std::round(3*z))),LineSolid,CapButt,JoinMiter);rrSetColor(display,gc,color("#f5da78"));rrDrawEllipse(display,window,gc,x-static_cast<int>(22*z),y-static_cast<int>(13*z),static_cast<unsigned>(44*z),static_cast<unsigned>(26*z),0,360*64);rrSetLineStyle(display,gc,1,LineSolid,CapButt,JoinMiter);}}}
+  void drawNodes(double layerMin=-1e30,double layerMax=1e30){const double z=viewZoom();const int s=std::max(1,static_cast<int>(std::round(3*z)));for(const auto&n:game.nodes())if(n.amount>0&&game.tile(static_cast<int>(n.x/TileSize),static_cast<int>(n.y/TileSize)).seen){const double sortY=n.y+12;if(sortY<layerMin||sortY>=layerMax)continue;const int x=static_cast<int>((n.x-camX)*z),y=static_cast<int>((n.y-camY)*z);const bool inSight=visible(n.x,n.y);if(n.kind==NodeKind::Tree){
+#ifdef RR_HAS_SDL
+        std::uint32_t treeHash=static_cast<std::uint32_t>(n.x/TileSize)*1664525u+static_cast<std::uint32_t>(n.y/TileSize)*1013904223u;
+        const bool young=(treeHash%6u)==0;const auto sap=artImages.find("sapling");
+        if(young&&sap!=artImages.end()){const double z=viewZoom();const int sw=static_cast<int>(22*z),sh=static_cast<int>(17*z);rrSetColor(display,gc,color("#34343a"));rrFillEllipse(display,window,gc,x-static_cast<int>(11*z),y+static_cast<int>(3*z),static_cast<unsigned>(std::max(2,static_cast<int>(20*z))),static_cast<unsigned>(std::max(2,static_cast<int>(8*z))),0,360*64);drawArt("sapling",x-sw/2,y-sh,sw,sh);}
+        else
+#endif
+        drawTreeSprite(x,y,s,inSight,n.oak,static_cast<int>(n.x/TileSize),static_cast<int>(n.y/TileSize));
+      }else if(n.kind==NodeKind::Stone||n.kind==NodeKind::Gold){if(!drawRockSprite(x,y,inSight)){const char*rock=inSight?"#85898a":"#4b5050";const char*light=inSight?"#b7b7ad":"#62645e";rect(x-10*s,y-8*s,20*s,8*s,rock,"#3b4142");rect(x-8*s,y-14*s,16*s,8*s,light,"#3b4142");rect(x-3*s,y-19*s,9*s,7*s,rock,"#3b4142");}if(n.kind==NodeKind::Gold){rect(x-6*s,y-11*s,3*s,2*s,inSight?"#efc56d":"#77603b");rect(x+3*s,y-15*s,3*s,2*s,inSight?"#c18a48":"#665137");rect(x+5*s,y-7*s,3*s,2*s,inSight?"#efc56d":"#77603b");if(inSight&&static_cast<int>(game.elapsed()*4+n.x/TileSize)%5==0){const int glitter=std::max(2,static_cast<int>(2*z));rect(x-static_cast<int>(3*z),y-static_cast<int>(18*z),glitter,glitter,"#fff1be");}}}else{circle(x-5*s,y-6*s,7*s,inSight?"#476951":"#303d35","#28352c");circle(x+5*s,y-7*s,7*s,inSight?"#7e9d56":"#46533c","#28352c");circle(x,y-9*s,7*s,inSight?"#60814e":"#3c4b39","#28352c");const char*berry=inSight?"#bc635c":"#6c4849";circle(x-5*s,y-6*s,2*s,berry,"#533947");circle(x+5*s,y-7*s,2*s,berry,"#533947");circle(x+2*s,y-10*s,2*s,berry,"#533947");}if(game.selectedNode()==&n){rrSetLineStyle(display,gc,std::max(1u,static_cast<unsigned>(std::round(3*z))),LineSolid,CapButt,JoinMiter);rrSetColor(display,gc,color("#f5da78"));rrDrawEllipse(display,window,gc,x-static_cast<int>(22*z),y-static_cast<int>(13*z),static_cast<unsigned>(44*z),static_cast<unsigned>(26*z),0,360*64);rrSetLineStyle(display,gc,1,LineSolid,CapButt,JoinMiter);}}}
   void drawFrontierProps(double layerMin=-1e30,double layerMax=1e30){
     if(game.realmId()!=1)return;const auto keep=std::find_if(game.buildings().begin(),game.buildings().end(),[&](const Building&b){return b.id==game.keepId();});if(keep==game.buildings().end())return;
     const double z=viewZoom();const int s=std::max(1,static_cast<int>(std::round(2*z)));
@@ -285,6 +298,10 @@ struct Frontend {
       const std::string key=useJar?"jar":"crate";const auto supply=artImages.find(key);if(supply!=artImages.end()){const double scale=useJar?1.12:1.3;const int sw=static_cast<int>(supply->second.width*scale*z),sh=static_cast<int>(supply->second.height*scale*z);usedSprite=drawArt(key,x-sw/2,y-sh,sw,sh);}
 #endif
       if(!usedSprite){rect(x-7*s,y-8*s,14*s,12*s,"#986747","#3c3033");rect(x-6*s,y-7*s,12*s,3*s,"#c0945e");line(x-5*s,y-1*s,x+5*s,y-1*s,"#d5b170");rect(x-2*s,y-4*s,4*s,4*s,"#6a5040");}}
+    // Young Arc Lands saplings (teaser-pack sprite) dotted through the meadow.
+#ifdef RR_HAS_SDL
+    for(const auto&at:std::initializer_list<std::pair<double,double>>{{-4.2,1.2},{-1.0,-3.6},{3.7,-2.1},{8.4,2.9},{-9.1,-1.4},{11.0,3.4},{-12.4,0.4}}){if(!inLayer(at.second))continue;auto [x,y]=point(at.first,at.second);const auto sap=artImages.find("sapling");if(sap!=artImages.end()){const int sw=static_cast<int>(sap->second.width*0.9*z),sh=static_cast<int>(sap->second.height*0.9*z);drawArt("sapling",x-sw/2,y-sh,sw,sh);}}
+#endif
   }
   void drawPixelUnit(const Unit&u,int x,int ground,int cell){
 
@@ -424,7 +441,7 @@ struct Frontend {
     struct Entry{int value;const char*label;const char*shade;int icon;};
     const Entry entries[4]={{r.wood,"WOOD","#d7c194",0},{r.stone,"STONE","#c1c7c3",1},{r.food,"FOOD","#b9d17b",2},{r.gold,"GOLD","#efc35a",3}};
     int rx=330;for(const auto&e:entries){rect(rx-8,10,92,52,"#1a1e27","#3c3a44");
-      if(e.icon==0)iconWood(rx+2,28,2);else if(e.icon==1)iconStone(rx+2,28,2);else if(e.icon==2)iconFood(rx+2,28,2);else iconCoin(rx+2,28,2);
+      {const char*resKey=e.icon==0?"res_0":e.icon==1?"res_1":e.icon==2?"res_2":"res_3";const int rs=22,offX=e.icon==3?6:2;const auto rit=artImages.find(resKey);if(rit!=artImages.end())drawArt(resKey,rx+offX,24,rs,rs);else if(e.icon==0)iconWood(rx+2,28,2);else if(e.icon==1)iconStone(rx+2,28,2);else if(e.icon==2)iconFood(rx+2,28,2);else iconCoin(rx+2,28,2);}
       text(rx+18,24,e.label,"#8f8a92");pixelText(rx+18,40,std::to_string(e.value),e.shade);rx+=100;}
     rect(rx-8,10,110,52,"#1a1e27","#3c3a44");iconPeople(rx+8,28,1);text(rx+24,24,"POPULATION","#8f8a92");
     pixelText(rx+24,40,std::to_string(game.population())+" / "+std::to_string(game.populationCap()),"#f4e8cb");
@@ -642,11 +659,10 @@ struct Frontend {
   }
   void edgePan(){
     if(dragging)return;
-    const int margin=6;const double step=14/viewZoom();
-    if(mouseY>=HeaderH&&mouseY<ViewH-124){if(mouseX<margin)camX-=step;else if(mouseX>ViewW-margin)camX+=step;}
-    if(mouseX>=0&&mouseX<ViewW&&mouseY>=HeaderH&&mouseY<ViewH){if(mouseY<HeaderH+margin)camY-=step;else if(mouseY>ViewH-margin)camY+=step;}
-    if(mouseY>HeaderH-32&&mouseY<HeaderH+margin+2&&mouseX<24)camY-=step*0.6;
-    clampCamera();
+    const int margin=6;const double dir=1.0;
+    if(mouseY>=HeaderH&&mouseY<ViewH-124){if(mouseX<margin)panDirX-=dir;else if(mouseX>ViewW-margin)panDirX+=dir;}
+    if(mouseX>=0&&mouseX<ViewW&&mouseY>=HeaderH&&mouseY<ViewH){if(mouseY<HeaderH+margin)panDirY-=dir;else if(mouseY>ViewH-margin)panDirY+=dir;}
+    if(mouseY>HeaderH-32&&mouseY<HeaderH+margin+2&&mouseX<24)panDirY-=0.6;
   }
   void drawHud(){
     drawTopBar();drawObjectivesModern();drawAdvisor();drawRaidWatch();drawMinimapPanel();drawInspector();drawCommandDock();drawModeHint();drawPauseWinOverlays();
@@ -735,17 +751,28 @@ int main(int argc,char**argv) {
       }
       else if(e.type==MotionNotify){
         if(ui.mouseX!=e.xmotion.x||ui.mouseY!=e.xmotion.y){ui.mouseX=e.xmotion.x;ui.mouseY=e.xmotion.y;}
-        if(ui.dragging){const double z=ui.viewZoom();ui.camX-=(e.xmotion.x-ui.lastX)/z;ui.camY-=(e.xmotion.y-ui.lastY)/z;ui.lastX=e.xmotion.x;ui.lastY=e.xmotion.y;}
+        if(ui.dragging){const double z=ui.viewZoom();ui.camX-=(e.xmotion.x-ui.lastX)/z;ui.camY-=(e.xmotion.y-ui.lastY)/z;ui.lastX=e.xmotion.x;ui.lastY=e.xmotion.y;ui.camVX=0;ui.camVY=0;}
         ui.worldAt(e.xmotion.x,e.xmotion.y);
         if(ui.minimapDragging)ui.panFromMinimap(e.xmotion.x,e.xmotion.y);
       }
     }
     const auto now=std::chrono::steady_clock::now();const double dt=std::chrono::duration<double>(now-previous).count();previous=now;
-    const int panX=static_cast<int>(ui.panRight)-static_cast<int>(ui.panLeft),panY=static_cast<int>(ui.panDown)-static_cast<int>(ui.panUp);const double pan=490*std::min(dt,.05)/ui.viewZoom()*(panX&&panY?std::sqrt(.5):1.0);
-    ui.camX+=panX*pan;
-    ui.camY+=panY*pan;
-    ui.clampCamera();
+    // Smooth, inertial camera: ease the camera velocity toward the input
+    // direction so panning glides into motion and settles instead of snapping.
+    // The zoom stays at integer steps (pixel-perfect / crisp); only the motion
+    // is eased, which is what makes the view feel smooth.
+    ui.panDirX=static_cast<double>(static_cast<int>(ui.panRight)-static_cast<int>(ui.panLeft));
+    ui.panDirY=static_cast<double>(static_cast<int>(ui.panDown)-static_cast<int>(ui.panUp));
     ui.edgePan();
+    if(ui.panDirX!=0&&ui.panDirY!=0){ui.panDirX*=0.70710678;ui.panDirY*=0.70710678;}
+    const double panSpeed=560.0/ui.viewZoom();
+    const double targetVX=ui.panDirX*panSpeed,targetVY=ui.panDirY*panSpeed;
+    const double k=1.0-std::exp(-std::min(dt,.05)*9.0);
+    ui.camVX+=(targetVX-ui.camVX)*k;
+    ui.camVY+=(targetVY-ui.camVY)*k;
+    ui.camX+=ui.camVX*std::min(dt,.05);
+    ui.camY+=ui.camVY*std::min(dt,.05);
+    ui.clampCamera();
     ui.game.update(std::min(dt,.05));
     gameAudio.serviceStream();
     if(std::chrono::duration<double>(now-lastSave).count()>8){ui.game.save(ui.savePath);lastSave=now;}
