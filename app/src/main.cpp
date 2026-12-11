@@ -12,7 +12,7 @@
 #include <unordered_map>
 #ifdef RR_HAS_SDL
 #include "radiant/sdl_compat.hpp"
-#include <SDL_image.h>
+#include <SDL3_image/SDL_image.h>
 #include <memory>
 #endif
 
@@ -21,7 +21,7 @@ using namespace radiant;
 int main() {
   Engine game;
   std::cout << "Radiant Realms - C++ campaign engine (headless build)\n"
-            << "Build with SDL2 to run the native game window.\n"
+            << "Build with SDL3 to run the native game window.\n"
             << "Realm: " << game.realmName() << " | " << game.width() << "x" << game.height()
             << " tiles | " << game.units().size() << " units | " << game.nodes().size() << " finite deposits\n";
   return 0;
@@ -68,15 +68,17 @@ struct Frontend {
 #ifdef RR_HAS_SDL
   bool loadArt(const char*file,const char*key,bool dim,int cropX=0,int cropY=0,int cropW=0,int cropH=0,bool hearth=false,bool keyedGrass=false){
     const std::string path=std::string(RR_ART_DIR)+"/"+file;SDL_Surface*source=IMG_Load(path.c_str());if(!source)return false;
-    SDL_Surface*rgba=SDL_ConvertSurfaceFormat(source,SDL_PIXELFORMAT_RGBA32,0);SDL_FreeSurface(source);if(!rgba)return false;
+    // SDL3 dropped SDL_ConvertSurfaceFormat and SDL_MUSTLOCK: surfaces can be
+    // converted in place by format and are always lockable.
+    SDL_Surface*rgba=(source->format==SDL_PIXELFORMAT_RGBA32)?source:SDL_ConvertSurface(source,SDL_PIXELFORMAT_RGBA32);if(rgba!=source)SDL_DestroySurface(source);if(!rgba)return false;
     if(cropW<=0)cropW=rgba->w;if(cropH<=0)cropH=rgba->h;
-    if(cropX<0||cropY<0||cropW<=0||cropH<=0||cropX+cropW>rgba->w||cropY+cropH>rgba->h){SDL_FreeSurface(rgba);return false;}
-    RRPixmap pixmap=rrCreatePixmap(display,window,cropW,cropH,32);if(!pixmap){SDL_FreeSurface(rgba);return false;}
+    if(cropX<0||cropY<0||cropW<=0||cropH<=0||cropX+cropW>rgba->w||cropY+cropH>rgba->h){SDL_DestroySurface(rgba);return false;}
+    RRPixmap pixmap=rrCreatePixmap(display,window,cropW,cropH,32);if(!pixmap){SDL_DestroySurface(rgba);return false;}
     RRImage image{};image.width=cropW;image.height=cropH;image.data=static_cast<char*>(std::calloc(static_cast<size_t>(cropW)*cropH,4));
-    if(!image.data){rrFreePixmap(display,pixmap);SDL_FreeSurface(rgba);return false;}
-    if(SDL_MUSTLOCK(rgba))SDL_LockSurface(rgba);
-    for(int y=0;y<cropH;++y)for(int x=0;x<cropW;++x){Uint32 pixel=*reinterpret_cast<Uint32*>(static_cast<Uint8*>(rgba->pixels)+(y+cropY)*rgba->pitch+(x+cropX)*4);Uint8 r,g,b,a;SDL_GetRGBA(pixel,rgba->format,&r,&g,&b,&a);if(keyedGrass&&std::abs(static_cast<int>(r)-110)<3&&std::abs(static_cast<int>(g)-173)<3&&std::abs(static_cast<int>(b)-87)<3)a=0;if(dim){r=static_cast<Uint8>(r*.48+34);g=static_cast<Uint8>(g*.48+34);b=static_cast<Uint8>(b*.48+38);}else if(hearth&&b>r+37&&g>r+13&&r<112){const Uint8 oldR=r,oldB=b;r=std::min(255,static_cast<int>(oldR*.54+oldB*.54+49));g=std::min(255,static_cast<int>(g*.65+11));b=std::min(255,static_cast<int>(oldB*.32+16));}rrPutPixel(&image,x,y,(static_cast<unsigned>(a)<<24)|(static_cast<unsigned>(r)<<16)|(static_cast<unsigned>(g)<<8)|b);}
-    if(SDL_MUSTLOCK(rgba))SDL_UnlockSurface(rgba);SDL_FreeSurface(rgba);rrUploadImage(display,pixmap,gc,&image,0,0,0,0,cropW,cropH);std::free(image.data);artImages[key]={pixmap,cropW,cropH,{}};return true;
+    if(!image.data){rrFreePixmap(display,pixmap);SDL_DestroySurface(rgba);return false;}
+    SDL_LockSurface(rgba);
+    for(int y=0;y<cropH;++y)for(int x=0;x<cropW;++x){Uint32 pixel=*reinterpret_cast<Uint32*>(static_cast<Uint8*>(rgba->pixels)+(y+cropY)*rgba->pitch+(x+cropX)*4);Uint8 r,g,b,a;SDL_GetRGBA(pixel,SDL_GetPixelFormatDetails(rgba->format),nullptr,&r,&g,&b,&a);if(keyedGrass&&std::abs(static_cast<int>(r)-110)<3&&std::abs(static_cast<int>(g)-173)<3&&std::abs(static_cast<int>(b)-87)<3)a=0;if(dim){r=static_cast<Uint8>(r*.48+34);g=static_cast<Uint8>(g*.48+34);b=static_cast<Uint8>(b*.48+38);}else if(hearth&&b>r+37&&g>r+13&&r<112){const Uint8 oldR=r,oldB=b;r=std::min(255,static_cast<int>(oldR*.54+oldB*.54+49));g=std::min(255,static_cast<int>(g*.65+11));b=std::min(255,static_cast<int>(oldB*.32+16));}rrPutPixel(&image,x,y,(static_cast<unsigned>(a)<<24)|(static_cast<unsigned>(r)<<16)|(static_cast<unsigned>(g)<<8)|b);}
+    SDL_UnlockSurface(rgba);SDL_DestroySurface(rgba);rrUploadImage(display,pixmap,gc,&image,0,0,0,0,cropW,cropH);std::free(image.data);artImages[key]={pixmap,cropW,cropH,{}};return true;
   }
   bool drawArt(const std::string&key,int x,int y,int w,int h,bool flip=false,double opacity=1.0){ auto it=artImages.find(key);if(it==artImages.end()||!windowPicture||w<=0||h<=0)return false;auto&a=it->second;const std::string variant=std::to_string(w)+"x"+std::to_string(h)+(flip?"f":"n");auto cached=a.scaled.find(variant);RRPicture picture;if(cached!=a.scaled.end())picture=cached->second;else{const double sx=static_cast<double>(a.width)/w,sy=static_cast<double>(a.height)/h;RRTransform transform={{{rrDoubleToFixed(flip?-sx:sx),0,rrDoubleToFixed(flip?a.width:0)},{0,rrDoubleToFixed(sy),0},{0,0,rrDoubleToFixed(1)}}};picture=rrRenderCreatePicture(display,a.pixmap,argbFormat,0,nullptr);rrRenderSetPictureTransform(display,picture,&transform);rrRenderSetPictureFilter(display,picture,FilterNearest,nullptr,0);a.scaled.emplace(variant,picture);}rrRenderComposite(display,PictOpOver,picture,opacity<.999?artGhostMask:None,windowPicture,0,0,0,0,x,y,w,h);return true;}
 #endif
@@ -127,7 +129,7 @@ struct Frontend {
     if(alpha<=0||w<=0||h<=0)return;
     SDL_SetRenderDrawBlendMode(display->renderer,SDL_BLENDMODE_BLEND);
     SDL_SetRenderDrawColor(display->renderer,16,22,30,static_cast<Uint8>(std::max(0,std::min(255,alpha*255/100))));
-    SDL_Rect r{x,y,w,h};SDL_RenderFillRect(display->renderer,&r);
+    SDL_FRect r{static_cast<float>(x),static_cast<float>(y),static_cast<float>(w),static_cast<float>(h)};SDL_RenderFillRect(display->renderer,&r);
     SDL_SetRenderDrawBlendMode(display->renderer,SDL_BLENDMODE_NONE);
   }
   // Gentle blue haze hugging the circular world rim so the horizon reads deep.
@@ -138,7 +140,7 @@ struct Frontend {
     const int inner=std::max(4,radius-4),outer=radius+std::max(3,static_cast<int>(3*z));
     SDL_SetRenderDrawBlendMode(display->renderer,SDL_BLENDMODE_BLEND);
     SDL_SetRenderDrawColor(display->renderer,23,35,46,46);
-    for(int ring=inner;ring<=outer;++ring)for(int a=0;a<360;a+=2){const double rad=a*3.14159265358979/180;SDL_RenderDrawPoint(display->renderer,cx+static_cast<int>(ring*std::cos(rad)),cy+static_cast<int>(ring*std::sin(rad)));}
+    for(int ring=inner;ring<=outer;++ring)for(int a=0;a<360;a+=2){const double rad=a*3.14159265358979/180;SDL_RenderPoint(display->renderer,static_cast<float>(cx+static_cast<int>(ring*std::cos(rad))),static_cast<float>(cy+static_cast<int>(ring*std::sin(rad))));}
     SDL_SetRenderDrawBlendMode(display->renderer,SDL_BLENDMODE_NONE);
   }
   // Frontier I's Azure Ford bridge: cobbled stone curbs with worn timber planks.
@@ -586,7 +588,7 @@ struct Frontend {
       }
       SDL_UpdateTexture(minimapTerrain,nullptr,pixels.data(),200*sizeof(std::uint32_t));minimapUpdated=now;
     }
-    if(minimapTerrain){SDL_Rect dst{px,py,mapW,mapH};SDL_RenderCopy(display->renderer,minimapTerrain,nullptr,&dst);}
+    if(minimapTerrain){const SDL_FRect dst{static_cast<float>(px),static_cast<float>(py),static_cast<float>(mapW),static_cast<float>(mapH)};SDL_RenderTexture(display->renderer,minimapTerrain,nullptr,&dst);}
 #endif
     for(const auto&n:game.nodes())if(n.amount>0&&(n.kind==NodeKind::Stone||n.kind==NodeKind::Gold)&&game.tile(static_cast<int>(n.x/TileSize),static_cast<int>(n.y/TileSize)).seen){const int x=px+static_cast<int>(n.x/(game.width()*TileSize)*mapW),y=py+static_cast<int>(n.y/(game.height()*TileSize)*mapH);rect(x,y,2,2,n.kind==NodeKind::Gold?"#f1c953":"#c1c8c4");}
     for(const auto&b:game.buildings()){if(b.faction==Faction::Enemy&&!visible(b))continue;const int x=px+static_cast<int>(b.x/(game.width()*TileSize)*mapW),y=py+static_cast<int>(b.y/(game.height()*TileSize)*mapH),bw=std::max(3,b.width*mapW/game.width()),bh=std::max(3,b.height*mapH/game.height());rect(x-bw/2,y-bh/2,bw,bh,b.faction==Faction::Player?"#edd192":"#d67b70");}
@@ -707,6 +709,7 @@ int main(int argc,char**argv) {
     ui.clampCamera();
     ui.edgePan();
     ui.game.update(std::min(dt,.05));
+    gameAudio.serviceStream();
     if(std::chrono::duration<double>(now-lastSave).count()>8){ui.game.save(ui.savePath);lastSave=now;}
     ui.render();
     const auto frameElapsed=std::chrono::steady_clock::now()-frameStart;const auto targetFrame=std::chrono::milliseconds(16);if(frameElapsed<targetFrame)std::this_thread::sleep_for(targetFrame-frameElapsed);

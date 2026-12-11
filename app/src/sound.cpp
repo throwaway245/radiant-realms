@@ -5,7 +5,7 @@
 #include <cstring>
 
 #ifdef RR_HAS_SDL
-#include <SDL.h>
+#include <SDL3/SDL.h>
 #endif
 
 namespace radiant {
@@ -77,34 +77,55 @@ void SoundEngine::mix(float* out, int frames) {
 
 #ifdef RR_HAS_SDL
 namespace {
-void AudioCallback(void* userdata, Uint8* stream, int length) {
-  auto* engine = static_cast<SoundEngine*>(userdata);
-  std::vector<float> scratch(static_cast<size_t>(length / sizeof(float)));
-  engine->mix(scratch.data(), static_cast<int>(scratch.size()));
-  std::memcpy(stream, scratch.data(), scratch.size() * sizeof(float));
-}
+// SDL3 streams are fed from the game thread. Keeping the chunk small bounds the
+// added latency while an idle stream stays silent (mix() returns zeros).
+constexpr int StreamChunkFrames = 256;
 }  // namespace
 #endif
+
+void SoundEngine::serviceStream() {
+#ifdef RR_HAS_SDL
+  auto* stream_ = static_cast<SDL_AudioStream*>(streamHandle_);
+  if (!stream_) return;
+  const int queued = SDL_GetAudioStreamQueued(stream_);
+  const int target = static_cast<int>(sizeof(float)) * StreamChunkFrames;
+  if (queued > target * 4) return;  // device is behind; avoid unbounded growth
+  float scratch[StreamChunkFrames]{};
+  mix(scratch, StreamChunkFrames);
+  SDL_PutAudioStreamData(stream_, scratch, static_cast<int>(sizeof(scratch)));
+#else
+  (void)0;
+#endif
+}
 
 bool SoundEngine::open() {
 #ifdef RR_HAS_SDL
   if (handle_) return true;
-  if (SDL_InitSubSystem(SDL_INIT_AUDIO) != 0) return false;
-  SDL_AudioSpec want{}, have{};
-  want.freq = static_cast<int>(SampleRate);
-  want.format = AUDIO_F32SYS;
+  if (!SDL_InitSubSystem(SDL_INIT_AUDIO)) return false;
+  // SDL3 opens the device first and then binds a stream to it: this removes the
+  // SDL2 audio spec negotiation loop and the SDL_AUDIO_ALLOW_* flags.
+  SDL_AudioSpec want{};
+  want.format = SDL_AUDIO_F32;
   want.channels = 1;
-  want.samples = 512;
-  want.callback = AudioCallback;
-  want.userdata = this;
-  const std::uint32_t device = SDL_OpenAudioDevice(nullptr, 0, &want, &have, SDL_AUDIO_ALLOW_FREQUENCY_CHANGE);
+  want.freq = static_cast<int>(SampleRate);
+  const SDL_AudioDeviceID device = SDL_OpenAudioDevice(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &want);
   if (!device) {
     SDL_QuitSubSystem(SDL_INIT_AUDIO);
     return false;
   }
+  SDL_AudioSpec have{};
+  if (SDL_GetAudioDeviceFormat(device, &have, nullptr)) {
+    deviceRate_ = have.freq > 0 ? have.freq : want.freq;
+  }
+  SDL_AudioStream* stream = SDL_CreateAudioStream(&want, &have);
+  if (!stream || !SDL_BindAudioStream(device, stream)) {
+    if (stream) SDL_DestroyAudioStream(stream);
+    SDL_CloseAudioDevice(device);
+    SDL_QuitSubSystem(SDL_INIT_AUDIO);
+    return false;
+  }
+  streamHandle_ = stream;
   handle_ = device;
-  deviceRate_ = have.freq > 0 ? have.freq : want.freq;
-  SDL_PauseAudioDevice(device, 0);
   return true;
 #else
   return false;
@@ -115,6 +136,8 @@ void SoundEngine::close() {
   {const std::lock_guard<std::mutex> lock(mutex_);voices_.clear();}
 #ifdef RR_HAS_SDL
   if (!handle_) return;
+  if (streamHandle_) SDL_DestroyAudioStream(static_cast<SDL_AudioStream*>(streamHandle_));
+  streamHandle_ = nullptr;
   SDL_CloseAudioDevice(handle_);
   SDL_QuitSubSystem(SDL_INIT_AUDIO);
 #endif
