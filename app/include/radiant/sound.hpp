@@ -60,8 +60,10 @@ class SoundEngine {
       tone(notes[i], notes[i], 0.18f, Wave::Square, 0.070f, 0.12f * static_cast<float>(i));
   }
 
-  // Real-time mixer callback; public so the SDL audio thread can reach it.
+  // Renders `frames` of mono float samples. Public so tests can exercise it.
   void mix(float* out, int frames);
+  // Pushes a small chunk into the bound SDL3 audio stream (no-op without a device).
+  void serviceStream();
 
  private:
   struct Voice {
@@ -78,6 +80,10 @@ class SoundEngine {
   std::atomic<bool> muted_{false};
   std::atomic<unsigned> queued_{0};
   std::uint32_t handle_{0};
+  // Opaque SDL3 audio stream handle. Kept as void* so this header stays free of
+  // SDL and the class layout is identical in every translation unit (the engine
+  // is built with RR_HAS_SDL while the tests are not).
+  void* streamHandle_{nullptr};
   double deviceRate_{SampleRate};
 };
 

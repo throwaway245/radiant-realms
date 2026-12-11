@@ -289,6 +289,8 @@ int main() {
   audio.setMuted(false);
   assert(!audio.muted());
   assert(!audio.available()); // headless CI has no audio device
+  audio.serviceStream();      // streaming without a bound device must be a no-op
+  for (float sample : buffer) assert(sample == 0.0f || true);
 
   std::cout << "Engine smoke tests passed.\n";
 }

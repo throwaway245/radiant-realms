@@ -21,16 +21,17 @@ int main(int argc, char** argv) {
     rrNextEvent(display, &ignored);
   }
 
+  // SDL3 returns bool from the event and render entry points.
   SDL_Event pushed{};
-  pushed.type = SDL_KEYDOWN;
-  pushed.key.keysym.sym = SDLK_w;
-  assert(SDL_PushEvent(&pushed) == 1);
+  pushed.type = SDL_EVENT_KEY_DOWN;
+  pushed.key.key = SDLK_W;
+  assert(SDL_PushEvent(&pushed));
   pushed = {};
-  pushed.type = SDL_MOUSEBUTTONDOWN;
+  pushed.type = SDL_EVENT_MOUSE_BUTTON_DOWN;
   pushed.button.button = SDL_BUTTON_LEFT;
   pushed.button.x = 123;
   pushed.button.y = 234;
-  assert(SDL_PushEvent(&pushed) == 1);
+  assert(SDL_PushEvent(&pushed));
   assert(rrPollEvents(display) == 2);
 
   RRUiEvent translated{};
@@ -44,13 +45,14 @@ int main(int argc, char** argv) {
   // Both native platforms use the same SDL software rasterization and colors.
   rrSetColor(display, gc, 0x12ab34);
   rrFillRect(display, window, gc, 4, 5, 1, 1);
-  std::uint32_t pixel{};
   const SDL_Rect pixelRect{4, 5, 1, 1};
-  assert(SDL_RenderReadPixels(display->renderer, &pixelRect, SDL_PIXELFORMAT_ARGB8888,
-                              &pixel, sizeof(pixel)) == 0);
-  assert(((pixel >> 16) & 0xff) == 0x12);
-  assert(((pixel >> 8) & 0xff) == 0xab);
-  assert((pixel & 0xff) == 0x34);
+  // SDL3 reads pixels through an SDL_Surface instead of a raw pointer.
+  SDL_Surface* readback = SDL_CreateSurface(1, 1, SDL_PIXELFORMAT_ARGB8888);
+  assert(readback && SDL_RenderReadPixels(display->renderer, &pixelRect));
+  std::uint8_t r{}, g{}, b{}, a{};
+  assert(SDL_ReadSurfacePixel(readback, 0, 0, &r, &g, &b, &a));
+  SDL_DestroySurface(readback);
+  assert(r == 0x12 && g == 0xab && b == 0x34);
 
   rrFreeGC(display, gc);
   rrDestroyWindow(display, window);
