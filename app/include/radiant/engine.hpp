@@ -37,6 +37,10 @@ struct Unit {
 };
 struct TrainingOrder { UnitKind kind; double remaining; };
 struct Projectile { int targetId{-1}; int sourceId{-1}; Faction faction{Faction::Player}; UnitKind kind{UnitKind::Archer}; double x{}, y{}, targetX{}, targetY{}, speed{340}, damage{}, splash{}, heal{}; };
+struct Particle { double x{}, y{}, z{}, vx{}, vy{}, vz{}, life{}, maxLife{}, gravity{190}, size{3}; std::string color; };
+struct FloatingText { double x{}, y{}, life{1}, maxLife{1}; std::string text, color; };
+enum class GroundEffectKind { SolarFlare, MoveRing, AttackRing };
+struct GroundEffect { GroundEffectKind kind{GroundEffectKind::MoveRing}; double x{}, y{}, radius{}, life{}, maxLife{}; std::string color; };
 struct Building {
   int id{}; BuildingKind kind{BuildingKind::Keep}; Faction faction{Faction::Player};
   double x{}, y{}, hp{}, maxHp{}, buildProgress{1.0}, timer{}, attackTimer{}, rallyX{}, rallyY{};
@@ -84,6 +88,9 @@ class Engine {
   const std::vector<Unit>& units() const { return units_; }
   const std::vector<Building>& buildings() const { return buildings_; }
   const std::vector<Projectile>& projectiles() const { return projectiles_; }
+  const std::vector<Particle>& particles() const { return particles_; }
+  const std::vector<FloatingText>& floatingTexts() const { return floatingTexts_; }
+  const std::vector<GroundEffect>& groundEffects() const { return groundEffects_; }
   const Resources& resources() const { return resources_; }
   int selectedCount() const;
   double elapsed() const { return elapsed_; }
@@ -137,6 +144,10 @@ class Engine {
   std::vector<Unit> units_;
   std::vector<Building> buildings_;
   std::vector<Projectile> projectiles_;
+  std::vector<Particle> particles_;
+  std::vector<FloatingText> floatingTexts_;
+  std::vector<GroundEffect> groundEffects_;
+  std::uint32_t effectSequence_{};
   Resources resources_;
   double elapsed_{}, seasonTimer_{180.0}, weatherTimer_{32.0}, raidTimer_{45.0}, passiveTimer_{}, bannerTimer_{}, fogTimer_{};
   int wave_{}, kills_{}, campsRazed_{}, trainedSoldiers_{};
@@ -157,6 +168,10 @@ class Engine {
   void updateBuildings(double dt);
   void updateEconomy(double dt);
   void updateProjectiles(double dt);
+  void updateEffects(double dt);
+  void spawnBurst(double x, double y, const std::string& color, int count);
+  void addFloatingText(double x, double y, std::string text, const std::string& color);
+  void addGroundEffect(GroundEffectKind kind, double x, double y, double radius, const std::string& color, double life);
   void updateFog();
   double nextWeatherRandom();
   void spawnRaid();
