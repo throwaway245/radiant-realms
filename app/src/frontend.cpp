@@ -25,6 +25,7 @@ namespace radiant {
 namespace {
 int ViewW=1280,ViewH=720;
 constexpr int HeaderH=72,FooterH=116,DesignW=1280,DesignH=720;
+constexpr int RenderCanvasW=960,RenderCanvasH=540;
 const Technology TechList[]={Technology::Archery,Technology::WatchtowerBlueprint,Technology::BlacksmithBlueprint,Technology::KnightTraining,Technology::SanctumBlueprint,Technology::TemperedBlades,Technology::PlateArmor,Technology::ForesterAxes,Technology::PrismaticRites};
 const BuildingKind BuildKeys[]={BuildingKind::Cottage,BuildingKind::LumberCamp,BuildingKind::Quarry,BuildingKind::Windmill,BuildingKind::Barracks,BuildingKind::ArcheryRange,BuildingKind::Watchtower,BuildingKind::Blacksmith,BuildingKind::SunSanctum,BuildingKind::StoneWall};
 const UnitKind TrainKeys[]={UnitKind::Villager,UnitKind::Spearman,UnitKind::Swordsman,UnitKind::Archer,UnitKind::Sunweaver,UnitKind::PrismPaladin};
@@ -100,7 +101,7 @@ struct Frontend {
   // every canvas pixel occupies a whole block of real screen pixels (crisp
   // pixel art) and the frame costs one texture upload instead of thousands of
   // immediate-mode draw calls.
-  SDL_Texture* pixelCanvas{}; std::vector<std::uint32_t> pixelBuffer; int canvasW{DesignW}, canvasH{DesignH}; double uToCanvas{1.0}, vToCanvas{1.0};
+  SDL_Texture* pixelCanvas{}; std::vector<std::uint32_t> pixelBuffer; int canvasW{RenderCanvasW}, canvasH{RenderCanvasH}; double uToCanvas{1.0}, vToCanvas{1.0};
   int uiW{0}, uiH{0}; double u{1.0}; int uiOffX{0}, uiOffY{0}; bool uiMode{false};
   double viewZ{1}, viewOX{0}, viewOY{0};
   int worldX(double x)const{return static_cast<int>(std::lround(x*viewZ+viewOX));}
@@ -281,20 +282,18 @@ struct Frontend {
   // native path streams ordered vertices into SDL_GPU; the CPU pixel buffer
   // remains for renderer-backed captures and fallback drivers.
   // ---------------------------------------------------------------------
-  double blitScale()const{return canvasW>0?static_cast<double>(ViewW)/canvasW:1.0;}
+  double blitScale()const{return canvasW>0&&canvasH>0?std::min(static_cast<double>(ViewW)/canvasW,static_cast<double>(ViewH)/canvasH):1.0;}
+  double viewportOffsetX()const{return (ViewW-canvasW*blitScale())*.5;}
+  double viewportOffsetY()const{return (ViewH-canvasH*blitScale())*.5;}
+  int canvasX(double screenX)const{return static_cast<int>(std::lround((screenX-viewportOffsetX())/blitScale()));}
+  int canvasY(double screenY)const{return static_cast<int>(std::lround((screenY-viewportOffsetY())/blitScale()));}
   int pickCanvasWidth(int viewW,int viewH)const{
-    // The canvas is the 1280x720 design grid blown up by the largest integer
-    // factor the window allows: a 720p window is one game pixel per screen
-    // pixel, a 1440p window uses 2x2 blocks, and so on. The world therefore
-    // always shows the same slice of the realm regardless of the window size
-    // (no aspect-ratio advantage) while every game pixel stays square.
-    const double fit=static_cast<double>(std::min(viewW,viewH*DesignW/DesignH))/DesignW;
-    const int scale=std::clamp(static_cast<int>(std::floor(fit+.0001)),1,4);
-    return std::max(320,(viewW+scale-1)/scale);
+    (void)viewW;(void)viewH;
+    return RenderCanvasW;
   }
   void createPixelCanvas(){
 #ifdef RR_HAS_SDL
-    canvasW=pickCanvasWidth(ViewW,ViewH);canvasH=std::max(180,ViewH*canvasW/ViewW);
+    canvasW=pickCanvasWidth(ViewW,ViewH);canvasH=RenderCanvasH;
     uToCanvas=static_cast<double>(canvasW)/DesignW;vToCanvas=static_cast<double>(canvasH)/DesignH;
     if(gpuCanvas&&gpuCanvas->ready()){gpuCanvas->resize(canvasW,canvasH);return;}
     if(display->gpu){
@@ -402,7 +401,8 @@ struct Frontend {
       SDL_Log("Could not upload the pixel canvas: %s",SDL_GetError());
       return;
     }
-    const SDL_FRect dst{0,0,static_cast<float>(ViewW),static_cast<float>(ViewH)};
+    const double scale=blitScale();
+    const SDL_FRect dst{static_cast<float>(viewportOffsetX()),static_cast<float>(viewportOffsetY()),static_cast<float>(canvasW*scale),static_cast<float>(canvasH*scale)};
     SDL_SetRenderDrawColor(display->renderer,8,10,16,255);
     SDL_RenderClear(display->renderer);
     SDL_RenderTexture(display->renderer,pixelCanvas,nullptr,&dst);
@@ -443,10 +443,10 @@ struct Frontend {
     if(outline){for(int i=0;i<count;++i){const RRPoint&a=points[i];const RRPoint&b=points[(i+1)%count];cLine(a.x,a.y,b.x,b.y,outline);}}
   }
   void circle(int x,int y,int r,const char*fill,const char*outline=nullptr){const std::uint32_t f=argb(fill);cEllipse(tx(x),ty(y),tw(r),tw(r),f,true);if(outline){const std::uint32_t o=argb(outline);cEllipse(tx(x),ty(y),tw(r),tw(r),o,false,std::max(1,tw(r)/5+1));}}
-  // World zoom: an integer number of canvas pixels per world pixel, so map art
-  // never lands between canvas pixels. The canvas itself already scales with the
-  // window, so zooming in magnifies the world instead of revealing more of it.
-  double viewZoom()const{return zoom;}
+  // The world uses the same effective screen zoom at every output size. The
+  // fixed 960x540 canvas represents the fitted 16:9 viewport and is scaled up
+  // once at presentation, so larger displays do not reveal extra map.
+  double viewZoom()const{return zoom/blitScale();}
   const char*fogTerrainShade(Terrain terrain)const{switch(terrain){case Terrain::Grass:return "#42414a";case Terrain::Meadow:return "#4d4c56";case Terrain::Dirt:return "#45444d";case Terrain::Cobble:return "#403f48";case Terrain::Water:return "#302f39";case Terrain::Hill:return "#4b4a54";case Terrain::Cliff:return "#383740";case Terrain::Ramp:return "#53525c";case Terrain::Sand:return "#57565f";case Terrain::Corrupted:return "#2a2932";case Terrain::Void:return "#080a10";}return "#34323c";}
   bool visible(double x,double y)const{return game.tile(static_cast<int>(x/TileSize),static_cast<int>(y/TileSize)).visible;}
   bool visible(const Building&b)const{const double hx=b.width*TileSize*.5-3,hy=b.height*TileSize*.5-3;return visible(b.x,b.y)||visible(b.x-hx,b.y-hy)||visible(b.x+hx,b.y-hy)||visible(b.x-hx,b.y+hy)||visible(b.x+hx,b.y+hy);}
@@ -465,13 +465,15 @@ struct Frontend {
   }
   void centerOnKeep(){for(const auto&b:game.buildings())if(b.id==game.keepId()){const double z=viewZoom();camX=b.x-canvasW*.5/z;camY=b.y-canvasH*.52/z;clampCamera();return;}}
   // Window-space input -> world position, honouring the canvas scale.
-  void worldAt(int x,int y){const double z=viewZoom(),bs=blitScale();mouseWX=camX+x/(z*bs);mouseWY=camY+y/(z*bs);}
-  double hudTopPixels()const{return (uiOffY+static_cast<int>(std::lround(54*u)))*blitScale();}
-  double hudBottomPixels()const{return (uiOffY+static_cast<int>(std::lround((uiH-54)*u)))*blitScale();}
-  bool mouseInsideWorld()const{const double z=viewZoom(),bs=blitScale();const double x=(mouseWX-camX)*z*bs,y=(mouseWY-camY)*z*bs;return x>=0&&x<ViewW&&y>hudTopPixels()&&y<hudBottomPixels();}
+  void worldAt(int x,int y){const double z=viewZoom(),bs=blitScale();mouseWX=camX+(x-viewportOffsetX())/(z*bs);mouseWY=camY+(y-viewportOffsetY())/(z*bs);}
+  double hudTopPixels()const{return viewportOffsetY()+(uiOffY+static_cast<int>(std::lround(54*u)))*blitScale();}
+  double hudBottomPixels()const{return viewportOffsetY()+(uiOffY+static_cast<int>(std::lround((uiH-54)*u)))*blitScale();}
+  bool inWorldScreen(double x,double y)const{return x>=viewportOffsetX()&&x<viewportOffsetX()+canvasW*blitScale()&&y>hudTopPixels()&&y<hudBottomPixels();}
+  bool mouseInsideWorld()const{const double z=viewZoom(),bs=blitScale();const double x=(mouseWX-camX)*z*bs+viewportOffsetX(),y=(mouseWY-camY)*z*bs+viewportOffsetY();return x>=viewportOffsetX()&&x<viewportOffsetX()+canvasW*bs&&y>hudTopPixels()&&y<hudBottomPixels();}
   bool worldClick(int x,int y,unsigned state){
-    worldAt(static_cast<int>(std::lround(x*blitScale())),static_cast<int>(std::lround(y*blitScale())));
-    if(y<=hudTopPixels()||y>=hudBottomPixels())return false;
+    worldAt(static_cast<int>(std::lround(x*blitScale()+viewportOffsetX())),static_cast<int>(std::lround(y*blitScale()+viewportOffsetY())));
+    const double screenY=y*blitScale()+viewportOffsetY();
+    if(screenY<=hudTopPixels()||screenY>=hudBottomPixels())return false;
     rallyMode=false;
     if(flareMode){game.solarFlare(mouseWX,mouseWY);flareMode=false;return true;}
     if(placing){if(game.place(placement,mouseWX,mouseWY)&&(!(state&ShiftMask)||!game.canAfford(placement)))placing=false;return true;}
@@ -577,9 +579,9 @@ struct Frontend {
     }
   }
   // HUD hit tests run in the same logical 1280x720 space the panels are laid out in.
-  int uiMouseX()const{return static_cast<int>(std::lround(mouseX/blitScale()));}
-  int uiMouseY()const{return static_cast<int>(std::lround(mouseY/blitScale()));}
-  bool hudHover(int x,int y,int w,int h)const{const int mx=static_cast<int>((uiMouseX()-uiOffX)/std::max(1.0,u)),my=static_cast<int>((uiMouseY()-uiOffY)/std::max(1.0,u));return mx>=x&&my>=y&&mx<x+w&&my<y+h;}
+  int uiMouseX()const{return canvasX(mouseX);}
+  int uiMouseY()const{return canvasY(mouseY);}
+  bool hudHover(int x,int y,int w,int h)const{const int mx=static_cast<int>((uiMouseX()-uiOffX)/std::max(.001,u)),my=static_cast<int>((uiMouseY()-uiOffY)/std::max(.001,u));return mx>=x&&my>=y&&mx<x+w&&my<y+h;}
   bool onMinimap(int x,int y)const{const int mapW=196,mapH=104,px=uiW-mapW-24,py=HeaderH+118;return x>=px-2&&x<px+mapW+2&&y>=py-2&&y<py+mapH+2;}
   void panFromMinimap(int x,int y){const int mapW=196,mapH=104,px=uiW-mapW-24,py=HeaderH+118;const double wx=(x-px)*game.width()*TileSize/mapW,wy=(y-py)*game.height()*TileSize/mapH;const double z=viewZoom();camX=wx-ViewW/(2*z);camY=wy-ViewH/(2*z);clampCamera();}
   const Building* selectedBuilding()const{for(const auto&b:game.buildings())if(b.id==game.selectedBuildingId())return &b;return nullptr;}
@@ -730,9 +732,9 @@ struct Frontend {
 #endif
     }
     if(flareMode&&mouseInsideWorld()){const int r=static_cast<int>(118*z);cEllipse(worldX(mouseWX),worldY(mouseWY),r,r,argb("#ffe17a"),false,std::max(1,static_cast<int>(z)));}
-    if(selectDragging){const double bs=blitScale();const int mx=static_cast<int>(std::lround(mouseX/bs)),my=static_cast<int>(std::lround(mouseY/bs));
-      const int x=std::min(static_cast<int>(std::lround(selectStartX/bs)),mx),y=std::min(static_cast<int>(std::lround(selectStartY/bs)),my);
-      const int w=std::abs(static_cast<int>(std::lround(selectStartX/bs))-mx),h=std::abs(static_cast<int>(std::lround(selectStartY/bs))-my);
+    if(selectDragging){const int mx=canvasX(mouseX),my=canvasY(mouseY),startX=canvasX(selectStartX),startY=canvasY(selectStartY);
+      const int x=std::min(startX,mx),y=std::min(startY,my);
+      const int w=std::abs(startX-mx),h=std::abs(startY-my);
       if(w>0&&h>0){const std::uint32_t sel=argb("#f0d17b");cFill(x,y,w,1,sel);cFill(x,y+h-1,w,1,sel);cFill(x,y,1,h,sel);cFill(x+w-1,y,1,h,sel);}}
     drawWeather();
   }
@@ -921,7 +923,7 @@ struct Frontend {
   // whole magnification steps. The camera is stored in world pixels; the screen
   // cascade is world -> canvas (integer zoom) -> window (nearest-neighbour).
   void zoomStep(int step){const double cx=camX+canvasW/(2*viewZoom()),cy=camY+canvasH/(2*viewZoom());zoom=std::clamp(std::round(zoom)+step,1.0,6.0);camX=cx-canvasW/(2*viewZoom());camY=cy-canvasH/(2*viewZoom());clampCamera();}
-  void zoomAt(int x,int y,double factor){const double oldZoom=viewZoom(),bs=blitScale(),wx=camX+x/(oldZoom*bs),wy=camY+y/(oldZoom*bs);const int step=factor>1?1:-1;zoom=std::clamp(std::round(zoom)+step,1.0,6.0);camX=wx-x/(viewZoom()*bs);camY=wy-y/(viewZoom()*bs);clampCamera();}
+  void zoomAt(int x,int y,double factor){const double oldZoom=viewZoom(),bs=blitScale(),cx=(x-viewportOffsetX())/bs,cy=(y-viewportOffsetY())/bs,wx=camX+cx/oldZoom,wy=camY+cy/oldZoom;const int step=factor>1?1:-1;zoom=std::clamp(std::round(zoom)+step,1.0,6.0);camX=wx-cx/viewZoom();camY=wy-cy/viewZoom();clampCamera();}
   void togglePlacement(BuildingKind kind){if(!game.isBuildingUnlocked(kind)){techMenu=true;placing=flareMode=attackMode=moveMode=rallyMode=false;uiAudio().playClick();return;}placement=kind;placing=true;flareMode=attackMode=moveMode=rallyMode=false;uiAudio().playClick();}
   void useTech(int n){if(n<0||n>=9)return;if(game.research(TechList[n])){techMenu=false;uiAudio().playBuildComplete();}}
   void panel(int x,int y,int w,int h,const char*fill="#242732"){rect(x,y,w,h,fill,"#5c5557");line(x+1,y+1,x+w-2,y+1,"#5c5557");rect(x+2,y+h-2,w-4,1,"#181c25");}
@@ -1217,16 +1219,14 @@ struct Frontend {
     if(mouseY>header-32*blitScale()&&mouseY<header+margin+2&&mouseX<24*blitScale())panDirY-=0.6;
   }
   // ---------------------------------------------------------------------
-  // HUD space. The drawn HUD keeps its 1280x720 design layout; these helpers map
-  // that layout onto the pixel canvas, and while uiMode is on every primitive
-  // wrapper subtracts the anchor and multiplies by the integer UI factor so a
-  // HUD pixel is a whole number of canvas pixels too.
+  // HUD elements share the same fixed 16:9 canvas as the world. The 1280x720
+  // layout scales uniformly into 960x540 before the completed frame is enlarged.
   // ---------------------------------------------------------------------
   void drawHud(){
-    u=std::max(1.0,std::min(static_cast<double>(canvasW)/DesignW,static_cast<double>(canvasH)/DesignH));
+    u=std::min(static_cast<double>(canvasW)/DesignW,static_cast<double>(canvasH)/DesignH);
     uiW=DesignW;uiH=DesignH;
     uiOffX=(canvasW-static_cast<int>(std::lround(uiW*u)))/2;uiOffY=(canvasH-static_cast<int>(std::lround(uiH*u)))/2;
-    HEADER=HeaderH*u;FOOTER=FooterH*u;
+    HEADER=HeaderH;FOOTER=FooterH;
     uiMode=true;drawHudPanels();uiMode=false;
   }
   void drawHudPanels(){
@@ -1239,6 +1239,7 @@ struct Frontend {
     line(x+4,y+3,x+w-5,y+3,"#627796");
     line(x+4,y+h-4,x+w-5,y+h-4,"#465d83");
   }
+  bool hudArt(const std::string&key,int x,int y,int w,int h){return drawArt(key,tx(x),ty(y),tw(w),tw(h));}
   void arcTab(int x,int y,int w,int h,bool active,int index){
     rect(x,y,w,h,active?"#aab8ca":"#344970",active?"#172544":"#152544");
     rect(x+2,y+2,w-4,h-4,active?"#eee7cc":"#26395f");
@@ -1259,7 +1260,7 @@ struct Frontend {
     struct Res{int value;const char*key;};
     const Res resources[]={{r.wood,"res_0"},{r.stone,"res_1"},{r.food,"res_2"},{r.gold,"res_3"}};
     for(int i=0;i<4;++i){const int bx=x+119+i*44;rect(bx,top+7,42,34,"#1b2b4d","#172440");
-      if(!drawArt(resources[i].key,bx+4,top+9,20,20)){if(i==0)iconWood(bx+11,top+20,1);else if(i==1)iconStone(bx+12,top+20,1);else if(i==2)iconFood(bx+12,top+20,1);else iconCoin(bx+12,top+20,1);}
+      if(!hudArt(resources[i].key,bx+4,top+9,20,20)){if(i==0)iconWood(bx+11,top+20,1);else if(i==1)iconStone(bx+12,top+20,1);else if(i==2)iconFood(bx+12,top+20,1);else iconCoin(bx+12,top+20,1);}
       pixelText(bx+3,top+37,std::to_string(resources[i].value),"#f0e7ce");}
     arcFrame(316,top,292,h);
     arcTab(324,top+8,28,30,false,1);arcTab(358,top+8,28,30,false,2);arcTab(392,top+8,28,30,false,3);
@@ -1285,11 +1286,11 @@ struct Frontend {
     const int count=6,slotW=std::max(38,(dockW-126)/count);
     for(int i=0;i<count;++i){const int bx=dockX+119+i*slotW;rect(bx,y+8,slotW-4,30,"#21365d","#172440");
       if(dockTab==0){
-        if(i==0)drawArt("cottage",bx+5,y+9,24,24);
+        if(i==0)hudArt("cottage",bx+5,y+9,24,24);
         else if(i==1)iconWood(bx+17,y+22,1);
         else if(i==2)iconStone(bx+17,y+22,1);
         else if(i==3)iconWheat(bx+17,y+22,1);
-        else if(i==4)drawArt("barracks",bx+5,y+9,24,24);
+        else if(i==4)hudArt("barracks",bx+5,y+9,24,24);
         else iconSwords(bx+17,y+22,1);
         pixelText(bx+slotW-16,y+34,std::to_string(i+1),"#d7dbe0");
       }else if(dockTab==1){iconPeople(bx+slotW/2-2,y+21,1);pixelText(bx+slotW/2-7,y+35,std::string(1,"VRKEMP"[i]),"#f0e7ce");}
@@ -1298,8 +1299,8 @@ struct Frontend {
     // Small fast controls live at the far edge and remain visible without covering the map.
   }
   bool compactHudClick(int x,int y,unsigned state){
-    const int cx=static_cast<int>(std::lround((x-uiOffX)/std::max(1.0,u)));
-    const int cy=static_cast<int>(std::lround((y-uiOffY)/std::max(1.0,u)));
+    const int cx=static_cast<int>(std::lround((x-uiOffX)/std::max(.001,u)));
+    const int cy=static_cast<int>(std::lround((y-uiOffY)/std::max(.001,u)));
     if(cy>=6&&cy<54){
       if(cx>=16&&cx<110){dockTab=std::clamp((cx-16)/34,0,2);uiAudio().playClick();return true;}
       if(cx>=324&&cx<426){dockTab=std::clamp((cx-324)/34,0,2);uiAudio().playClick();return true;}
@@ -1400,7 +1401,7 @@ int runFrontend() {
       else if(e.type==ButtonPress){
         if(e.xbutton.button==Button4)ui.zoomAt(e.xbutton.x,e.xbutton.y,1.15);
         else if(e.xbutton.button==Button5)ui.zoomAt(e.xbutton.x,e.xbutton.y,1/1.15);
-        else if(e.xbutton.button==Button3){const bool onMap=ui.onMinimap(ui.uiMouseX(),ui.uiMouseY());const bool inWorld=e.xbutton.y>ui.HEADER&&e.xbutton.y<ViewH-132*ui.blitScale();if(inWorld&&!onMap&&!ui.techMenu&&!ui.campaignMenu&&!ui.helpMenu&&!ui.game.relicChoicePending()&&!ui.placing&&!ui.flareMode){ui.worldAt(e.xbutton.x,e.xbutton.y);if(ui.rallyMode){if(ui.game.setRallyPoint(ui.game.selectedBuildingId(),ui.mouseWX,ui.mouseWY))ui.rallyMode=false;}else ui.game.command(ui.mouseWX,ui.mouseWY,ui.attackMode,ui.moveMode);ui.attackMode=ui.moveMode=false;}}
+        else if(e.xbutton.button==Button3){const bool onMap=ui.onMinimap(ui.uiMouseX(),ui.uiMouseY());const bool inWorld=ui.inWorldScreen(e.xbutton.x,e.xbutton.y);if(inWorld&&!onMap&&!ui.techMenu&&!ui.campaignMenu&&!ui.helpMenu&&!ui.game.relicChoicePending()&&!ui.placing&&!ui.flareMode){ui.worldAt(e.xbutton.x,e.xbutton.y);if(ui.rallyMode){if(ui.game.setRallyPoint(ui.game.selectedBuildingId(),ui.mouseWX,ui.mouseWY))ui.rallyMode=false;}else ui.game.command(ui.mouseWX,ui.mouseWY,ui.attackMode,ui.moveMode);ui.attackMode=ui.moveMode=false;}}
         else if(e.xbutton.button==Button2||(e.xbutton.button==Button1&&(e.xbutton.state&Mod1Mask))){ui.dragging=true;ui.lastX=e.xbutton.x;ui.lastY=e.xbutton.y;}
         else if(e.xbutton.button==Button1){ui.worldAt(e.xbutton.x,e.xbutton.y);ui.selectDragging=true;ui.selectStartX=e.xbutton.x;ui.selectStartY=e.xbutton.y;ui.selectStartWX=ui.mouseWX;ui.selectStartWY=ui.mouseWY;}
       }
@@ -1411,8 +1412,8 @@ int runFrontend() {
           ui.dragging=false;ui.worldAt(e.xbutton.x,e.xbutton.y);
           if(ui.selectDragging){
             const bool box=std::abs(e.xbutton.x-ui.selectStartX)>7||std::abs(e.xbutton.y-ui.selectStartY)>7;
-            const int hx=ui.uiMouseX(),hy=ui.uiMouseY();const bool inWorld=e.xbutton.y>ui.HEADER&&e.xbutton.y<ViewH-132*ui.blitScale()&&!ui.onMinimap(hx,hy);
-            const bool startInWorld=ui.selectStartY>ui.HEADER&&ui.selectStartY<ViewH-132*ui.blitScale()&&!ui.onMinimap(static_cast<int>(std::lround(ui.selectStartX/ui.blitScale())),static_cast<int>(std::lround(ui.selectStartY/ui.blitScale())));
+            const int hx=ui.uiMouseX(),hy=ui.uiMouseY();const bool inWorld=ui.inWorldScreen(e.xbutton.x,e.xbutton.y)&&!ui.onMinimap(hx,hy);
+            const bool startInWorld=ui.inWorldScreen(ui.selectStartX,ui.selectStartY)&&!ui.onMinimap(ui.canvasX(ui.selectStartX),ui.canvasY(ui.selectStartY));
             if((ui.moveMode||ui.attackMode)&&inWorld&&(!box||startInWorld)&&!ui.placing&&!ui.flareMode&&!ui.techMenu&&!ui.campaignMenu&&!ui.helpMenu&&!ui.game.relicChoicePending()){ui.worldAt(e.xbutton.x,e.xbutton.y);ui.game.command(ui.mouseWX,ui.mouseWY,ui.attackMode,ui.moveMode);ui.attackMode=ui.moveMode=false;}
             else if(box){if(startInWorld&&inWorld&&!ui.placing&&!ui.flareMode&&!ui.techMenu&&!ui.campaignMenu&&!ui.helpMenu&&!ui.game.relicChoicePending())ui.game.selectRectangle(ui.selectStartWX,ui.selectStartWY,ui.mouseWX,ui.mouseWY,(e.xbutton.state&ShiftMask)!=0);}
             else if(ui.game.relicChoicePending()||ui.techMenu||ui.campaignMenu||ui.helpMenu)
@@ -1424,7 +1425,7 @@ int runFrontend() {
       }
       else if(e.type==MotionNotify){
         if(ui.mouseX!=e.xmotion.x||ui.mouseY!=e.xmotion.y){ui.mouseX=e.xmotion.x;ui.mouseY=e.xmotion.y;}
-        if(ui.dragging){const double z=ui.viewZoom();ui.camX-=(e.xmotion.x-ui.lastX)/z;ui.camY-=(e.xmotion.y-ui.lastY)/z;ui.lastX=e.xmotion.x;ui.lastY=e.xmotion.y;ui.camVX=0;ui.camVY=0;}
+        if(ui.dragging){const double z=ui.viewZoom()*ui.blitScale();ui.camX-=(e.xmotion.x-ui.lastX)/z;ui.camY-=(e.xmotion.y-ui.lastY)/z;ui.lastX=e.xmotion.x;ui.lastY=e.xmotion.y;ui.camVX=0;ui.camVY=0;}
         ui.worldAt(e.xmotion.x,e.xmotion.y);
         if(ui.minimapDragging)ui.panFromMinimap(ui.uiMouseX(),ui.uiMouseY());
       }
@@ -1438,7 +1439,7 @@ int runFrontend() {
     ui.panDirY=static_cast<double>(static_cast<int>(ui.panDown)-static_cast<int>(ui.panUp));
     ui.edgePan();
     if(ui.panDirX!=0&&ui.panDirY!=0){ui.panDirX*=0.70710678;ui.panDirY*=0.70710678;}
-    const double panSpeed=560.0/ui.viewZoom();
+    const double panSpeed=560.0/ui.zoom;
     const double targetVX=ui.panDirX*panSpeed,targetVY=ui.panDirY*panSpeed;
     const double k=1.0-std::exp(-std::min(dt,.05)*9.0);
     ui.camVX+=(targetVX-ui.camVX)*k;
