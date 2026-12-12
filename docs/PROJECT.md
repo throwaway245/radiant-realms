@@ -36,6 +36,8 @@ Many biomes have lakes and rivers as well that act as obstacles during play.
 
 There is both a weather cycle and a season cycle. Weather is mostly sunny but can also be rainy, reducing the view range of troops and buildings. The seasons cycle between summer (default) and winter (lakes are frozen; rain becomes snow instead).
 
+Most buildings and troops can be upgraded in exchange for resources. The upgraded versions of the buildings and troops are different in appearance and are better/more effective at their job.
+
 # Art style
 
 The art style is heavily inspired by Arc Lands (pixel art, small but prominent color palette, thick dark outlines).
