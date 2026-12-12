@@ -149,7 +149,7 @@ void Engine::generateWorld(){
   tiles_.assign(static_cast<size_t>(width_*height_),{});std::mt19937 rng(seed_);std::uniform_real_distribution<double> r(0,1);
   const double cx=width_/2.0,cy=height_/2.0,radius=std::min(width_,height_)*.5;
   for(int y=0;y<height_;++y)for(int x=0;x<width_;++x){
-    Tile& t=tiles_[static_cast<size_t>(y*width_+x)];const double dx=x+.5-cx,dy=y+.5-cy,d=std::hypot(dx,dy),rad=d/radius;
+    Tile& t=tiles_[static_cast<size_t>(y*width_+x)];const double dx=x+.5-cx,dy=y+.5-cy,d=std::hypot(dx,dy);
     const double nearest=std::hypot(std::max(std::abs(dx)-.5,0.0),std::max(std::abs(dy)-.5,0.0));
     const double river=std::abs(x-(width_*.57+std::sin(y*.30)*2.2));
     if(nearest>=radius)t.terrain=Terrain::Void;
