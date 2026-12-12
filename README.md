@@ -2,11 +2,11 @@
 
 Radiant Realms is a playable, real-time strategy prototype. Build a settlement, gather finite resources, and lead your company through three campaign realms.
 
-## Run the redesign
+## Run the browser build
 
-From the repository root, run `npm install` and `npm run dev`. The game opens directly in Sunlit Meadowlands, with a Keep, villagers, and a small company ready to command. Run `npm run build` for a production build.
+From the repository root, run `npm install` and `npm run dev`. The game opens on the Radiant Realms main menu, painted with the frontier's key art. **Start Test Level** leads to the Sunlit Meadowlands frontier outpost, with a Keep, villagers, and a small company ready to command; **Level Editor** is present as a locked preview of the planned realm workshop. Run `npm run build` for a production build.
 
-The redesigned browser entry point is `src/App.tsx`. It uses the strategy engine in `prototype/src/game/`; the original prototype shell remains in `prototype/` for reference.
+The browser entry point is `src/App.tsx`. The main menu lives in `src/components/MainMenu.tsx`, the playable test scenario in `src/components/TestLevel.tsx` and its HUD in `src/components/TestLevelHud.tsx`, and the authored world data in `src/game/data.ts`.
 
 ## Native C++ port
 
