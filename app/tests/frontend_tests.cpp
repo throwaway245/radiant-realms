@@ -11,7 +11,7 @@ int main(int argc, char** argv) {
   RRDisplay* display = rrOpenDisplay(nullptr);
   assert(display);
   RRWindow window = rrCreateWindow(display, rrRootWindow(display, 0), 0, 0,
-                                   1280, 720, 0, 0, 0);
+                                    1280, 720, 0, 0, 0);
   assert(window && display->renderer);
   RRGC gc = rrCreateGC(display, window, 0, nullptr);
   assert(gc);
@@ -43,30 +43,40 @@ int main(int argc, char** argv) {
   assert(translated.xbutton.button == Button1);
   assert(translated.xbutton.x == 123 && translated.xbutton.y == 234);
 
-  // Only a complete left click on Start (or Enter) can leave the menu.
+  // Only a complete left click on a button (or Enter / E) can leave the menu:
+  // Start opens the game, Level Editor opens the editor. Right clicks and
+  // presses that slide off a button do nothing.
   using radiant::MainMenu;
   MainMenu menu;
   const int x = MainMenu::Start.x + MainMenu::Start.w / 2;
   const int start = MainMenu::Start.y + MainMenu::Start.h / 2;
   const int editor = MainMenu::Editor.y + MainMenu::Editor.h / 2;
   menu.keyDown(RRKey_space);
-  menu.button(ButtonPress, Button1, x, editor);
-  menu.button(ButtonRelease, Button1, x, editor);
   menu.button(ButtonPress, Button3, x, start);
   menu.button(ButtonRelease, Button3, x, start);
-  assert(menu.active && !menu.pressed);
+  assert(menu.active && !menu.pressed && !menu.editor);
   menu.button(ButtonPress, Button1, x, start);
   assert(menu.active && menu.pressed);
   menu.button(ButtonRelease, Button1, x, editor);
   menu.button(ButtonRelease, Button1, x, start);
-  assert(menu.active && !menu.pressed);
+  assert(menu.active && !menu.pressed && !menu.editor);
+  menu.button(ButtonPress, Button1, x, editor);
+  menu.button(ButtonRelease, Button1, x, start);
+  assert(menu.active && !menu.editor);
+  menu.button(ButtonPress, Button1, x, editor);
+  menu.button(ButtonRelease, Button1, x, editor);
+  assert(!menu.active && menu.editor);
+  menu = MainMenu{};
+  menu.keyDown(RRKey_e);
+  assert(!menu.active && menu.editor);
+  menu = MainMenu{};
   menu.button(ButtonPress, Button1, x, start);
   menu.button(ButtonRelease, Button1, x, start);
-  assert(!menu.active);
+  assert(!menu.active && !menu.editor);
   for (auto enter : {RRKey_Return, RRKey_KP_Enter}) {
     MainMenu keyboardMenu;
     keyboardMenu.keyDown(enter);
-    assert(!keyboardMenu.active);
+    assert(!keyboardMenu.active && !keyboardMenu.editor);
   }
 
   // Both native platforms use the same SDL3 renderer path and color mapping.

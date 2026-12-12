@@ -4,6 +4,7 @@
 
 #include <array>
 #include <cstdint>
+#include <memory>
 #include <string>
 #include <utility>
 #include <vector>
@@ -28,6 +29,12 @@ struct Tile { Terrain terrain{Terrain::Grass}; bool seen{false}; bool visible{fa
 // Nodes carry a stable id so the renderer can depth-sort them alongside
 // buildings and units without rescanning the list.
 struct Node { int id{}; NodeKind kind; double x{}, y{}; int amount{}; bool oak{}; };
+// Decoration placed by the level editor. It is drawn with the scene, sorted by
+// its foot line like nodes, but is never gathered and never blocks movement.
+// Fir, Oak, Berry, Stone and Gold are the gatherable props of a Level and become
+// Nodes when the level is played; every other kind stays decorative.
+enum class PropKind : unsigned char { Fir, Oak, Sapling, Mushroom, Berry, Stone, Gold, Flowers, Crate, Jar, Wagon, Fence, Lamp, Hay, Boulder };
+struct Prop { PropKind kind{PropKind::Sapling}; double x{}, y{}; };
 struct Unit {
   int id{}; UnitKind kind{UnitKind::Villager}; Faction faction{Faction::Player};
   double x{}, y{}, hp{}, maxHp{}, damage{}, armor{}, speed{}, range{};
@@ -54,6 +61,7 @@ struct Building {
 };
 struct Resources { int wood{120}, stone{80}, food{100}, gold{35}; };
 struct RelicDef { Relic id; const char* title; const char* text; };
+struct Level;
 
 class Engine {
  public:
@@ -83,11 +91,19 @@ class Engine {
   void restart();
   bool save(const std::string& path) const;
   bool load(const std::string& path);
+  // Authored realms. The level editor installs a Level and the regular
+  // simulation, fog of war and renderer run on top of it; restart() replays it.
+  // revealEverything lifts the fog for editing, play starts with the fog down.
+  bool loadLevel(const Level& level, bool revealEverything = false);
+  void resetRealm();
+  bool authored() const { return static_cast<bool>(authored_); }
+  void revealAll();
 
   int width() const { return width_; }
   int height() const { return height_; }
   const Tile& tile(int x, int y) const;
   const std::vector<Node>& nodes() const { return nodes_; }
+  const std::vector<Prop>& props() const { return props_; }
   const std::vector<Unit>& units() const { return units_; }
   const std::vector<Building>& buildings() const { return buildings_; }
   const std::vector<Projectile>& projectiles() const { return projectiles_; }
@@ -135,6 +151,8 @@ class Engine {
  private:
   int width_, height_, nextId_{1}, keepId_{-1}, selectedBuildingId_{-1}, selectedNodeIndex_{-1}, keepTier_{1};
   bool defaultWorld_{};
+  // Size of the generated realm, restored by resetRealm() after an authored level.
+  int generatedWidth_{}, generatedHeight_{};
   double homeX_{}, homeY_{};
   std::string banner_;
   std::uint32_t seed_, weatherSeed_{};
@@ -148,6 +166,7 @@ class Engine {
   std::vector<std::pair<double,int>> pathOpen_;
   bool navTerrainDirty_{true};
   std::vector<Node> nodes_;
+  std::vector<Prop> props_;
   std::vector<Unit> units_;
   std::vector<Building> buildings_;
   std::vector<Projectile> projectiles_;
@@ -166,6 +185,7 @@ class Engine {
   bool relicChoicePending_{false};
   double heroReviveTimer_{};
   SoundEngine sound_;
+  std::shared_ptr<const Level> authored_;
   ArmyStance stance_{ArmyStance::Defend};
   int speed_{1};
   bool winter_{false}, paused_{false}, defeated_{false}, won_{false};
