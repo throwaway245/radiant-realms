@@ -4,9 +4,10 @@
 #include <algorithm>
 #include <cmath>
 #include <fstream>
+#include <functional>
 #include <iomanip>
+#include <limits>
 #include <numeric>
-#include <queue>
 #include <random>
 #include <sstream>
 #include <tuple>
@@ -480,14 +481,101 @@ void Engine::updateUnits(double dt){
 }
 
 bool Engine::findPath(Unit&u,double x,double y){
-  constexpr int Cell=24,Corner=9;const int cols=(width_*TileSize+Cell-1)/Cell,rows=(height_*TileSize+Cell-1)/Cell,total=cols*rows;if(navTerrainDirty_||navTerrain_.size()!=static_cast<size_t>(total)){navTerrain_.assign(static_cast<size_t>(total),0);for(int cy=0;cy<rows;++cy)for(int cx=0;cx<cols;++cx){const double px=(cx+.5)*Cell,py=(cy+.5)*Cell;if(!walkable(px,py)||!walkable(px-Corner,py-Corner)||!walkable(px+Corner,py-Corner)||!walkable(px-Corner,py+Corner)||!walkable(px+Corner,py+Corner))navTerrain_[static_cast<size_t>(cy*cols+cx)]=1;}navTerrainDirty_=false;}std::vector<unsigned char>blockedCells=navTerrain_;
-  for(const auto&b:buildings_){const int x0=std::max(0,static_cast<int>(std::floor((b.x-b.width*TileSize*.5-4)/Cell))),x1=std::min(cols-1,static_cast<int>(std::floor((b.x+b.width*TileSize*.5+4)/Cell))),y0=std::max(0,static_cast<int>(std::floor((b.y-b.height*TileSize*.5-4)/Cell))),y1=std::min(rows-1,static_cast<int>(std::floor((b.y+b.height*TileSize*.5+4)/Cell)));for(int cy=y0;cy<=y1;++cy)for(int cx=x0;cx<=x1;++cx)blockedCells[static_cast<size_t>(cy*cols+cx)]=1;}
-  auto blocked=[&](int cx,int cy){return cx<0||cy<0||cx>=cols||cy>=rows||blockedCells[static_cast<size_t>(cy*cols+cx)]!=0;};
-  auto nearest=[&](int cx,int cy,int maxRadius){if(!blocked(cx,cy))return cy*cols+cx;for(int radius=1;radius<=maxRadius;++radius){int best=-1;double bestDist=1e30;for(int oy=-radius;oy<=radius;++oy)for(int ox=-radius;ox<=radius;++ox)if(std::max(std::abs(ox),std::abs(oy))==radius&&!blocked(cx+ox,cy+oy)){const double d=ox*ox+oy*oy;if(d<bestDist){bestDist=d;best=(cy+oy)*cols+cx+ox;}}if(best>=0)return best;}return -1;};
-  const int start=nearest(static_cast<int>(u.x/Cell),static_cast<int>(u.y/Cell),4),goal=nearest(static_cast<int>(x/Cell),static_cast<int>(y/Cell),10);if(start<0||goal<0){u.path.clear();return false;}if(start==goal){u.path={{x,y}};u.pathGoalX=x;u.pathGoalY=y;u.pathIndex=0;return true;}
-  std::vector<double>cost(static_cast<size_t>(total),1e30);std::vector<int>parent(static_cast<size_t>(total),-1);std::vector<unsigned char>closed(static_cast<size_t>(total),0);using Entry=std::pair<double,int>;std::priority_queue<Entry,std::vector<Entry>,std::greater<Entry>>open;cost[start]=0;open.push({0,start});const int dxs[]={1,-1,0,0,1,1,-1,-1},dys[]={0,0,1,-1,1,-1,1,-1};
-  while(!open.empty()){const int cur=open.top().second;open.pop();if(closed[static_cast<size_t>(cur)])continue;if(cur==goal)break;closed[static_cast<size_t>(cur)]=1;const int cx=cur%cols,cy=cur/cols;for(int i=0;i<8;++i){const int nx=cx+dxs[i],ny=cy+dys[i];if(blocked(nx,ny))continue;if(i>=4&&(blocked(cx+dxs[i],cy)||blocked(cx,cy+dys[i])))continue;const int ni=ny*cols+nx;const double next=cost[cur]+(i<4?1:1.414);if(next<cost[ni]){cost[ni]=next;parent[ni]=cur;const double ax=std::abs(goal%cols-nx),ay=std::abs(goal/cols-ny),h=std::max(ax,ay)+(1.414-1)*std::min(ax,ay);open.push({next+h,ni});}}}
-  if(parent[goal]<0){u.path.clear();return false;}std::vector<int>reverse;for(int at=goal;at!=start&&at>=0;at=parent[at])reverse.push_back(at);std::reverse(reverse.begin(),reverse.end());u.path.clear();for(int cell:reverse)u.path.push_back({(cell%cols+.5)*Cell,(cell/cols+.5)*Cell});u.pathGoalX=x;u.pathGoalY=y;u.pathIndex=0;return true;
+  constexpr int Cell=24,Corner=9;
+  const int cols=(width_*TileSize+Cell-1)/Cell;
+  const int rows=(height_*TileSize+Cell-1)/Cell;
+  const int total=cols*rows;
+  const size_t count=static_cast<size_t>(total);
+
+  if(navTerrainDirty_||navTerrain_.size()!=count){
+    navTerrain_.assign(count,0);
+    for(int cy=0;cy<rows;++cy)for(int cx=0;cx<cols;++cx){
+      const double px=(cx+.5)*Cell,py=(cy+.5)*Cell;
+      if(!walkable(px,py)||!walkable(px-Corner,py-Corner)||!walkable(px+Corner,py-Corner)||
+         !walkable(px-Corner,py+Corner)||!walkable(px+Corner,py+Corner))
+        navTerrain_[static_cast<size_t>(cy*cols+cx)]=1;
+    }
+    navTerrainDirty_=false;
+  }
+
+  navBlocked_.resize(count);
+  std::copy(navTerrain_.begin(),navTerrain_.end(),navBlocked_.begin());
+  for(const auto&b:buildings_){
+    const int x0=std::max(0,static_cast<int>(std::floor((b.x-b.width*TileSize*.5-4)/Cell)));
+    const int x1=std::min(cols-1,static_cast<int>(std::floor((b.x+b.width*TileSize*.5+4)/Cell)));
+    const int y0=std::max(0,static_cast<int>(std::floor((b.y-b.height*TileSize*.5-4)/Cell)));
+    const int y1=std::min(rows-1,static_cast<int>(std::floor((b.y+b.height*TileSize*.5+4)/Cell)));
+    for(int cy=y0;cy<=y1;++cy)for(int cx=x0;cx<=x1;++cx)
+      navBlocked_[static_cast<size_t>(cy*cols+cx)]=1;
+  }
+
+  const auto blocked=[&](int cx,int cy){
+    return cx<0||cy<0||cx>=cols||cy>=rows||navBlocked_[static_cast<size_t>(cy*cols+cx)]!=0;
+  };
+  const auto nearest=[&](int cx,int cy,int maxRadius){
+    if(!blocked(cx,cy))return cy*cols+cx;
+    for(int radius=1;radius<=maxRadius;++radius){
+      int best=-1,bestDistance=std::numeric_limits<int>::max();
+      for(int oy=-radius;oy<=radius;++oy)for(int ox=-radius;ox<=radius;++ox){
+        if(std::max(std::abs(ox),std::abs(oy))!=radius||blocked(cx+ox,cy+oy))continue;
+        const int distance=ox*ox+oy*oy;
+        if(distance<bestDistance){bestDistance=distance;best=(cy+oy)*cols+cx+ox;}
+      }
+      if(best>=0)return best;
+    }
+    return -1;
+  };
+
+  const int start=nearest(static_cast<int>(u.x/Cell),static_cast<int>(u.y/Cell),4);
+  const int goal=nearest(static_cast<int>(x/Cell),static_cast<int>(y/Cell),10);
+  if(start<0||goal<0){u.path.clear();return false;}
+  if(start==goal){u.path.assign(1,{x,y});u.pathGoalX=x;u.pathGoalY=y;u.pathIndex=0;return true;}
+
+  pathCost_.resize(count);std::fill(pathCost_.begin(),pathCost_.end(),1e30);
+  pathParent_.resize(count);std::fill(pathParent_.begin(),pathParent_.end(),-1);
+  pathClosed_.resize(count);std::fill(pathClosed_.begin(),pathClosed_.end(),0);
+  pathOpen_.clear();
+  if(pathOpen_.capacity()<count)pathOpen_.reserve(count);
+  using Entry=std::pair<double,int>;
+  constexpr int dxs[]={1,-1,0,0,1,1,-1,-1};
+  constexpr int dys[]={0,0,1,-1,1,-1,1,-1};
+  const auto heuristic=[&](int cx,int cy){
+    const double ax=std::abs(goal%cols-cx),ay=std::abs(goal/cols-cy);
+    return std::max(ax,ay)+(1.414-1)*std::min(ax,ay);
+  };
+  pathCost_[static_cast<size_t>(start)]=0;
+  pathOpen_.push_back({heuristic(start%cols,start/cols),start});
+  std::push_heap(pathOpen_.begin(),pathOpen_.end(),std::greater<Entry>{});
+  while(!pathOpen_.empty()){
+    std::pop_heap(pathOpen_.begin(),pathOpen_.end(),std::greater<Entry>{});
+    const int current=pathOpen_.back().second;
+    pathOpen_.pop_back();
+    if(pathClosed_[static_cast<size_t>(current)])continue;
+    if(current==goal)break;
+    pathClosed_[static_cast<size_t>(current)]=1;
+    const int cx=current%cols,cy=current/cols;
+    for(int direction=0;direction<8;++direction){
+      const int nx=cx+dxs[direction],ny=cy+dys[direction];
+      if(blocked(nx,ny))continue;
+      if(direction>=4&&(blocked(cx+dxs[direction],cy)||blocked(cx,cy+dys[direction])))continue;
+      const int nextIndex=ny*cols+nx;
+      const double nextCost=pathCost_[static_cast<size_t>(current)]+(direction<4?1.0:1.414);
+      if(nextCost>=pathCost_[static_cast<size_t>(nextIndex)])continue;
+      pathCost_[static_cast<size_t>(nextIndex)]=nextCost;
+      pathParent_[static_cast<size_t>(nextIndex)]=current;
+      pathOpen_.push_back({nextCost+heuristic(nx,ny),nextIndex});
+      std::push_heap(pathOpen_.begin(),pathOpen_.end(),std::greater<Entry>{});
+    }
+  }
+
+  if(pathParent_[static_cast<size_t>(goal)]<0){u.path.clear();return false;}
+  pathReverse_.clear();
+  for(int at=goal;at!=start&&at>=0;at=pathParent_[static_cast<size_t>(at)])pathReverse_.push_back(at);
+  std::reverse(pathReverse_.begin(),pathReverse_.end());
+  u.path.clear();u.path.reserve(pathReverse_.size());
+  for(int cell:pathReverse_)u.path.push_back({(cell%cols+.5)*Cell,(cell/cols+.5)*Cell});
+  u.pathGoalX=x;u.pathGoalY=y;u.pathIndex=0;
+  return true;
 }
 void Engine::move(Unit&u,double x,double y,double dt){
   auto blocked=[&](double px,double py){if(!walkable(px,py))return true;for(const auto&b:buildings_){const double hx=b.width*TileSize*.5+7,hy=b.height*TileSize*.5+7;if(std::abs(px-b.x)<hx&&std::abs(py-b.y)<hy)return true;}return false;};

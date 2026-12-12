@@ -32,6 +32,7 @@ public:
 private:
   struct AtlasRect { float u0{}, v0{}, u1{}, v1{}; };
   struct Vertex { float x{}, y{}, u{}, v{}; Uint8 r{}, g{}, b{}, a{}; };
+  struct FillMerge { int x{}, y{}, width{}, height{}; std::uint32_t color{}; Uint8 opacity{}; std::size_t firstVertex{}; bool valid{}; };
 
   bool createPipeline(const char* shaderDirectory, SDL_Window* window);
   bool createAtlas(const std::unordered_map<std::string, ImageView>& images);
@@ -50,6 +51,7 @@ private:
   int width_{}, height_{};
   std::uint32_t clearColor_{0xff10151b};
   bool ready_{};
+  FillMerge lastFill_{};
   std::unordered_map<std::string, AtlasRect> atlasRects_;
   std::vector<Vertex> vertices_;
 };
