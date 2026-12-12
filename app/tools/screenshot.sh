@@ -9,7 +9,8 @@
 #   click            synthetic left click in HUD coordinates, e.g. "280,606"
 #
 # Set RR_SCREENSHOT_LEVEL=0 to capture the main menu instead. Menu clicks use
-# 960x540 canvas coordinates, e.g. "248,363" starts the test level.
+# 960x540 canvas coordinates, e.g. "248,363" starts the test level and
+# "248,427" opens the editor. RR_SCREENSHOT_LEVEL=2 starts in a blank editor.
 #
 # The game is built once if needed; SDL's dummy video driver keeps this headless
 # so it also works on CI boxes without X11 or Wayland.
