@@ -119,50 +119,53 @@ struct Frontend {
       :std::getenv("RR_SCREENSHOT")?std::filesystem::temp_directory_path()/"radiant-realms-shot.dat":saveFilePath();ensureParentDirectory(path);savePath=path.string();
 #ifdef RR_HAS_SDL
 
-    // Arc Lands ground atlas (16x16 cells). The sheet carries three families of
-    // author-drawn ground - a light meadow, a medium grass and a teal corrupted
-    // soil - each as a solid fill, four flecked fills, and a 3x3 patch block
-    // with its own ragged border. Terrain assembles from those: fills cover the
-    // ground, patch blocks handle organic transitions.
+    // Rows 0-2 contain 3x3 ground transitions; rows 3-4 contain opaque fills.
+    // The first three columns of rows 5-9 form one continuous escarpment.
     struct AtlasCell{const char*key;int col;int row;};
     const AtlasCell groundCells[]={
       {"meadow_solid",1,1},{"grass_solid",6,1},{"corrupt_solid",11,1},
       {"meadow_0",0,3},{"meadow_1",1,3},{"meadow_2",2,3},{"meadow_3",3,3},
       {"grass_0",4,3},{"grass_1",5,3},{"grass_2",6,3},{"grass_3",7,3},
       {"corrupt_0",8,3},{"corrupt_1",9,3},{"corrupt_2",10,3},{"corrupt_3",11,3},
-      {"rock_0",0,5},{"rock_1",2,5},{"rock_2",0,6},{"rock_3",2,6},
-      {"road_0",3,5},{"road_1",4,5},{"road_2",3,6},{"road_3",4,6},
-
-      {"clifflip_0",0,7},{"clifflip_1",1,7},{"clifflip_2",2,7},
-      {"cliffwall_0",0,8},{"cliffwall_1",1,8},{"cliffwall_2",2,8},
-      {"clifffoot_0",0,9},{"clifffoot_1",1,9},{"clifffoot_2",2,9},
-      {"flowers_0",6,5},{"flowers_1",6,6},
+      {"meadow_4",0,4},{"meadow_5",1,4},{"meadow_6",2,4},{"meadow_7",3,4},
+      {"grass_4",4,4},{"grass_5",5,4},{"grass_6",6,4},{"grass_7",7,4},
+      {"corrupt_4",8,4},{"corrupt_5",9,4},{"corrupt_6",10,4},{"corrupt_7",11,4},
     };
     for(const auto&c:groundCells)loadArt("arclands/Tiles/basic_nature.png",c.key,false,c.col*16,c.row*16,16,16);
-    for(int row=0;row<3;++row)for(int col=0;col<3;++col){
-      loadArt("arclands/Tiles/basic_nature.png",("patchmeadow_"+std::to_string(col)+"_"+std::to_string(row)).c_str(),false,col*16,row*16,16,16);
-      loadArt("arclands/Tiles/basic_nature.png",("patchgrass_"+std::to_string(col)+"_"+std::to_string(row)).c_str(),false,(col+5)*16,row*16,16,16);
-      loadArt("arclands/Tiles/basic_nature.png",("patchcorrupt_"+std::to_string(col)+"_"+std::to_string(row)).c_str(),false,(col+10)*16,row*16,16,16);
-    }
-    // Amber Crags floor. The sheet has no desert cells, so the four grass cells
-    // are re-mapped to warm sand here: greens become tan, blue flecks become pale
-    // gravel. Derived art keeps the biome readable without inventing new files.
-    for(int i=0;i<4;++i){
-      ArtImage sand=artImages["grass_"+std::to_string(i)];
-      for(auto&pixel:sand.pixels){
-        const int a=static_cast<int>(pixel>>24);if(!a)continue;
-        int r=static_cast<int>((pixel>>16)&0xff),g=static_cast<int>((pixel>>8)&0xff),b=static_cast<int>(pixel&0xff);
-        // Two targets only: vegetation goes to warm sand (#c9a86a), the cool
-        // blue flecks go to pale gravel (#ddd0b0), so the result stays tan
-        // instead of drifting back towards yellow-green.
-        const bool green=g>r&&g>b;const bool cool=b>r+10;
-        if(green){r=static_cast<int>(r*.25+201*.75);g=static_cast<int>(g*.25+168*.75);b=static_cast<int>(b*.10+106*.90);}
-        else if(cool){r=static_cast<int>(r*.15+221*.85);g=static_cast<int>(g*.15+208*.85);b=static_cast<int>(b*.15+176*.85);}
-        pixel=(static_cast<std::uint32_t>(a)<<24)|(static_cast<std::uint32_t>(r)<<16)|(static_cast<std::uint32_t>(g)<<8)|static_cast<std::uint32_t>(b);
+    // Each quadrant selects its own border: narrow strips and isolated cells
+    // need both left and right (or top and bottom) edges in a single tile.
+    for(const auto&family:std::array<std::pair<const char*,int>,2>{{
+      {"patchmeadow_",0},{"patchcorrupt_",10}}}){
+      const std::string source=std::string(family.first)+"source";
+      if(!loadArt("arclands/Tiles/basic_nature.png",source.c_str(),false,family.second*16,0,48,48))continue;
+      const ArtImage patch=std::move(artImages.at(source));
+      artImages.erase(source);
+      for(int mask=1;mask<16;++mask){
+        ArtImage cell;cell.width=cell.height=16;cell.pixels.resize(256);
+        for(int y=0;y<16;++y)for(int x=0;x<16;++x){
+          const int col=x<8?((mask&1)?0:1):((mask&2)?2:1);
+          const int row=y<8?((mask&4)?0:1):((mask&8)?2:1);
+          cell.pixels[static_cast<size_t>(y*16+x)]=patch.pixels[static_cast<size_t>((row*16+y)*48+col*16+x)];
+        }
+        artImages[std::string(family.first)+std::to_string(mask)]=std::move(cell);
       }
-      artImages["sand_"+std::to_string(i)]=std::move(sand);
     }
-    loadArt("arclands/Tiles/basic_nature.png","ground_detail",false,64,48,16,16,false,true);for(int column=0;column<3;++column){loadArt("arclands/Tiles/basic_nature.png",("cliff_top_"+std::to_string(column)).c_str(),false,column*16,80,16,16);loadArt("arclands/Tiles/basic_nature.png",("cliff_wall_"+std::to_string(column)).c_str(),false,column*16,96,16,16);loadArt("arclands/Tiles/basic_nature.png",("cliff_lower_"+std::to_string(column)).c_str(),false,column*16,112,16,16);}loadArt("fir_tree.png","fir_tree",false);loadArt("fir_tree.png","fir_tree_dim",true);loadArt("oak_tree.png","oak_tree",false);loadArt("oak_tree.png","oak_tree_dim",true);loadArt("stone_big.png","stone_big",false);loadArt("stone_big.png","stone_big_dim",true);loadArt("stone_small.png","stone_small",false);loadArt("stone_small.png","stone_small_dim",true);loadArt("hovel.png","cottage",false,0,0,0,0,true);loadArt("wagon.png","wagon",false);loadArt("crate.png","crate",false);loadArt("jar.png","jar",false);loadArt("mushroom.png","mushroom",false);loadArt("arclands/Characters/warden_portrait.png","warden_portrait",false);for(int frame=0;frame<11;++frame){loadArt("citizen_idle.png",("worker_idle_"+std::to_string(frame)).c_str(),false,frame*19,0,19,27);loadArt("citizen_idle_2.png",("worker_alt_idle_"+std::to_string(frame)).c_str(),false,frame*19,0,19,27);}for(int frame=0;frame<8;++frame){loadArt("citizen_walk.png",("worker_walk_"+std::to_string(frame)).c_str(),false,frame*32,0,32,30);loadArt("citizen_walk_2.png",("worker_alt_walk_"+std::to_string(frame)).c_str(),false,frame*32,0,32,30);loadArt("arclands/Characters/citizen_mine.png",("worker_work_"+std::to_string(frame)).c_str(),false,frame*51,0,51,28);loadArt("arclands/Characters/citizen_mine_2.png",("worker_alt_work_"+std::to_string(frame)).c_str(),false,frame*51,0,51,28);loadArt("spearknight_walk.png",("knight_walk_"+std::to_string(frame)).c_str(),false,frame*48,0,48,33);}for(int frame=0;frame<12;++frame)loadArt("spearknight_idle.png",("knight_idle_"+std::to_string(frame)).c_str(),false,frame*46,0,46,32);
+    for(int row=0;row<5;++row)for(int col=0;col<3;++col)
+      loadArt("arclands/Tiles/basic_nature.png",("escarpment_"+std::to_string(row)+"_"+std::to_string(col)).c_str(),false,col*16,(row+5)*16,16,16);
+    // The sheet has no sand, earth or paving. Recolor only fully opaque
+    // ground cells; none of the transparent cliff fragments become road tiles.
+    for(int i=0;i<8;++i){
+      const ArtImage&source=artImages.at("grass_"+std::to_string(i));
+      for(const auto&surface:std::array<std::pair<const char*,std::uint32_t>,3>{{
+        {"earth_",0xffa98454u},{"paving_",0xff98938au},{"sand_",0xffc9b073u}}}){
+        ArtImage copy=source;
+        for(auto&pixel:copy.pixels)pixel=pixel==0xff6ead57u?surface.second:
+          (surface.second&0xff000000u)|(((surface.second>>16&255u)+22u)<<16)|
+          (((surface.second>>8&255u)+17u)<<8)|((surface.second&255u)+10u);
+        artImages[std::string(surface.first)+std::to_string(i)]=std::move(copy);
+      }
+    }
+    loadArt("arclands/Tiles/basic_nature.png","ground_detail",false,64,48,16,16,false,true);loadArt("fir_tree.png","fir_tree",false);loadArt("fir_tree.png","fir_tree_dim",true);loadArt("oak_tree.png","oak_tree",false);loadArt("oak_tree.png","oak_tree_dim",true);loadArt("stone_big.png","stone_big",false);loadArt("stone_big.png","stone_big_dim",true);loadArt("stone_small.png","stone_small",false);loadArt("stone_small.png","stone_small_dim",true);loadArt("hovel.png","cottage",false,0,0,0,0,true);loadArt("wagon.png","wagon",false);loadArt("crate.png","crate",false);loadArt("jar.png","jar",false);loadArt("mushroom.png","mushroom",false);loadArt("arclands/Characters/warden_portrait.png","warden_portrait",false);for(int frame=0;frame<11;++frame){loadArt("citizen_idle.png",("worker_idle_"+std::to_string(frame)).c_str(),false,frame*19,0,19,27);loadArt("citizen_idle_2.png",("worker_alt_idle_"+std::to_string(frame)).c_str(),false,frame*19,0,19,27);}for(int frame=0;frame<8;++frame){loadArt("citizen_walk.png",("worker_walk_"+std::to_string(frame)).c_str(),false,frame*32,0,32,30);loadArt("citizen_walk_2.png",("worker_alt_walk_"+std::to_string(frame)).c_str(),false,frame*32,0,32,30);loadArt("arclands/Characters/citizen_mine.png",("worker_work_"+std::to_string(frame)).c_str(),false,frame*51,0,51,28);loadArt("arclands/Characters/citizen_mine_2.png",("worker_alt_work_"+std::to_string(frame)).c_str(),false,frame*51,0,51,28);loadArt("spearknight_walk.png",("knight_walk_"+std::to_string(frame)).c_str(),false,frame*48,0,48,33);}for(int frame=0;frame<12;++frame)loadArt("spearknight_idle.png",("knight_idle_"+std::to_string(frame)).c_str(),false,frame*46,0,46,32);
     // Arc Lands teaser-pack sprites that were bundled but not yet drawn: the
     // Dread Horde's slime creatures and three dedicated building atlases.
     for(int frame=0;frame<9;++frame)loadArt("arclands/Characters/slime_idle.png",("slime_idle_"+std::to_string(frame)).c_str(),false,frame*27,0,27,17);
@@ -491,36 +494,32 @@ struct Frontend {
   // Terrain neighbour test used both for ground stitching and for cliffs.
   Terrain terrainAt(int tx,int ty)const{return game.tile(tx,ty).terrain;}
   static const char* terrainShade(Terrain terrain){switch(terrain){case Terrain::Grass:return "#6EAD57";case Terrain::Meadow:return "#B1C34F";case Terrain::Sand:return "#c9b073";case Terrain::Water:return "#4C6389";case Terrain::Cliff:return "#67657E";case Terrain::Corrupted:return "#528F86";case Terrain::Dirt:return "#8f7a52";case Terrain::Hill:case Terrain::Ramp:return "#B1C34F";default:return "#6EAD57";}}
-  static int floorDiv(int value,int divisor){return value>=0?value/divisor:-((-value+divisor-1)/divisor);}
   // Terrain fills. Each family has four flecked cells plus a solid interior
   // cell; the hash picks a flecked variant so the ground never repeats a
   // visible stamp, and large flat areas fall back to the solid cell.
   const char* groundFill(Terrain terrain,int tx,int ty)const{
     const std::uint32_t h=terrainHash(static_cast<std::uint32_t>(tx),static_cast<std::uint32_t>(ty));
     switch(terrain){
-      case Terrain::Meadow: case Terrain::Hill:{static const char*meadow[]={"meadow_0","meadow_1","meadow_2","meadow_3"};return meadow[h%4u];}
-      case Terrain::Grass:{static const char*grass[]={"grass_0","grass_1","grass_2","grass_3"};return grass[h%4u];}
-      case Terrain::Corrupted:{static const char*corrupt[]={"corrupt_0","corrupt_1","corrupt_2","corrupt_3"};return corrupt[h%4u];}
-      case Terrain::Dirt:{static const char*dirt[]={"rock_0","road_0","road_1","rock_1"};return dirt[h%4u];}
-      case Terrain::Ramp:{static const char*road[]={"road_0","road_1","road_2","road_3"};return road[h%4u];}
-      case Terrain::Sand:{static const char*sand[]={"sand_0","sand_1","sand_2","sand_3"};return sand[h%4u];}
-      case Terrain::Cobble:{static const char*road[]={"road_2","road_3","road_0","road_1"};return road[h%4u];}
+      case Terrain::Meadow: case Terrain::Hill:{static const char*meadow[]={"meadow_0","meadow_1","meadow_2","meadow_3","meadow_4","meadow_5","meadow_6","meadow_7"};return meadow[h%8u];}
+      case Terrain::Grass:{static const char*grass[]={"grass_0","grass_1","grass_2","grass_3","grass_4","grass_5","grass_6","grass_7"};return grass[h%8u];}
+      case Terrain::Corrupted:{static const char*corrupt[]={"corrupt_0","corrupt_1","corrupt_2","corrupt_3","corrupt_4","corrupt_5","corrupt_6","corrupt_7"};return corrupt[h%8u];}
+      case Terrain::Dirt:{static const char*earth[]={"earth_0","earth_1","earth_2","earth_3","earth_4","earth_5","earth_6","earth_7"};return earth[h%8u];}
+      case Terrain::Ramp:{static const char*earth[]={"earth_0","earth_1","earth_2","earth_3","earth_4","earth_5","earth_6","earth_7"};return earth[h%8u];}
+      case Terrain::Sand:{static const char*sand[]={"sand_0","sand_1","sand_2","sand_3","sand_4","sand_5","sand_6","sand_7"};return sand[h%8u];}
+      case Terrain::Cobble:{static const char*paving[]={"paving_0","paving_1","paving_2","paving_3","paving_4","paving_5","paving_6","paving_7"};return paving[h%8u];}
       default:return "grass_0";
     }
   }
-  // Organic transitions: a 3x3 tile region is drawn from one authored 48x48
-  // patch block, and roughly a third of the regions of a family become a patch
-  // of the neighbouring family - the same trick the Arc Lands sheet uses to
-  // break up a field.
+  // Select the authored 3x3 patch cell by actual neighbours, not by an
+  // unrelated 3-tile world grid. The outside of each patch is grass.
   bool patchCell(Terrain terrain,int tx,int ty,std::string&key)const{
-    const int rx=floorDiv(tx,3),ry=floorDiv(ty,3);
-    const std::uint32_t rh=terrainHash(static_cast<std::uint32_t>(rx*7919),static_cast<std::uint32_t>(ry*104729));
-    const char*family=nullptr;
-    if(terrain==Terrain::Grass&&rh%100u<34u)family="patchmeadow";
-    else if(terrain==Terrain::Meadow&&rh%100u<26u)family="patchgrass";
-    else if(terrain==Terrain::Corrupted&&rh%100u<30u)family="patchcorrupt";
-    if(!family)return false;
-    key=std::string(family)+"_"+std::to_string(tx-rx*3)+"_"+std::to_string(ty-ry*3);
+    if(terrain!=Terrain::Meadow&&terrain!=Terrain::Corrupted)return false;
+    const auto west=terrainAt(tx-1,ty),east=terrainAt(tx+1,ty);
+    const auto north=terrainAt(tx,ty-1),south=terrainAt(tx,ty+1);
+    if(west!=Terrain::Grass&&east!=Terrain::Grass&&north!=Terrain::Grass&&south!=Terrain::Grass)return false;
+    const int mask=(west==Terrain::Grass?1:0)|(east==Terrain::Grass?2:0)|
+                   (north==Terrain::Grass?4:0)|(south==Terrain::Grass?8:0);
+    key=std::string(terrain==Terrain::Meadow?"patchmeadow_":"patchcorrupt_")+std::to_string(mask);
     return artImages.find(key)!=artImages.end();
   }
   void drawTerrainDetails(Terrain terrain,int tx,int ty,int sx,int sy,int sz,double z,bool inSight){
@@ -658,8 +657,7 @@ struct Frontend {
         if(!t.visible)cBlend(sx,sy,sw,sh,argb("#131a2b"),110);
         continue;
       }
-      // Ground base: one opaque atlas variant per tile, plus authored patch
-      // cells where a neighbouring meadow/grass region transitions.
+      // Ground base: opaque atlas fills, with authored neighbour-aware borders.
       std::string patch;
       const bool usePatch=(t.terrain==Terrain::Grass||t.terrain==Terrain::Meadow||t.terrain==Terrain::Corrupted)&&patchCell(t.terrain,tx,ty,patch);
 #ifdef RR_HAS_SDL
@@ -671,31 +669,28 @@ struct Frontend {
 #else
       rectPx(sx,sy,sw,sh,terrainShade(t.terrain));
 #endif
-      // Winter snow settles on every walkable surface as a pale veil; summer
-      // keeps the authored greens. Water is handled separately (pack ice).
-      if(game.winter()&&!cliff)cBlend(sx,sy,sw,sh,argb("#dfe7ec"),132);
-      if(cliff){
-        // The Arc Lands sheet splits a cliff face into three vertically stacked
-        // cells: the top lip (still grass), two rock courses, and the shadowed
-        // foot. Tile row inside the face picks the cell, so a cliff that is two
-        // tiles tall reads as one continuous wall.
-        int depth=0;while(depth<2&&terrainAt(tx,ty-depth-1)==Terrain::Cliff)++depth;
-        const bool topLip=depth==0;
-        std::string cell;
-        if(topLip)cell="clifflip_1";
-        else cell=(terrainAt(tx,ty+1)==Terrain::Cliff)?"cliffwall_1":"clifffoot_1";
-        // Horizontal neighbours pick the open end columns so the face has
-        // dark side walls instead of a hard cut.
-        const bool openWest=terrainAt(tx-1,ty)!=Terrain::Cliff,openEast=terrainAt(tx+1,ty)!=Terrain::Cliff;
-        if(openWest&&!openEast)cell=topLip?"clifflip_0":((terrainAt(tx,ty+1)==Terrain::Cliff)?"cliffwall_0":"clifffoot_0");
-        else if(openEast&&!openWest)cell=topLip?"clifflip_2":((terrainAt(tx,ty+1)==Terrain::Cliff)?"cliffwall_2":"clifffoot_2");
-        if(!topLip&&terrainAt(tx,ty+1)!=Terrain::Cliff&&t.visible){
-          // Contact shadow on the ground at the foot of the wall.
-          cFill(sx,sy+sh-2,sw,2,argb("#232b2e"));
-        }
-        atlasTile(cell.c_str(),sx,sy,sw,sh);
-        if(!t.visible)cBlend(sx,sy,sw,sh,argb("#131a2b"),118);
+      const auto face=[](Terrain q){return q==Terrain::Cliff||q==Terrain::Ramp;};
+      if(t.terrain==Terrain::Hill&&face(terrainAt(tx,ty+1))&&terrainAt(tx,ty+1)!=Terrain::Ramp){
+        const int col=terrainAt(tx-1,ty)==Terrain::Hill?terrainAt(tx+1,ty)==Terrain::Hill?1:2:0;
+        atlasTile(("escarpment_0_"+std::to_string(col)).c_str(),sx,sy,sw,sh);
       }
+      if(cliff){
+        int depth=0;
+        while(depth<4&&face(terrainAt(tx,ty-depth-1)))++depth;
+        if(depth<4&&terrainAt(tx,ty-depth-1)==Terrain::Hill){
+          const int col=terrainAt(tx-1,ty)==Terrain::Cliff?terrainAt(tx+1,ty)==Terrain::Cliff?1:2:0;
+          atlasTile(("escarpment_"+std::to_string(depth+1)+"_"+std::to_string(col)).c_str(),sx,sy,sw,sh);
+        }
+      }
+      if(t.terrain==Terrain::Ramp){
+        // A continuous worn stair connects the upper meadow to the lower plain.
+        const int inset=std::max(1,sw/7);
+        rectPx(sx+inset,sy,sw-2*inset,sh,"#897e66");
+        rectPx(sx+inset,sy+sh/3,sw-2*inset,std::max(1,sh/12),"#bdb197");
+        rectPx(sx+inset,sy+2*sh/3,sw-2*inset,std::max(1,sh/12),"#655c58");
+      }
+      // Snow falls on crowns and stairs, never on sheer rock.
+      if(game.winter()&&!cliff)cBlend(sx,sy,sw,sh,argb("#dfe7ec"),132);
       if(!t.visible)cBlend(sx,sy,sw,sh,argb("#131a2b"),118);
     }
 
