@@ -6,9 +6,9 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 
 include(FetchContent)
 set(SKIP_INSTALL_ALL ON CACHE BOOL "" FORCE)
-# SDL3: the maintained generation of SDL. Its SDL_Render API is a superset of
-# the SDL2 2D renderer path the game previously used, so the migration only
-# touched the thin compatibility layer (app/include/radiant/sdl_compat.hpp).
+# SDL3 is pinned to a release with its GPU-backed 2D renderer. The game selects
+# SDL_CreateGPURenderer for the streaming pixel canvas and keeps an SDL_Render
+# fallback for systems without GPU support.
 set(SDL_SHARED OFF CACHE BOOL "" FORCE)
 set(SDL_STATIC ON CACHE BOOL "" FORCE)
 set(SDL_TEST OFF CACHE BOOL "" FORCE)
@@ -64,7 +64,7 @@ FetchContent_MakeAvailable(SDL3)
 FetchContent_Declare(SDL3_image URL https://codeload.github.com/libsdl-org/SDL_image/tar.gz/refs/tags/release-3.4.10)
 FetchContent_MakeAvailable(SDL3_image)
 
-add_library(radiant_engine src/engine.cpp src/save.cpp src/sound.cpp)
+add_library(radiant_engine src/engine.cpp src/presentation.cpp src/save.cpp src/sound.cpp)
 target_include_directories(radiant_engine PUBLIC include)
 if(MSVC)
   target_compile_options(radiant_engine PRIVATE /W4)
