@@ -1,7 +1,5 @@
 node_modules/
 dist/
-app/build/
-app/build*/
 .reference/
 *.local
 .DS_Store

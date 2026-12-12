@@ -3,7 +3,7 @@ import type { ReactNode } from 'react';
 export type IconName = 'sun' | 'wood' | 'stone' | 'food' | 'gold' | 'people' | 'gear' | 'pause' | 'play' | 'fast' |
   'swords' | 'hammer' | 'book' | 'chevron' | 'plus' | 'minus' | 'home' | 'close' | 'check' | 'diamond' |
   'mouse' | 'key' | 'help' | 'flag' | 'shield' | 'arrow' | 'lock' | 'sound' | 'mute' | 'map' | 'spark' |
-  'expand' | 'reset' | 'heart' | 'compass' | 'rain' | 'snow';
+  'expand' | 'reset' | 'heart' | 'compass';
 
 const shapes: Record<IconName, ReactNode> = {
   sun: <><path fill="#c98c52" d="M7 0h2v4H7zM7 12h2v4H7zM0 7h4v2H0zM12 7h4v2h-4zM2 2h2v2H2zM12 2h2v2h-2zM2 12h2v2H2zM12 12h2v2h-2z"/><path fill="#f4d181" d="M6 4h4v1h1v1h1v4h-1v1h-1v1H6v-1H5v-1H4V6h1V5h1z"/><path fill="#fff0b2" d="M6 6h3v1H7v2H6z"/><path fill="#ce8e4e" d="M10 8h1v2h-1v1H7v-1h3z"/></>,
@@ -41,8 +41,6 @@ const shapes: Record<IconName, ReactNode> = {
   reset: <path fill="currentColor" d="M2 2h2v2h2V3h5v1h2v2h1v5h-1v2h-2v1H6v-1H4v-2H3V9h2v2h2v1h4v-2h1V7h-1V5H6v1h2v2H2z"/>,
   heart: <path fill="currentColor" d="M2 3h4v1h1v1h2V4h1V3h4v1h1v5h-1v1h-1v1h-1v1h-1v1H9v1H7v-1H5v-1H4v-1H3v-1H2V9H1V4h1z"/>,
   compass: <><path fill="currentColor" d="M7 0h2v3h2v2h2v2h3v2h-3v2h-2v2H9v3H7v-3H5v-2H3V9H0V7h3V5h2V3h2z"/><path fill="#232935" d="M7 5h2v2h2v2H9v2H7V9H5V7h2z"/></>,
-  rain: <><path fill="#a9c6cd" d="M4 2h6v1h2v2h2v4H3V8H1V5h2V3h1z"/><path fill="#d7e1d9" d="M4 3h5v1h2v2h2v1H4V6H3V5h1z"/><path fill="#78a9bb" d="M3 10h2v2H4v2H2v-2h1zM8 10h2v2H9v2H7v-2h1zM12 10h2v2h-1v2h-2v-2h1z"/></>,
-  snow: <path fill="currentColor" d="M7 1h2v3h1V3h2v1h-1v2h2V5h2v1h-1v1h2v2h-3v1h2v2h-2v-1h-2v2h1v1h-2v-1h-1v3H7v-3H6v1H4v-1h1v-2H3v1H1v-2h2V9H1V7h2V6H2V5h2v1h2V4H5V3h2v1h1V1zm0 5v1H6v2h1v1h2V9h1V7H9V6z"/>,
 };
 
 export function Icon({ name, size = 16, className }: { name: IconName; size?: number; className?: string }) {

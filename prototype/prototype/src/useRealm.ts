@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type PointerEvent } from 'react';
 import { RadiantRealmsEngine, type RealmSave } from '../prototype/src/game/engine';
 import { loadArclandsArt } from '../prototype/src/game/licensedArt';
-import { BUILDING_DEFS, CAMPAIGN_REALMS, PIXEL_SCALE, TECH_DEFS, TILE_SIZE, UNIT_DEFS } from '../prototype/src/game/realms';
+import { BUILDING_DEFS, CAMPAIGN_REALMS, isBlockingTile, PIXEL_SCALE, TECH_DEFS, TILE_SIZE, UNIT_DEFS } from '../prototype/src/game/realms';
 import { sfx } from '../prototype/src/game/sound';
 import { getSpriteAtlas } from '../prototype/src/game/sprites';
 import type { GameSnapshot, PlayerBuildingKind, ResourceType, TechId, UnitKind } from '../prototype/src/game/types';
@@ -25,10 +25,6 @@ function loadSave(): RealmSave | null {
     !Array.isArray(state.explored) || !Array.isArray(state.unlockedTechs) || !Array.isArray(state.projectiles) || !Array.isArray(state.activeRelics) ||
     !Number.isFinite(state.elapsed) || state.elapsed < 0 || !Number.isFinite(state.waveTimer) || !Number.isInteger(state.idCounter) ||
     !state.buildings.some((b) => b.kind === 'keep' && b.faction === 'player') || !state.resources) return null;
-  if (state.climate && (!['summer', 'winter'].includes(state.climate.season) ||
-    !['clear', 'rain', 'snow'].includes(state.climate.weather) ||
-    ![state.climate.seasonTimer, state.climate.weatherTimer].every((value) => Number.isFinite(value) && value >= 0) ||
-    !Number.isInteger(state.climate.weatherSeed) || state.climate.weatherSeed <= 0)) return null;
   return state;
 }
 
@@ -283,7 +279,7 @@ export function useRealm(options: Options) {
     const host = engine.buildings.find((b) => b.id === engine.selectedBuildingId && b.faction === 'player' && b.constructed);
     if (!engine.selectedUnitIds.size && host && Object.values(UNIT_DEFS).some((def) => def.trainedAt === host.kind)) {
       const terrain = engine.tiles[Math.floor(y / TILE_SIZE)]?.[Math.floor(x / TILE_SIZE)];
-      if (terrain && !engine.terrainBlockedAt(x, y) && engine.fog.isExplored(x, y)) {
+      if (terrain && !isBlockingTile(terrain) && engine.fog.isExplored(x, y)) {
         host.rallyX = x; host.rallyY = y;
         engine.commandMode = 'normal';
         engine.showBanner('Rally point set.', 'gold', 2.4);
