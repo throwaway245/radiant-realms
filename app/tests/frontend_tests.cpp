@@ -42,7 +42,7 @@ int main(int argc, char** argv) {
   assert(translated.xbutton.button == Button1);
   assert(translated.xbutton.x == 123 && translated.xbutton.y == 234);
 
-  // Both native platforms use the same SDL software rasterization and colors.
+  // Both native platforms use the same SDL3 renderer path and color mapping.
   rrSetColor(display, gc, 0x12ab34);
   rrFillRect(display, window, gc, 4, 5, 1, 1);
   const SDL_Rect pixelRect{4, 5, 1, 1};

@@ -31,7 +31,7 @@ struct PixmapData { SDL_Texture* texture{}; int w{},h{}; }; using RRPixmap=Pixma
 struct PictureData { SDL_Texture* texture{}; bool window{}; bool flip{}; float alpha{1}; bool owns{}; }; using RRPicture=PictureData*;
 struct RRRenderFormat{}; struct RRRenderColor { unsigned short red{},green{},blue{},alpha{}; };
 using RRFixed=int; constexpr std::nullptr_t None=nullptr; struct RRTransform { RRFixed matrix[3][3]{}; };
-struct RRDisplay { SDL_Window* window{}; SDL_Renderer* renderer{}; std::deque<RRUiEvent> events; int width{1280},height{720}; };
+struct RRDisplay { SDL_Window* window{}; SDL_Renderer* renderer{}; std::deque<RRUiEvent> events; int width{1280},height{720}; bool vsync{}; };
 constexpr int KeyPress=2,KeyRelease=3,ButtonPress=4,ButtonRelease=5,MotionNotify=6,ConfigureNotify=22,ClientMessage=33;
 constexpr long PMinSize=1L; constexpr int False=0,True=1,Button1=1,Button2=2,Button3=3,Button4=4,Button5=5;
 constexpr int LineSolid=0,LineOnOffDash=1,CapButt=0,JoinMiter=0; constexpr unsigned ShiftMask=1,ControlMask=2,Mod1Mask=4;
@@ -53,13 +53,13 @@ inline RRWindow rrCreateWindow(RRDisplay*d,RRWindow,int,int,unsigned w,unsigned 
   // SDL3's GPU renderer explicitly so upload, scaling and presentation stay on
   // the GPU; retain SDL_Render's default driver for software/headless sessions.
   d->renderer=SDL_CreateGPURenderer(nullptr,d->window);
-  if(d->renderer)SDL_Log("Radiant Realms renderer: SDL_GPU");
+  if(d->renderer){SDL_GPUDevice*gpu=SDL_GetGPURendererDevice(d->renderer);const char*driver=gpu?SDL_GetGPUDeviceDriver(gpu):nullptr;SDL_Log("Radiant Realms renderer: SDL_GPU (%s)",driver?driver:"unknown backend");}
   else {
     SDL_Log("SDL_GPU renderer unavailable (%s); trying SDL_Render fallback",SDL_GetError());
     d->renderer=SDL_CreateRenderer(d->window,nullptr);
     if(d->renderer)SDL_Log("Radiant Realms renderer: %s",SDL_GetRendererName(d->renderer));
   }
-  if(d->renderer&&!SDL_SetRenderVSync(d->renderer,1)){SDL_SetRenderVSync(d->renderer,0);}
+  if(d->renderer){d->vsync=SDL_SetRenderVSync(d->renderer,1);if(!d->vsync)SDL_SetRenderVSync(d->renderer,0);}
   if(!d->renderer){SDL_DestroyWindow(d->window);d->window=nullptr;return nullptr;}
   SDL_GetWindowSize(d->window,&d->width,&d->height);
   return d->window;

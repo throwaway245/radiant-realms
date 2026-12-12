@@ -71,7 +71,7 @@ if(MSVC)
 else()
   target_compile_options(radiant_engine PRIVATE -Wall -Wextra -Wpedantic)
 endif()
-add_executable(radiant-realms src/main.cpp)
+add_executable(radiant-realms src/main.cpp src/frontend.cpp)
 # SDL3 renamed the static/shared targets; SDL3::SDL3 is either one depending on config.
 target_link_libraries(radiant-realms PRIVATE radiant_engine SDL3::SDL3 SDL3_image::SDL3_image)
 # The engine's retro synthesizer mixes through SDL3's audio device when a window is present.
