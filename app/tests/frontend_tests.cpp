@@ -47,8 +47,8 @@ int main(int argc, char** argv) {
   rrFillRect(display, window, gc, 4, 5, 1, 1);
   const SDL_Rect pixelRect{4, 5, 1, 1};
   // SDL3 reads pixels through an SDL_Surface instead of a raw pointer.
-  SDL_Surface* readback = SDL_CreateSurface(1, 1, SDL_PIXELFORMAT_ARGB8888);
-  assert(readback && SDL_RenderReadPixels(display->renderer, &pixelRect));
+  SDL_Surface* readback = SDL_RenderReadPixels(display->renderer, &pixelRect);
+  assert(readback);
   std::uint8_t r{}, g{}, b{}, a{};
   assert(SDL_ReadSurfacePixel(readback, 0, 0, &r, &g, &b, &a));
   SDL_DestroySurface(readback);
