@@ -6,7 +6,7 @@
 #   frames           how many frames to simulate before the capture (default 3)
 #   zoom             1..6, integer world magnification (default 1)
 #   advance-seconds  fast-forward the simulation, e.g. 400 to reach winter
-#   click            synthetic left click in HUD coordinates, e.g. "280,606"
+#   click            synthetic left click in 960x540 canvas coordinates, e.g. "120,456"
 #
 # The game is built once if needed; SDL's dummy video driver keeps this headless
 # so it also works on CI boxes without X11 or Wayland.

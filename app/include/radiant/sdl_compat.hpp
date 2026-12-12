@@ -31,7 +31,31 @@ struct PixmapData { SDL_Texture* texture{}; int w{},h{}; }; using RRPixmap=Pixma
 struct PictureData { SDL_Texture* texture{}; bool window{}; bool flip{}; float alpha{1}; bool owns{}; }; using RRPicture=PictureData*;
 struct RRRenderFormat{}; struct RRRenderColor { unsigned short red{},green{},blue{},alpha{}; };
 using RRFixed=int; constexpr std::nullptr_t None=nullptr; struct RRTransform { RRFixed matrix[3][3]{}; };
-struct RRDisplay { SDL_Window* window{}; SDL_Renderer* renderer{}; std::deque<RRUiEvent> events; int width{1280},height{720}; bool vsync{}; };
+// Fixed 16:9 pixel-art canvas for the entire game (world and UI). By default
+// each canvas pixel is presented as a 2x2 block of real output pixels (1920x1080).
+constexpr int RRCanvasW=960,RRCanvasH=540,RRDefaultPixelScale=2;
+struct RRCanvasViewport { int x{},y{},w{RRCanvasW},h{RRCanvasH},intScale{1}; double scale{1.0}; };
+inline RRCanvasViewport rrComputeCanvasViewport(int outputW,int outputH,int canvasW=RRCanvasW,int canvasH=RRCanvasH){
+  outputW=std::max(1,outputW);outputH=std::max(1,outputH);
+  const int fit=std::min(outputW/canvasW,outputH/canvasH);
+  RRCanvasViewport vp{};
+  if(fit>=1){vp.intScale=fit;vp.scale=static_cast<double>(fit);vp.w=canvasW*fit;vp.h=canvasH*fit;}
+  else{vp.intScale=0;vp.scale=std::min(static_cast<double>(outputW)/canvasW,static_cast<double>(outputH)/canvasH);vp.w=std::max(1,static_cast<int>(std::lround(canvasW*vp.scale)));vp.h=std::max(1,static_cast<int>(std::lround(canvasH*vp.scale)));}
+  vp.x=(outputW-vp.w)/2;vp.y=(outputH-vp.h)/2;return vp;
+}
+inline bool rrWindowToCanvas(double winX,double winY,int winW,int winH,int outputW,int outputH,const RRCanvasViewport&vp,int&canvasX,int&canvasY,int canvasW=RRCanvasW,int canvasH=RRCanvasH){
+  const double px=winW>0?winX*(static_cast<double>(outputW)/winW):winX;
+  const double py=winH>0?winY*(static_cast<double>(outputH)/winH):winY;
+  canvasX=static_cast<int>(std::floor((px-vp.x)/vp.scale));
+  canvasY=static_cast<int>(std::floor((py-vp.y)/vp.scale));
+  return canvasX>=0&&canvasX<canvasW&&canvasY>=0&&canvasY<canvasH;
+}
+struct RRDisplay { SDL_Window* window{}; SDL_Renderer* renderer{}; std::deque<RRUiEvent> events; int width{RRCanvasW*RRDefaultPixelScale},height{RRCanvasH*RRDefaultPixelScale},pixelWidth{RRCanvasW*RRDefaultPixelScale},pixelHeight{RRCanvasH*RRDefaultPixelScale}; bool vsync{}; };
+inline void rrRefreshDisplaySize(RRDisplay*d){
+  if(!d||!d->window)return;
+  SDL_GetWindowSize(d->window,&d->width,&d->height);
+  if(!d->renderer||!SDL_GetRenderOutputSize(d->renderer,&d->pixelWidth,&d->pixelHeight)){d->pixelWidth=d->width;d->pixelHeight=d->height;}
+}
 constexpr int KeyPress=2,KeyRelease=3,ButtonPress=4,ButtonRelease=5,MotionNotify=6,ConfigureNotify=22,ClientMessage=33;
 constexpr long PMinSize=1L; constexpr int False=0,True=1,Button1=1,Button2=2,Button3=3,Button4=4,Button5=5;
 constexpr int LineSolid=0,LineOnOffDash=1,CapButt=0,JoinMiter=0; constexpr unsigned ShiftMask=1,ControlMask=2,Mod1Mask=4;
@@ -61,7 +85,7 @@ inline RRWindow rrCreateWindow(RRDisplay*d,RRWindow,int,int,unsigned w,unsigned 
   }
   if(d->renderer){d->vsync=SDL_SetRenderVSync(d->renderer,1);if(!d->vsync)SDL_SetRenderVSync(d->renderer,0);}
   if(!d->renderer){SDL_DestroyWindow(d->window);d->window=nullptr;return nullptr;}
-  SDL_GetWindowSize(d->window,&d->width,&d->height);
+  rrRefreshDisplaySize(d);
   return d->window;
 }
 inline int rrSetWindowTitle(RRDisplay*,RRWindow w,const char*t){SDL_SetWindowTitle(w,t);return 0;} inline int rrSelectInput(RRDisplay*,RRWindow,long){return 0;} inline RRAtom rrQuitToken(RRDisplay*,const char*,int){return 1;} inline int rrRegisterQuit(RRDisplay*,RRWindow,RRAtom*,int){return 0;} inline void rrSetMinimumSize(RRDisplay*d,RRWindow,RRSizeHints*h){if(d&&d->window&&h&&(h->flags&PMinSize))SDL_SetWindowMinimumSize(d->window,h->min_width,h->min_height);}
@@ -70,7 +94,7 @@ inline RRGC rrCreateGC(RRDisplay*d,RRWindow,unsigned long,void*){return new GCDa
 // per-device constants with an SDL_EventType enum, so the translation table is
 // simply re-pointed rather than restructured.
 inline unsigned rrModifiers(){const SDL_Keymod m=SDL_GetModState();return static_cast<unsigned>((m&SDL_KMOD_SHIFT?ShiftMask:0)|(m&SDL_KMOD_CTRL?ControlMask:0)|(m&SDL_KMOD_ALT?Mod1Mask:0));}
-inline int rrPollEvents(RRDisplay*d){SDL_Event e;while(SDL_PollEvent(&e)){RRUiEvent x{};switch(e.type){case SDL_EVENT_QUIT:x.type=ClientMessage;x.xclient.data.l[0]=1;break;case SDL_EVENT_WINDOW_RESIZED:case SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED:x.type=ConfigureNotify;x.xconfigure.width=e.window.data1;x.xconfigure.height=e.window.data2;d->width=e.window.data1;d->height=e.window.data2;break;case SDL_EVENT_KEY_DOWN:case SDL_EVENT_KEY_UP:if(e.type==SDL_EVENT_KEY_DOWN&&e.key.repeat)continue;x.type=e.type==SDL_EVENT_KEY_DOWN?KeyPress:KeyRelease;x.xkey={x.type,static_cast<unsigned>(e.key.key<128?std::toupper(e.key.key):e.key.key),rrModifiers(),static_cast<unsigned long>(e.key.timestamp)};break;case SDL_EVENT_MOUSE_BUTTON_DOWN:case SDL_EVENT_MOUSE_BUTTON_UP:x.type=e.type==SDL_EVENT_MOUSE_BUTTON_DOWN?ButtonPress:ButtonRelease;x.xbutton={x.type,static_cast<unsigned>(e.button.button==SDL_BUTTON_LEFT?Button1:e.button.button==SDL_BUTTON_MIDDLE?Button2:e.button.button==SDL_BUTTON_RIGHT?Button3:e.button.button),rrModifiers(),static_cast<int>(e.button.x),static_cast<int>(e.button.y)};break;case SDL_EVENT_MOUSE_WHEEL:{const int wheelY=e.wheel.direction==SDL_MOUSEWHEEL_FLIPPED?-e.wheel.integer_y:e.wheel.integer_y;x.type=ButtonPress;x.xbutton={ButtonPress,static_cast<unsigned>(wheelY>0?Button4:Button5),0,0,0};float mx=0,my=0;SDL_GetMouseState(&mx,&my);x.xbutton.x=static_cast<int>(mx);x.xbutton.y=static_cast<int>(my);break;}case SDL_EVENT_MOUSE_MOTION:x.type=MotionNotify;x.xmotion={0,static_cast<int>(e.motion.x),static_cast<int>(e.motion.y)};break;default:continue;}d->events.push_back(x);}return static_cast<int>(d->events.size());}
+inline int rrPollEvents(RRDisplay*d){SDL_Event e;while(SDL_PollEvent(&e)){RRUiEvent x{};switch(e.type){case SDL_EVENT_QUIT:x.type=ClientMessage;x.xclient.data.l[0]=1;break;case SDL_EVENT_WINDOW_RESIZED:case SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED:rrRefreshDisplaySize(d);x.type=ConfigureNotify;x.xconfigure.width=d->width;x.xconfigure.height=d->height;break;case SDL_EVENT_KEY_DOWN:case SDL_EVENT_KEY_UP:if(e.type==SDL_EVENT_KEY_DOWN&&e.key.repeat)continue;x.type=e.type==SDL_EVENT_KEY_DOWN?KeyPress:KeyRelease;x.xkey={x.type,static_cast<unsigned>(e.key.key<128?std::toupper(e.key.key):e.key.key),rrModifiers(),static_cast<unsigned long>(e.key.timestamp)};break;case SDL_EVENT_MOUSE_BUTTON_DOWN:case SDL_EVENT_MOUSE_BUTTON_UP:x.type=e.type==SDL_EVENT_MOUSE_BUTTON_DOWN?ButtonPress:ButtonRelease;x.xbutton={x.type,static_cast<unsigned>(e.button.button==SDL_BUTTON_LEFT?Button1:e.button.button==SDL_BUTTON_MIDDLE?Button2:e.button.button==SDL_BUTTON_RIGHT?Button3:e.button.button),rrModifiers(),static_cast<int>(e.button.x),static_cast<int>(e.button.y)};break;case SDL_EVENT_MOUSE_WHEEL:{const int wheelY=e.wheel.direction==SDL_MOUSEWHEEL_FLIPPED?-e.wheel.integer_y:e.wheel.integer_y;x.type=ButtonPress;x.xbutton={ButtonPress,static_cast<unsigned>(wheelY>0?Button4:Button5),0,0,0};float mx=0,my=0;SDL_GetMouseState(&mx,&my);x.xbutton.x=static_cast<int>(mx);x.xbutton.y=static_cast<int>(my);break;}case SDL_EVENT_MOUSE_MOTION:x.type=MotionNotify;x.xmotion={0,static_cast<int>(e.motion.x),static_cast<int>(e.motion.y)};break;default:continue;}d->events.push_back(x);}return static_cast<int>(d->events.size());}
 inline int rrNextEvent(RRDisplay*d,RRUiEvent*x){if(d->events.empty())rrPollEvents(d);if(!d->events.empty()){*x=d->events.front();d->events.pop_front();}return 0;} inline int rrPeekEvent(RRDisplay*d,RRUiEvent*x){if(d->events.empty())rrPollEvents(d);if(!d->events.empty())*x=d->events.front();return d->events.empty()?0:1;} inline RRKeySym rrKeySymbol(RRKeyEvent*e,int){return e?e->keycode:0;}
 inline int rrSetColor(RRDisplay*,RRGC g,unsigned long p){if(g)g->c={static_cast<Uint8>((p>>16)&255),static_cast<Uint8>((p>>8)&255),static_cast<Uint8>(p&255),255};return 0;}
 inline int rrParseColor(RRDisplay*,unsigned long,const char*s,RRColor*c){unsigned r,g,b;if(!s||std::sscanf(s,"#%2x%2x%2x",&r,&g,&b)!=3)return 0;c->red=r*257;c->green=g*257;c->blue=b*257;return 1;} inline int rrAllocateColor(RRDisplay*,unsigned long,RRColor*c){c->pixel=((c->red/257)<<16)|((c->green/257)<<8)|(c->blue/257);return 1;} inline unsigned long rrDefaultPalette(RRDisplay*,int){return 0;}
