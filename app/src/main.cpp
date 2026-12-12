@@ -32,8 +32,16 @@ int main() {
 }
 #else
 namespace {
-int ViewW=1280,ViewH=720;
-constexpr int HeaderH=72,FooterH=116,DesignW=1280,DesignH=720;
+// The whole game - HUD and world alike - is authored on one fixed 960x540 pixel
+// canvas. It is presented onto the real window at a fixed integer scale (2x2
+// real pixels per canvas pixel at the default 1920x1080 window), keeping every
+// pixel crisp. Game logic and input work in the logical 960x540 space; only the
+// final texture blit and the raw mouse coordinates touch the physical pixels.
+constexpr int LogicalW=960,LogicalH=540;
+constexpr int PixelScale=2;
+int ViewW=LogicalW,ViewH=LogicalH;                 // logical game-space window
+int PhysW=LogicalW*PixelScale,PhysH=LogicalH*PixelScale;  // real window pixels
+constexpr int HeaderH=72,FooterH=116,DesignW=LogicalW,DesignH=LogicalH;
 const Technology TechList[]={Technology::Archery,Technology::WatchtowerBlueprint,Technology::BlacksmithBlueprint,Technology::KnightTraining,Technology::SanctumBlueprint,Technology::TemperedBlades,Technology::PlateArmor,Technology::ForesterAxes,Technology::PrismaticRites};
 const BuildingKind BuildKeys[]={BuildingKind::Cottage,BuildingKind::LumberCamp,BuildingKind::Quarry,BuildingKind::Windmill,BuildingKind::Barracks,BuildingKind::ArcheryRange,BuildingKind::Watchtower,BuildingKind::Blacksmith,BuildingKind::SunSanctum,BuildingKind::StoneWall};
 const UnitKind TrainKeys[]={UnitKind::Villager,UnitKind::Spearman,UnitKind::Swordsman,UnitKind::Archer,UnitKind::Sunweaver,UnitKind::PrismPaladin};
@@ -109,8 +117,11 @@ struct Frontend {
   // every canvas pixel occupies a whole block of real screen pixels (crisp
   // pixel art) and the frame costs one texture upload instead of thousands of
   // immediate-mode draw calls.
-  SDL_Texture* pixelCanvas{}; std::vector<std::uint32_t> pixelBuffer; int canvasW{DesignW}, canvasH{DesignH}; double uToCanvas{1.0}, vToCanvas{1.0};
+  SDL_Texture* pixelCanvas{}; std::vector<std::uint32_t> pixelBuffer; int canvasW{LogicalW}, canvasH{LogicalH}; double uToCanvas{1.0}, vToCanvas{1.0};
   int uiW{0}, uiH{0}; int u{1}; int uiOffX{0}, uiOffY{0}; bool uiMode{false};
+  // Integer presentation scale + centring offset that map the fixed canvas onto
+  // the physical window (letterboxed so aspect changes never reveal more world).
+  int presentScale{PixelScale}, presentOffX{0}, presentOffY{0};
   double viewZ{1}, viewOX{0}, viewOY{0};
   int worldX(double x)const{return static_cast<int>(std::lround(x*viewZ+viewOX));}
   int worldY(double y)const{return static_cast<int>(std::lround(y*viewZ+viewOY));}
@@ -287,22 +298,26 @@ struct Frontend {
   //  * a frame issues a single SDL texture upload, which keeps the renderer
   //    cost flat no matter how many tiles, sprites or glyphs the frame draws.
   // ---------------------------------------------------------------------
-  double blitScale()const{return canvasW>0?static_cast<double>(ViewW)/canvasW:1.0;}
-  int pickCanvasWidth(int viewW,int viewH)const{
-    // The canvas is the 1280x720 design grid blown up by the largest integer
-    // factor the window allows: a 720p window is one game pixel per screen
-    // pixel, a 1440p window uses 2x2 blocks, and so on. The world therefore
-    // always shows the same slice of the realm regardless of the window size
-    // (no aspect-ratio advantage) while every game pixel stays square.
-    const double fit=static_cast<double>(std::min(viewW,viewH*DesignW/DesignH))/DesignW;
-    const int scale=std::clamp(static_cast<int>(std::floor(fit+.0001)),1,4);
-    return std::max(320,(viewW+scale-1)/scale);
+  // All internal logic runs in the fixed logical 960x540 space, which is also
+  // exactly the pixel canvas, so there is no window/canvas scaling to apply
+  // inside the game. The only real->logical mapping happens for raw input and
+  // for the final texture blit (both handled by presentScale/presentOffX/Y).
+  double blitScale()const{return 1.0;}
+  // Choose the largest integer scale that fits the fixed canvas in the window,
+  // and centre it. This is what makes one canvas pixel exactly a whole NxN block
+  // of real pixels (2x2 at the default 1920x1080 window) with black letterboxing
+  // for other aspect ratios, so no player sees a different slice of the realm.
+  void recomputePresent(){
+    presentScale=std::max(1,std::min(PhysW/LogicalW,PhysH/LogicalH));
+    presentOffX=(PhysW-canvasW*presentScale)/2;
+    presentOffY=(PhysH-canvasH*presentScale)/2;
   }
   void createPixelCanvas(){
 #ifdef RR_HAS_SDL
-    canvasW=pickCanvasWidth(ViewW,ViewH);canvasH=std::max(180,ViewH*canvasW/ViewW);
-    uToCanvas=static_cast<double>(canvasW)/DesignW;vToCanvas=static_cast<double>(canvasH)/DesignH;
+    canvasW=LogicalW;canvasH=LogicalH;
+    uToCanvas=1.0;vToCanvas=1.0;
     pixelBuffer.assign(static_cast<size_t>(canvasW)*canvasH,0xff10151bu);
+    recomputePresent();
     if(pixelCanvas)SDL_DestroyTexture(pixelCanvas);
     pixelCanvas=SDL_CreateTexture(display->renderer,SDL_PIXELFORMAT_ARGB8888,SDL_TEXTUREACCESS_STREAMING,canvasW,canvasH);
     if(pixelCanvas){SDL_SetTextureScaleMode(pixelCanvas,SDL_SCALEMODE_NEAREST);SDL_SetTextureBlendMode(pixelCanvas,SDL_BLENDMODE_NONE);}else std::cerr<<"pixel canvas: "<<SDL_GetError()<<"\n";
@@ -368,7 +383,11 @@ struct Frontend {
 #ifdef RR_HAS_SDL
     if(!pixelCanvas)return;
     SDL_UpdateTexture(pixelCanvas,nullptr,pixelBuffer.data(),canvasW*static_cast<int>(sizeof(std::uint32_t)));
-    const SDL_FRect dst{0,0,static_cast<float>(ViewW),static_cast<float>(ViewH)};
+    // Blit the fixed canvas onto the window at an exact integer scale, centred
+    // with black letterbox bars. Nearest-neighbour sampling turns each canvas
+    // pixel into a hard presentScale x presentScale block of real pixels.
+    const SDL_FRect dst{static_cast<float>(presentOffX),static_cast<float>(presentOffY),
+                        static_cast<float>(canvasW*presentScale),static_cast<float>(canvasH*presentScale)};
     SDL_SetRenderDrawColor(display->renderer,8,10,16,255);
     SDL_RenderClear(display->renderer);
     SDL_RenderTexture(display->renderer,pixelCanvas,nullptr,&dst);
@@ -425,10 +444,15 @@ struct Frontend {
   int viewH()const{return canvasH;}
 
   void resizeView(int width,int height){
-    ViewW=std::max(320,width);ViewH=std::max(180,height);
-    createPixelCanvas();
+    // Called with the physical window size. The logical game space (and thus the
+    // pixel canvas) stays fixed at 960x540; only the integer presentation scale
+    // and letterbox centring are recomputed for the new window.
+    PhysW=std::max(LogicalW,width);PhysH=std::max(LogicalH,height);
+    recomputePresent();
     clampCamera();
   }
+  // Convert a raw physical mouse coordinate into the logical 960x540 game space.
+  void toLogical(int&x,int&y)const{x=(x-presentOffX)/presentScale;y=(y-presentOffY)/presentScale;}
   void centerOnKeep(){for(const auto&b:game.buildings())if(b.id==game.keepId()){const double z=viewZoom();camX=b.x-canvasW*.5/z;camY=b.y-canvasH*.52/z;clampCamera();return;}}
   // Window-space input -> world position, honouring the canvas scale.
   void worldAt(int x,int y){const double z=viewZoom(),bs=blitScale();mouseWX=camX+x/(z*bs);mouseWY=camY+y/(z*bs);}
@@ -928,20 +952,20 @@ struct Frontend {
     // prototype's top resource strip.
     rect(0,0,uiW,HEADER,"#232732");rect(0,0,uiW,30,"#1d212b");rect(0,HEADER-6,uiW,4,"#171a22");rect(0,HEADER-2,uiW,1,"#8d7755");
     for(int x=0;x<uiW;x+=64)line(x,HEADER-8,x+32,HEADER-8,"#2b303b");
-    iconSun(34,36,3);pixelText(56,26,"RADIANT REALMS","#f4e8cb");text(57,44,"FRONTIER CAMPAIGN  /  CHAPTER "+std::to_string(game.realmId()),"#a89d84");
+    iconSun(24,36,2);pixelText(44,24,"RADIANT REALMS","#f4e8cb");text(45,42,"FRONTIER CAMPAIGN / CHAPTER "+std::to_string(game.realmId()),"#a89d84");
     const auto&r=game.resources();
     struct Entry{int value;const char*label;const char*shade;int icon;};
     const Entry entries[4]={{r.wood,"WOOD","#d7c194",0},{r.stone,"STONE","#c1c7c3",1},{r.food,"FOOD","#b9d17b",2},{r.gold,"GOLD","#efc35a",3}};
-    int rx=330;for(const auto&e:entries){rect(rx-8,10,92,52,"#1a1e27","#3c3a44");
-      {const char*resKey=e.icon==0?"res_0":e.icon==1?"res_1":e.icon==2?"res_2":"res_3";const int rs=22,offX=e.icon==3?6:2;const auto rit=artImages.find(resKey);if(rit!=artImages.end())drawArt(resKey,rx+offX,24,rs,rs);else if(e.icon==0)iconWood(rx+2,28,2);else if(e.icon==1)iconStone(rx+2,28,2);else if(e.icon==2)iconFood(rx+2,28,2);else iconCoin(rx+2,28,2);}
-      text(rx+18,24,e.label,"#8f8a92");pixelText(rx+18,40,std::to_string(e.value),e.shade);rx+=100;}
-    rect(rx-8,10,110,52,"#1a1e27","#3c3a44");iconPeople(rx+8,28,1);text(rx+24,24,"POPULATION","#8f8a92");
-    pixelText(rx+24,40,std::to_string(game.population())+" / "+std::to_string(game.populationCap()),"#f4e8cb");
+    int rx=232;for(const auto&e:entries){rect(rx,10,74,52,"#1a1e27","#3c3a44");
+      {const char*resKey=e.icon==0?"res_0":e.icon==1?"res_1":e.icon==2?"res_2":"res_3";const auto rit=artImages.find(resKey);if(rit!=artImages.end())drawArt(resKey,rx+3,26,18,18);else if(e.icon==0)iconWood(rx+3,28,2);else if(e.icon==1)iconStone(rx+3,28,2);else if(e.icon==2)iconFood(rx+3,28,2);else iconCoin(rx+3,28,2);}
+      text(rx+24,24,e.label,"#8f8a92");pixelText(rx+24,40,std::to_string(e.value),e.shade);rx+=80;}
+    rect(rx,10,76,52,"#1a1e27","#3c3a44");iconPeople(rx+10,28,1);text(rx+28,24,"POP","#8f8a92");
+    pixelText(rx+28,40,std::to_string(game.population())+" / "+std::to_string(game.populationCap()),"#f4e8cb");
     const int sec=static_cast<int>(game.elapsed());const bool rain=game.weather()==Weather::Rain,snow=game.weather()==Weather::Snow;
     const int cx=uiW-330;
-    if(rain)iconRain(cx+8,40,1);else if(snow)iconSnow(cx+8,40,1);else iconSun(cx+8,38,2);
-    text(cx+24,24,std::string(game.winter()?"WINTER":"SUMMER")+(rain?" / RAIN":snow?" / SNOW":" / CLEAR"),"#d5d0bd");
-    text(cx+24,42,"DAY "+std::to_string(1+sec/120)+"   "+std::to_string(sec/60)+":"+(sec%60<10?"0":"")+std::to_string(sec%60),"#a8a69c");
+    if(rain)iconRain(cx+10,40,1);else if(snow)iconSnow(cx+10,40,1);else iconSun(cx+10,38,2);
+    text(cx+26,24,std::string(game.winter()?"WINTER":"SUMMER")+(rain?" / RAIN":snow?" / SNOW":" / CLEAR"),"#d5d0bd");
+    text(cx+26,42,"DAY "+std::to_string(1+sec/120)+"   "+std::to_string(sec/60)+":"+(sec%60<10?"0":"")+std::to_string(sec%60),"#a8a69c");
     const int bw[5]={44,30,34,34,26};const int bx=uiW-12-196;int bxv=bx;
     bevel(bxv,10,bw[0],22,"#2f3542");text(bxv+7,25,game.paused()?"PLAY":"HOLD","#d7d1c3");
     bevel(bxv+48,10,bw[1],22,"#2f3542");text(bxv+56,25,"x"+std::to_string(game.speed()),"#d7d1c3");
@@ -986,10 +1010,10 @@ struct Frontend {
   }
 
   void drawInspector(){
-    const int w=288,x=24,y=uiH-278;
+    const int w=288,x=24,y=uiH-246;
     const Building*b=selectedBuilding();const Unit*unit=nullptr;if(game.selectedCount()>0)for(const auto&u:game.units())if(u.selected){unit=&u;break;}
     const Node*node=game.selectedNode();
-    int panelH=116;if(unit&&unit->kind==UnitKind::Villager)panelH=126;if(b&&b->buildProgress<1)panelH=126;
+    int panelH=106;if(unit&&unit->kind==UnitKind::Villager)panelH=112;if(b&&b->buildProgress<1)panelH=112;
     panel(x,y,w,panelH);
     rect(x+10,y+10,48,48,"#1b202c","#53505b");
     if(b){if(b->kind==BuildingKind::Keep||b->kind==BuildingKind::Stronghold)iconShield(x+34,y+38,2);else if(b->kind==BuildingKind::Windmill)iconWheat(x+34,y+38,2);else if(b->kind==BuildingKind::Barracks||b->kind==BuildingKind::ArcheryRange)iconSwords(x+34,y+34,2);else iconSun(x+34,y+34,2);}
@@ -1023,8 +1047,8 @@ struct Frontend {
   // Advisor strip under the objectives: short contextual hints that keep the
   // early campaign legible without modal text.
   void drawAdvisor(){
-    const int x=24,y=HEADER+186,w=232;
-    panel(x,y,w,58,"#20242e");
+    const int x=24,y=HEADER+170,w=232;
+    panel(x,y,w,48,"#20242e");
     circle(x+18,y+20,9,"#3b4152","#8d7755");iconSun(x+18,y+20,1);
     std::string tip;
     if(game.relicChoicePending())tip="Choose your relic to continue.";
@@ -1098,7 +1122,7 @@ struct Frontend {
   }
   void drawObjectivesModern(){
     const int x=24,y=HeaderH+16,w=232;
-    panel(x,y,w,158);
+    panel(x,y,w,150);
     text(x+14,y+18,"CHAPTER "+std::string(game.realmId()==1?"I":game.realmId()==2?"II":"III"),"#e8bf79");
     pixelText(x+14,y+34,game.realmName(),"#f4e8cb");
     line(x+14,y+46,x+w-14,y+46,"#3d3c46");
@@ -1235,9 +1259,9 @@ struct Frontend {
   void click(int x,int y,unsigned state){const int bx=uiW-12-196;rallyMode=false;worldAt(static_cast<int>(x*blitScale()),static_cast<int>(y*blitScale()));if(game.relicChoicePending()){if(y>=uiH/2-180&&y<uiH/2+100){const int i=(y-(uiH/2-153))/84;if(i>=0&&i<static_cast<int>(game.relicChoices().size()))game.chooseRelic(game.relicChoices()[i]);}return;}if(techMenu){const int first=uiH/2-157;if(x>=uiW/2-235&&x<=uiW/2+235&&y>=first-12&&y<first+9*36){const int row=(y-first+18)/36;if(row>=0&&row<9)useTech(row);}else if(y<uiH/2-250||y>uiH/2+250||x<uiW/2-255||x>uiW/2+255)techMenu=false;return;}if(campaignMenu){bool choseRealm=false;for(int i=0;i<3;++i){const int rowY=uiH/2-155+i*72;if(x>=uiW/2-235&&x<=uiW/2+235&&y>=rowY-14&&y<=rowY+39){const int id=i+1;if(id<=game.unlockedRealm()){game.startRealm(id);campaignMenu=false;centerOnKeep();}choseRealm=true;break;}}if(!choseRealm&&(y<uiH/2-250||y>uiH/2+250||x<uiW/2-255||x>uiW/2+255))campaignMenu=false;return;}if(helpMenu){if(y<uiH/2-250||y>uiH/2+250||x<uiW/2-255||x>uiW/2+255)helpMenu=false;return;}if(y<HEADER){if(y>=10&&y<34){if(x>=bx&&x<bx+44)game.togglePause();else if(x>=bx+48&&x<bx+78)game.toggleSpeed();else if(x>=bx+82&&x<bx+116&&!game.paused()&&!game.won()&&!game.defeated())game.callWaveEarly();else if(x>=bx+120&&x<bx+154){setAudioMuted(!audioMuted());if(!audioMuted())uiAudio().playClick();}else if(x>=bx+158&&x<bx+184)helpMenu=true;}else if(y>=14&&y<54&&x>=uiW-320&&x<uiW-250){campaignMenu=true;}return;}if(onMinimap(x,y)){panFromMinimap(x,y);minimapDragging=true;return;}
     {const int mapW=196,px=uiW-mapW-24,py=HEADER+118,buttonY=py+104+8;if(y>=buttonY&&y<buttonY+18&&x>=px&&x<px+126){if(x<px+64)centerOnKeep();else if(x<px+96)zoomAt(uiW/2,uiH/2,1/1.15);else zoomAt(uiW/2,uiH/2,1.15);return;}}{const int dockW=std::min(uiW-2*24,980),dockX=(uiW-dockW)/2,dockY=uiH-130,dockH=118;if(y>=dockY&&y<dockY+dockH){if(y<dockY+27){const int i=(x-dockX-10)/84;if(i>=0&&i<3&&(x-dockX-10)%84<78){dockTab=i;uiAudio().playClick();}}else if(y>=dockY+32&&y<dockY+78){if(dockTab==0){const int slotW=(dockW-24-70)/8;if(x>=dockX+dockW-78&&x<dockX+dockW-12)togglePlacement(BuildingKind::LumberCamp);else{const int i=(x-dockX-12)/slotW;if(i>=0&&i<8&&(x-dockX-12)%slotW<slotW-4)togglePlacement(BuildKeys[i]);}}else if(dockTab==1){const int slotW=(dockW-24)/6;const int i=(x-dockX-12)/slotW;if(i>=0&&i<6&&(x-dockX-12)%slotW<slotW-6){placing=flareMode=attackMode=moveMode=rallyMode=false;game.recruit(TrainKeys[i]);}}else{const int slotW=(dockW-24)/9;const int i=(x-dockX-12)/slotW;if(i>=0&&i<9&&(x-dockX-12)%slotW<slotW-4)useTech(i);}}return;}}
     if(y>=uiH-24){return;}if(y<HEADER+16)return;
-    if(x<264&&y>=HEADER+16&&y<HEADER+164)return;
+    if(x<264&&y>=HEADER+16&&y<HEADER+220)return;
     if(x>=uiW-232&&y>=HEADER+16&&y<HEADER+80)return;
-    if(x>=24&&x<24+288&&y>=ViewH-278&&y<ViewH-150)return;if(flareMode){game.solarFlare(mouseWX,mouseWY);flareMode=false;return;}if(placing){if(game.place(placement,mouseWX,mouseWY)&&(!(state&ShiftMask)||!game.canAfford(placement)))placing=false;}else{const Unit*hit=nullptr;double nearest=24;for(const auto&u:game.units())if(u.faction==Faction::Player&&visible(u.x,u.y)){const double d=std::hypot(mouseWX-u.x,mouseWY-u.y);if(d<nearest){nearest=d;hit=&u;}}bool sameKind=false;if(hit){const auto now=std::chrono::steady_clock::now();sameKind=hasLastUnitClick&&hit->kind==lastUnitKind&&std::chrono::duration_cast<std::chrono::milliseconds>(now-lastUnitClick).count()<320;lastUnitClick=now;lastUnitKind=hit->kind;hasLastUnitClick=true;}game.selectAt(mouseWX,mouseWY,state&ShiftMask,sameKind);}}
+    if(x>=24&&x<24+288&&y>=ViewH-246&&y<ViewH-140)return;if(flareMode){game.solarFlare(mouseWX,mouseWY);flareMode=false;return;}if(placing){if(game.place(placement,mouseWX,mouseWY)&&(!(state&ShiftMask)||!game.canAfford(placement)))placing=false;}else{const Unit*hit=nullptr;double nearest=24;for(const auto&u:game.units())if(u.faction==Faction::Player&&visible(u.x,u.y)){const double d=std::hypot(mouseWX-u.x,mouseWY-u.y);if(d<nearest){nearest=d;hit=&u;}}bool sameKind=false;if(hit){const auto now=std::chrono::steady_clock::now();sameKind=hasLastUnitClick&&hit->kind==lastUnitKind&&std::chrono::duration_cast<std::chrono::milliseconds>(now-lastUnitClick).count()<320;lastUnitClick=now;lastUnitKind=hit->kind;hasLastUnitClick=true;}game.selectAt(mouseWX,mouseWY,state&ShiftMask,sameKind);}}
 };
 }
 
@@ -1247,7 +1271,7 @@ int main(int argc,char**argv) {
   RRDisplay* display=rrOpenDisplay(nullptr);
   if(!display){std::cerr<<"Could not initialize the game display.\n";return 1;}
   const int screen=rrDefaultScreen(display);
-  RRWindow window=rrCreateWindow(display,rrRootWindow(display,screen),40,40,ViewW,ViewH,1,rrBlack(display,screen),rrBlack(display,screen));
+  RRWindow window=rrCreateWindow(display,rrRootWindow(display,screen),40,40,PhysW,PhysH,1,rrBlack(display,screen),rrBlack(display,screen));
   if(!window){std::cerr<<"Could not create the game window.\n";rrCloseDisplay(display);return 1;}
   rrSetWindowTitle(display,window,"Radiant Realms - Frontier Campaign");
   rrSelectInput(display,window,ExposureMask|KeyPressMask|KeyReleaseMask|ButtonPressMask|ButtonReleaseMask|PointerMotionMask|StructureNotifyMask);
@@ -1260,8 +1284,12 @@ int main(int argc,char**argv) {
     const auto frameStart=std::chrono::steady_clock::now();
     while(rrPollEvents(display)){
       RRUiEvent e;rrNextEvent(display,&e);
+      // Input arrives in physical window pixels; the game runs in the logical
+      // 960x540 space, so translate once here (also accounting for letterboxing).
+      if(e.type==ButtonPress||e.type==ButtonRelease)ui.toLogical(e.xbutton.x,e.xbutton.y);
+      else if(e.type==MotionNotify)ui.toLogical(e.xmotion.x,e.xmotion.y);
       if(e.type==ClientMessage&&static_cast<RRAtom>(e.xclient.data.l[0])==wmDelete)running=false;
-      else if(e.type==ConfigureNotify){if(e.xconfigure.width!=ViewW||e.xconfigure.height!=ViewH)ui.resizeView(e.xconfigure.width,e.xconfigure.height);}
+      else if(e.type==ConfigureNotify){if(e.xconfigure.width!=PhysW||e.xconfigure.height!=PhysH)ui.resizeView(e.xconfigure.width,e.xconfigure.height);}
       else if(e.type==KeyPress)ui.keyDown(e.xkey);
       else if(e.type==KeyRelease){RRUiEvent next{};if(rrPollEvents(display)&&rrPeekEvent(display,&next)&&next.type==KeyPress&&next.xkey.keycode==e.xkey.keycode&&next.xkey.time==e.xkey.time){rrNextEvent(display,&next);continue;}ui.keyUp(e.xkey);}
       else if(e.type==ButtonPress){
