@@ -1,17 +1,17 @@
 #pragma once
 
 #include "radiant/sound.hpp"
+#include "radiant/terrain.hpp"
 
 #include <array>
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
 
 namespace radiant {
 
-constexpr int TileSize = 32;
-enum class Terrain { Grass, Meadow, Dirt, Cobble, Water, Hill, Cliff, Ramp, Sand, Corrupted, Void };
 enum class Weather { Clear, Rain, Snow };
 enum class NodeKind { Tree, Stone, Berry, Gold };
 enum class DecorationKind { Sapling, Mushroom, Rock, Crate, Jar, Wagon };
@@ -26,7 +26,7 @@ enum class UnitOrder { Idle, Move, Gather, Build, Attack };
 enum class Technology { Archery, WatchtowerBlueprint, BlacksmithBlueprint, KnightTraining, SanctumBlueprint, TemperedBlades, PlateArmor, ForesterAxes, PrismaticRites };
 enum class Relic { VanguardBanner, SunfeatherQuiver, GoldenHarvest, Hearthstone, LionheartCrest, ArclandsConduit, RadiantPrism };
 
-struct Tile { Terrain terrain{Terrain::Grass}; bool seen{false}; bool visible{false}; };
+struct Tile : TerrainCell { bool seen{false}; bool visible{false}; };
 // Nodes carry a stable id so the renderer can depth-sort them alongside
 // buildings and units without rescanning the list.
 struct Node { int id{}; NodeKind kind; double x{}, y{}; int amount{}; bool oak{}; };
@@ -34,7 +34,7 @@ struct Unit {
   int id{}; UnitKind kind{UnitKind::Villager}; Faction faction{Faction::Player};
   double x{}, y{}, hp{}, maxHp{}, damage{}, armor{}, speed{}, range{};
   double targetX{}, targetY{}; int targetId{-1};
-  double attackTimer{}, gatherTimer{}, abilityTimer{}, carry{}, pathGoalX{}, pathGoalY{}, gatherX{}, gatherY{};
+  double attackTimer{}, gatherTimer{}, abilityTimer{}, carry{}, pathGoalX{}, pathGoalY{}, pathRetryAt{}, gatherX{}, gatherY{};
   NodeKind carryKind{NodeKind::Tree};
   std::vector<std::pair<double,double>> path;
   size_t pathIndex{};
@@ -76,9 +76,10 @@ class Engine {
   bool solarFlare(double x, double y);
   void callWaveEarly();
   void chooseRelic(Relic relic);
-  void selectAt(double x, double y, bool add = false, bool selectSameKind = false);
-  void selectRectangle(double x1, double y1, double x2, double y2, bool add = false);
-  void command(double x, double y, bool attack = false, bool forceMove = false);
+  void selectAt(double x, double y, bool add = false, bool selectSameKind = false, bool projected = false);
+  void selectRectangle(double x1, double y1, double x2, double y2, bool add = false, bool projected = false);
+  void command(double x, double y, bool attack = false, bool forceMove = false,
+               std::optional<double> projectedY = std::nullopt);
   bool canSetRallyPoint(int buildingId) const;
   bool setRallyPoint(int buildingId, double x, double y);
   void selectArmy();
@@ -94,6 +95,10 @@ class Engine {
   int width() const { return width_; }
   int height() const { return height_; }
   const Tile& tile(int x, int y) const;
+  Elevation elevationAt(double x, double y) const;
+  double elevationLift(double x, double y) const;
+  double surfaceY(double x, double y) const { return y - elevationLift(x, y); }
+  double pickSurface(double x, double projectedY) const;
   const std::vector<Node>& nodes() const { return nodes_; }
   const std::vector<Decoration>& decorations() const { return decorations_; }
   const std::vector<Unit>& units() const { return units_; }
@@ -138,6 +143,7 @@ class Engine {
   bool isBuildingUnlocked(BuildingKind kind) const;
   bool canAfford(BuildingKind kind) const;
   bool walkable(double x, double y) const;
+  bool canCross(int x, int y, int nx, int ny) const;
   void reveal(double x, double y, int radius);
 
  private:
@@ -182,7 +188,8 @@ class Engine {
   void resetState();
   void generateWorld();
   void addBuilding(BuildingKind kind, Faction faction, double x, double y, double progress = 1.0);
-  void addUnit(UnitKind kind, Faction faction, double x, double y);
+  bool addUnit(UnitKind kind, Faction faction, double x, double y,
+               std::optional<Elevation> spawnLevel = std::nullopt);
   void updateUnits(double dt);
   void updateBuildings(double dt);
   void updateEconomy(double dt);
@@ -196,6 +203,8 @@ class Engine {
   void spawnRaid();
   void move(Unit& unit, double x, double y, double dt);
   bool findPath(Unit& unit, double x, double y);
+  bool terrainWalkable(int x, int y) const;
+  bool canStep(double x, double y, double nx, double ny, bool avoidBuildings = true) const;
   void offerRelics();
   void showBanner(std::string text, double seconds = 4.5);
 };

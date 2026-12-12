@@ -236,16 +236,16 @@ void GpuCanvas::beginFrame(std::uint32_t clearColor) {
   lastFill_.valid = false;
   clearColor_ = clearColor;
 }
-void GpuCanvas::appendQuad(float x0, float y0, float x1, float y1,
-                           float u0, float v0, float u1, float v1,
+void GpuCanvas::appendQuad(CanvasPatch patch, float u0, float v0, float u1, float v1,
                            std::uint32_t argb, Uint8 opacity) {
   if (!ready_ && !pipeline_) return;
-  const float nx0 = x0 * (2.0f / width_) - 1.0f, nx1 = x1 * (2.0f / width_) - 1.0f;
-  const float ny0 = 1.0f - y0 * (2.0f / height_), ny1 = 1.0f - y1 * (2.0f / height_);
+  const float nx0 = patch.left * (2.0f / width_) - 1.0f, nx1 = patch.right * (2.0f / width_) - 1.0f;
+  const auto ny = [&](int y) { return 1.0f - y * (2.0f / height_); };
   const Uint8 a = static_cast<Uint8>(((argb >> 24) & 255) * opacity / 255);
   const Uint8 r = static_cast<Uint8>(argb >> 16), g = static_cast<Uint8>(argb >> 8), b = static_cast<Uint8>(argb);
-  const Vertex q[] = {{nx0,ny0,u0,v0,r,g,b,a},{nx1,ny0,u1,v0,r,g,b,a},{nx1,ny1,u1,v1,r,g,b,a},
-                      {nx0,ny0,u0,v0,r,g,b,a},{nx1,ny1,u1,v1,r,g,b,a},{nx0,ny1,u0,v1,r,g,b,a}};
+  const Vertex tl{nx0,ny(patch.topLeft),u0,v0,r,g,b,a}, tr{nx1,ny(patch.topRight),u1,v0,r,g,b,a};
+  const Vertex bl{nx0,ny(patch.bottomLeft),u0,v1,r,g,b,a}, br{nx1,ny(patch.bottomRight),u1,v1,r,g,b,a};
+  const Vertex q[] = {tl, tr, br, tl, br, bl};
   vertices_.insert(vertices_.end(), std::begin(q), std::end(q));
 }
 void GpuCanvas::fill(int x, int y, int width, int height, std::uint32_t color, Uint8 opacity) {
@@ -262,16 +262,29 @@ void GpuCanvas::fill(int x, int y, int width, int height, std::uint32_t color, U
   }
   const float u = 0.5f / 2048.0f, v = 0.5f / 2048.0f;
   const std::size_t firstVertex=vertices_.size();
-  appendQuad(static_cast<float>(x), static_cast<float>(y), static_cast<float>(x + width), static_cast<float>(y + height), u, v, u, v, color, opacity);
+  appendQuad({x,x+width,y,y,y+height,y+height}, u, v, u, v, color, opacity);
   lastFill_={x,y,width,height,color,opacity,firstVertex,true};
+}
+void GpuCanvas::fill(CanvasPatch patch, std::uint32_t color, Uint8 opacity) {
+  const float texel = 0.5f / 2048.0f;
+  lastFill_.valid = false;
+  appendQuad(patch, texel, texel, texel, texel, color, opacity);
 }
 bool GpuCanvas::sprite(const std::string& key, int x, int y, int width, int height, bool flip, Uint8 opacity) {
   const auto it = atlasRects_.find(key);
   if (it == atlasRects_.end() || width <= 0 || height <= 0 || opacity == 0) return false;
   lastFill_.valid=false;
   const auto& r = it->second;
-  appendQuad(static_cast<float>(x), static_cast<float>(y), static_cast<float>(x + width), static_cast<float>(y + height),
-    flip ? r.u1 : r.u0, r.v0, flip ? r.u0 : r.u1, r.v1, 0xffffffffu, opacity);
+  appendQuad({x,x+width,y,y,y+height,y+height}, flip ? r.u1 : r.u0, r.v0, flip ? r.u0 : r.u1, r.v1, 0xffffffffu, opacity);
+  return true;
+}
+
+bool GpuCanvas::sprite(const std::string& key, CanvasPatch patch) {
+  const auto it = atlasRects_.find(key);
+  if (it == atlasRects_.end()) return false;
+  lastFill_.valid = false;
+  const auto& r = it->second;
+  appendQuad(patch, r.u0, r.v0, r.u1, r.v1, 0xffffffffu, 255);
   return true;
 }
 

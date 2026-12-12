@@ -3,6 +3,7 @@
 #include "radiant/engine.hpp"
 
 #include <filesystem>
+#include <iosfwd>
 #include <optional>
 #include <variant>
 
@@ -20,17 +21,6 @@ struct TileRect {
   double centerY() const { return (y + h * .5) * TileSize; }
 };
 
-struct Hill {
-  // The south face occupies the four atlas rows below the summit.
-  static constexpr int Face = 4;
-  TileRect area;
-  int stairX;
-  int foot() const { return area.y + area.h; }
-  bool landing(int x, int y) const {
-    return x == stairX && (y == foot() || y == foot() - Face - 1);
-  }
-};
-
 enum class Deposit { Fir, Oak, Berries, Stone, Gold };
 using PropKind = std::variant<Deposit, DecorationKind, BuildingKind, UnitKind>;
 struct LevelProp {
@@ -39,24 +29,29 @@ struct LevelProp {
   TileRect bounds() const;
 };
 
-enum class Tool { Knoll, Plateau, Mesa, Stairs, Lower, Erase };
-using Brush = std::variant<Terrain, Tool, PropKind>;
+enum class Tool { Erase };
+using Brush = std::variant<Terrain, Elevation, Tool, PropKind>;
+
+inline bool sizedBrush(const Brush& brush) {
+  const auto* elevation = std::get_if<Elevation>(&brush);
+  return std::holds_alternative<Terrain>(brush) || (elevation && !isSlope(*elevation));
+}
 
 struct Target {
   TileRect area;
   const char* error{};
-  int stairX{-1};
   bool valid() const { return error == nullptr; }
 };
 
 // Authored starting conditions only. No fog, clocks, ids, orders or campaign state.
 class Level {
  public:
+  static constexpr int FileVersion = 2;
   explicit Level(int diameter = 72);
   int diameter() const { return diameter_; }
-  Terrain terrain(int x, int y) const;
+  const TerrainCell& cell(int x, int y) const;
+  Terrain terrain(int x, int y) const { return cell(x, y).terrain; }
   const std::vector<LevelProp>& props() const { return props_; }
-  const std::vector<Hill>& hills() const { return hills_; }
   Target preview(const Brush& brush, int x, int y) const;
   bool apply(const Brush& brush, int x, int y);
 
@@ -64,13 +59,12 @@ class Level {
   static std::optional<Level> load(const std::filesystem::path& path);
 
  private:
-  Terrain ground(int x, int y) const;
-  const Hill* hillAt(int x, int y) const;
   const LevelProp* propAt(int x, int y) const;
-  const char* checkHill(const Hill& hill) const;
+  bool isLanding(int x, int y) const;
+  const char* checkSlope(Elevation slope, int x, int y) const;
+  bool readLegacyHills(std::istream& in);
   int diameter_;
-  std::vector<Terrain> ground_;
-  std::vector<Hill> hills_;
+  std::vector<TerrainCell> cells_;
   std::vector<LevelProp> props_;
 };
 

@@ -9,6 +9,11 @@
 
 namespace radiant {
 
+struct CanvasPatch {
+  int left, right, topLeft, topRight, bottomLeft, bottomRight;
+  bool rectangular() const { return topLeft == topRight && bottomLeft == bottomRight; }
+};
+
 class GpuCanvas {
 public:
   struct ImageView { const std::uint32_t* pixels{}; int width{}, height{}; };
@@ -23,8 +28,10 @@ public:
   void resize(int width, int height);
   void beginFrame(std::uint32_t clearColor);
   void fill(int x, int y, int width, int height, std::uint32_t argb, Uint8 opacity = 255);
+  void fill(CanvasPatch patch, std::uint32_t argb, Uint8 opacity);
   bool sprite(const std::string& key, int x, int y, int width, int height,
               bool flip = false, Uint8 opacity = 255);
+  bool sprite(const std::string& key, CanvasPatch patch);
   bool present(SDL_Window* window);
   void shutdown();
   bool ready() const { return ready_; }
@@ -39,8 +46,7 @@ private:
   bool createCanvasTarget();
   bool createPresentationBuffer();
   bool ensureVertexCapacity(std::size_t vertices);
-  void appendQuad(float x0, float y0, float x1, float y1,
-                  float u0, float v0, float u1, float v1,
+  void appendQuad(CanvasPatch patch, float u0, float v0, float u1, float v1,
                   std::uint32_t argb, Uint8 opacity);
 
   SDL_GPUDevice* device_{};
