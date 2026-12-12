@@ -9,12 +9,12 @@ namespace radiant {
 bool Engine::save(const std::string& path) const {
   std::ofstream out(path, std::ios::trunc);
   if (!out) return false;
-  out << "RADIANT_SAVE 13\n" << width_ << ' ' << height_ << ' ' << realmId_ << ' ' << unlockedRealm_ << ' ' << seed_ << ' ' << weatherSeed_ << '\n';
+  out << "RADIANT_SAVE 14\n" << width_ << ' ' << height_ << ' ' << realmId_ << ' ' << unlockedRealm_ << ' ' << seed_ << ' ' << weatherSeed_ << '\n';
   out << std::setprecision(12) << elapsed_ << ' ' << seasonTimer_ << ' ' << weatherTimer_ << ' ' << raidTimer_ << ' ' << passiveTimer_ << ' ' << heroReviveTimer_ << '\n';
   out << resources_.wood << ' ' << resources_.stone << ' ' << resources_.food << ' ' << resources_.gold << '\n';
   out << keepTier_ << ' ' << wave_ << ' ' << kills_ << ' ' << nextId_ << ' ' << speed_ << ' ' << static_cast<int>(winter_) << ' ' << static_cast<int>(weather_) << ' ' << static_cast<int>(stance_) << ' ' << static_cast<int>(paused_) << ' ' << static_cast<int>(defeated_) << ' ' << static_cast<int>(won_) << ' ' << campsRazed_ << ' ' << trainedSoldiers_ << ' ' << static_cast<int>(builtLumberCamp_) << '\n';
   out << tiles_.size(); for (const auto& t : tiles_) out << ' ' << static_cast<int>(t.seen); out << '\n';
-  out << nodes_.size() << '\n'; for (const auto& n : nodes_) out << static_cast<int>(n.kind) << ' ' << n.x << ' ' << n.y << ' ' << n.amount << ' ' << static_cast<int>(n.oak) << '\n';
+  out << nodes_.size() << '\n'; for (const auto& n : nodes_) out << n.id << ' ' << static_cast<int>(n.kind) << ' ' << n.x << ' ' << n.y << ' ' << n.amount << ' ' << static_cast<int>(n.oak) << '\n';
   out << techs_.size(); for (auto t : techs_) out << ' ' << static_cast<int>(t); out << '\n';
   out << relics_.size(); for (auto r : relics_) out << ' ' << static_cast<int>(r); out << '\n';
   out << relicChoices_.size(); for (auto r : relicChoices_) out << ' ' << static_cast<int>(r); out << ' ' << static_cast<int>(relicChoicePending_) << '\n';
@@ -35,7 +35,7 @@ bool Engine::load(const std::string& path) {
   std::ifstream in(path);
   std::string magic; int version, w, h, realm, unlocked, winter, weather, stance, speed, paused, defeated, won, campsRazed, trainedSoldiers, builtLumberCamp;
   std::uint32_t seed, weatherSeed{};
-  if (!(in >> magic >> version) || magic != "RADIANT_SAVE" || (version != 8 && version != 9 && version != 10 && version != 11 && version != 12 && version != 13) || !(in >> w >> h >> realm >> unlocked >> seed) || (version >= 9 && !(in >> weatherSeed)) || realm < 1 || realm > 3 || unlocked < realm || unlocked > 3) return false;
+  if (!(in >> magic >> version) || magic != "RADIANT_SAVE" || (version != 8 && version != 9 && version != 10 && version != 11 && version != 12 && version != 13 && version != 14) || !(in >> w >> h >> realm >> unlocked >> seed) || (version >= 9 && !(in >> weatherSeed)) || realm < 1 || realm > 3 || unlocked < realm || unlocked > 3) return false;
   if(realmSizedMaps_){const int expected=campaignMapDiameter(realm);if(w!=expected||h!=expected)return false;width_=w;height_=h;}
   else if(w!=width_||h!=height_)return false;
   unlockedRealm_ = unlocked; startRealm(realm);
@@ -46,7 +46,7 @@ bool Engine::load(const std::string& path) {
   for (auto& t : tiles_) { int seen; if (!(in >> seen)) return false; t.seen = seen != 0; t.visible = false; }
   if (!(in >> count) || count > 20000) return false;
   nodes_.clear();
-  for (size_t i=0;i<count;++i){int kind,amount,oak=0;double x,y;if(!(in>>kind>>x>>y>>amount)||(version>=13&&!(in>>oak)))return false;nodes_.push_back({static_cast<NodeKind>(std::clamp(kind,0,3)),x,y,amount,oak!=0});}
+  for (size_t i=0;i<count;++i){int id=0,kind=0,amount=0,oak=0;double x=0,y=0;if(version>=14){if(!(in>>id>>kind>>x>>y>>amount)||(version>=13&&!(in>>oak)))return false;}else if(!(in>>kind>>x>>y>>amount)||(version>=13&&!(in>>oak)))return false;if(id<=0)id=nextId_++;else if(id>=nextId_)nextId_=id+1;nodes_.push_back({id,static_cast<NodeKind>(std::clamp(kind,0,3)),x,y,amount,oak!=0});}
   if (!(in >> count) || count > 16) return false;
   techs_.clear();
   for(size_t i=0;i<count;++i){int t;if(!(in>>t))return false;techs_.push_back(static_cast<Technology>(std::clamp(t,0,8)));}

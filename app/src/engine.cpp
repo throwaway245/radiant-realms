@@ -139,6 +139,12 @@ void Engine::startRealm(int id){
 }
 void Engine::restart(){startRealm(realmId_);}
 
+namespace {
+// The ground a realm is mostly made of. Realm 1 is a green meadow, realm 2 the
+// amber crags, realm 3 the corrupted rift.
+Terrain realmBaseGround(int realmId){return realmId==2?Terrain::Sand:realmId==3?Terrain::Corrupted:Terrain::Meadow;}
+}  // namespace
+
 void Engine::generateWorld(){
   tiles_.assign(static_cast<size_t>(width_*height_),{});std::mt19937 rng(seed_);std::uniform_real_distribution<double> r(0,1);
   const double cx=width_/2.0,cy=height_/2.0,radius=std::min(width_,height_)*.5;
@@ -149,11 +155,35 @@ void Engine::generateWorld(){
     if(nearest>=radius)t.terrain=Terrain::Void;
     else if(d>radius-1.5)t.terrain=Terrain::Cliff;
     else if(river<.62&&std::abs(y-cy)>3)t.terrain=Terrain::Water;
-    else if(realmId_==2&&rad>.67)t.terrain=Terrain::Sand;
-    else if(realmId_==3&&r(rng)<.13)t.terrain=Terrain::Corrupted;
-    else if(r(rng)<.06)t.terrain=Terrain::Grass; // Reserve raised ground for contiguous authored mesas.
-    else if(r(rng)<.10)t.terrain=Terrain::Meadow;
-    else if(r(rng)<.04)t.terrain=Terrain::Dirt;
+    else t.terrain=realmBaseGround(realmId_);
+  }
+  // Biome regions. The realm's own ground is the base fill (see realmBase), and
+  // a handful of blobby regions then claim large areas for the realm's
+  // secondary family: meadow cut by grass, amber dunes with meadow oases, and
+  // corrupted soil broken up by surviving green. Region-sized patches read as
+  // landscape; per-tile rolls only ever read as noise.
+  {
+    const int regionCount=static_cast<int>(std::round(radius*1.15));
+    for(int i=0;i<regionCount;++i){
+      const double fraction=.10+r(rng)*.82,angle=r(rng)*2*Pi;
+      const double px=cx+fraction*radius*std::cos(angle),py=cy+fraction*radius*std::sin(angle);
+      const double blobRadius=(1.4+r(rng)*3.2)*(radius/26.0)+1.0;
+      // The keep clearing keeps its own ground so the opening build reads cleanly.
+      if(dist(px*TileSize,py*TileSize,homeX_,homeY_)<5*TileSize)continue;
+      // Secondary family per realm: meadow cut by darker grass, sand dunes with
+      // green oases, corrupted soil with surviving meadow.
+      const Terrain biome=realmId_==3?Terrain::Meadow:realmId_==2?Terrain::Meadow:Terrain::Grass;
+      const double biomeShare=realmId_==1?.55:realmId_==2?.72:.45;
+      const int minX=std::max(0,static_cast<int>(px-blobRadius)),maxX=std::min(width_-1,static_cast<int>(px+blobRadius));
+      const int minY=std::max(0,static_cast<int>(py-blobRadius)),maxY=std::min(height_-1,static_cast<int>(py+blobRadius));
+      for(int ty=minY;ty<=maxY;++ty)for(int tx=minX;tx<=maxX;++tx){
+        const double nx=tx+.5-px,ny=ty+.5-py,wobble=std::sin((tx*1.7+ty*2.3)+i)*.9;
+        if(std::hypot(nx,ny)>blobRadius+wobble)continue;
+        Terrain&t=tiles_[static_cast<size_t>(ty*width_+tx)].terrain;
+        if(t!=realmBaseGround(realmId_))continue;
+        if(rng()<biomeShare)t=biome;
+      }
+    }
   }
   // Small, climbable raised mesas: a plateau with a single ramp opening on the north side.
   for(int cyi=5;cyi<height_-5;cyi+=11)for(int cxi=7;cxi<width_-7;cxi+=13){
@@ -202,16 +232,16 @@ void Engine::generateWorld(){
     auto& tile=tiles_[static_cast<size_t>(y*width_+x)];
     if(realmSizedMaps_||dd<205||dist(wx,wy,homeX_,homeY_)<9*TileSize||dd>std::min(width_,height_)*TileSize*.46||tile.terrain==Terrain::Water||tile.terrain==Terrain::Hill||tile.terrain==Terrain::Cliff||tile.terrain==Terrain::Void||std::any_of(enemySites.begin(),enemySites.end(),[&](const auto&s){return std::hypot(x+.5-std::get<0>(s),y+.5-std::get<1>(s))<std::get<2>(s)+1.0;}))continue;
     const double roll=r(rng);const double goldBonus=realmId_==2?.08:realmId_==3?.02:0;
-    if(roll<.22)nodes_.push_back({NodeKind::Tree,wx,wy,5+static_cast<int>(r(rng)*7),r(rng)<.35});
-    else if(roll<.265)nodes_.push_back({NodeKind::Stone,wx,wy,5+static_cast<int>(r(rng)*8)});
-    else if(roll<.30)nodes_.push_back({NodeKind::Berry,wx,wy,7+static_cast<int>(r(rng)*7)});
-    else if(roll<.315+goldBonus)nodes_.push_back({NodeKind::Gold,wx,wy,4+static_cast<int>(r(rng)*6)});
+    if(roll<.22)nodes_.push_back({nextId_++,NodeKind::Tree,wx,wy,5+static_cast<int>(r(rng)*7),r(rng)<.35});
+    else if(roll<.265)nodes_.push_back({nextId_++,NodeKind::Stone,wx,wy,5+static_cast<int>(r(rng)*8)});
+    else if(roll<.30)nodes_.push_back({nextId_++,NodeKind::Berry,wx,wy,7+static_cast<int>(r(rng)*7)});
+    else if(roll<.315+goldBonus)nodes_.push_back({nextId_++,NodeKind::Gold,wx,wy,4+static_cast<int>(r(rng)*6)});
   }
-  if(realmId_==1){const int ox=static_cast<int>(std::round(homeX_/TileSize-.5)),oy=static_cast<int>(std::round(homeY_/TileSize-.5));const int deposits[][3]={{-7,-8,3},{-1,-8,2},{0,-9,3},{8,-8,3},{10,-8,2},{6,-8,3}};for(const auto&d:deposits){const int tx=ox+d[0],ty=oy+d[1];if(tx>=0&&ty>=0&&tx<width_&&ty<height_&&tiles_[static_cast<size_t>(ty*width_+tx)].terrain==Terrain::Hill)nodes_.push_back({d[2]==3?NodeKind::Gold:NodeKind::Stone,(tx+.5)*TileSize,(ty+.5)*TileSize,d[2]==3?270:250});}}
+  if(realmId_==1){const int ox=static_cast<int>(std::round(homeX_/TileSize-.5)),oy=static_cast<int>(std::round(homeY_/TileSize-.5));const int deposits[][3]={{-7,-8,3},{-1,-8,2},{0,-9,3},{8,-8,3},{10,-8,2},{6,-8,3}};for(const auto&d:deposits){const int tx=ox+d[0],ty=oy+d[1];if(tx>=0&&ty>=0&&tx<width_&&ty<height_&&tiles_[static_cast<size_t>(ty*width_+tx)].terrain==Terrain::Hill)nodes_.push_back({nextId_++,d[2]==3?NodeKind::Gold:NodeKind::Stone,(tx+.5)*TileSize,(ty+.5)*TileSize,d[2]==3?270:250});}}
   if(realmSizedMaps_){
     std::vector<unsigned char> occupied(static_cast<size_t>(width_*height_),0);
     for(const auto&n:nodes_){const int tx=static_cast<int>(n.x/TileSize),ty=static_cast<int>(n.y/TileSize);if(tx>=0&&ty>=0&&tx<width_&&ty<height_)occupied[static_cast<size_t>(ty*width_+tx)]=1;}
-    auto addResource=[&](NodeKind kind,int tx,int ty,int amount,bool oak=false){if(tx<0||ty<0||tx>=width_||ty>=height_)return;const size_t at=static_cast<size_t>(ty*width_+tx);if(occupied[at])return;const auto terrain=tiles_[at].terrain;if(terrain==Terrain::Water||terrain==Terrain::Cliff||terrain==Terrain::Void||terrain==Terrain::Dirt||terrain==Terrain::Cobble||terrain==Terrain::Corrupted||terrain==Terrain::Ramp)return;occupied[at]=1;nodes_.push_back({kind,(tx+.5)*TileSize+(r(rng)-.5)*8,(ty+.5)*TileSize+(r(rng)-.5)*8,amount,oak});};
+    auto addResource=[&](NodeKind kind,int tx,int ty,int amount,bool oak=false){if(tx<0||ty<0||tx>=width_||ty>=height_)return;const size_t at=static_cast<size_t>(ty*width_+tx);if(occupied[at])return;const auto terrain=tiles_[at].terrain;if(terrain==Terrain::Water||terrain==Terrain::Cliff||terrain==Terrain::Void||terrain==Terrain::Dirt||terrain==Terrain::Cobble||terrain==Terrain::Corrupted||terrain==Terrain::Ramp)return;occupied[at]=1;nodes_.push_back({nextId_++,kind,(tx+.5)*TileSize+(r(rng)-.5)*8,(ty+.5)*TileSize+(r(rng)-.5)*8,amount,oak});};
     auto localNode=[&](NodeKind kind,double dx,double dy,int amount,bool oak=false){addResource(kind,static_cast<int>(std::floor(homeX_/TileSize+dx)),static_cast<int>(std::floor(homeY_/TileSize+dy)),amount,oak);};
     const int keepTileX=static_cast<int>(std::round(homeX_/TileSize-1.5)),keepTileY=static_cast<int>(std::round(homeY_/TileSize-1.5));
     if(realmId_==1){
@@ -371,7 +401,12 @@ void Engine::updateEconomy(double dt){
     if(u.order==UnitOrder::Gather&&dist(u.x,u.y,u.targetX,u.targetY)<30){u.gatherTimer+=dt*(researched(Technology::ForesterAxes)?1.35:1.0);if(u.gatherTimer>=1.65){u.gatherTimer=0;auto it=std::find_if(nodes_.begin(),nodes_.end(),[&](const Node&n){return n.amount>0&&n.kind==u.carryKind&&dist(n.x,n.y,u.gatherX,u.gatherY)<32;});if(it!=nodes_.end()){const bool hasLumber=std::any_of(buildings_.begin(),buildings_.end(),[](const Building&b){return b.faction==Faction::Player&&b.kind==BuildingKind::LumberCamp&&b.buildProgress>=1;});const bool hasQuarry=std::any_of(buildings_.begin(),buildings_.end(),[](const Building&b){return b.faction==Faction::Player&&b.kind==BuildingKind::Quarry&&b.buildProgress>=1;});int yield=9;if((it->kind==NodeKind::Tree&&hasLumber)||((it->kind==NodeKind::Stone||it->kind==NodeKind::Gold)&&hasQuarry))yield=12;if(hasRelic(Relic::GoldenHarvest))yield=static_cast<int>(std::round(yield*1.25));u.carryKind=it->kind;u.carry=std::min(it->amount,yield);it->amount-=static_cast<int>(u.carry);u.order=UnitOrder::Move;}else u.order=UnitOrder::Idle;}continue;}
     if(u.order==UnitOrder::Idle){WorkerRole role=u.role;if(role==WorkerRole::Auto){const int vals[]={resources_.wood,resources_.food,resources_.stone,resources_.gold};int order[]={0,1,2,3};std::stable_sort(order,order+4,[&](int a,int b){return vals[a]<vals[b];});const WorkerRole autoRoles[]={WorkerRole::Wood,WorkerRole::Food,WorkerRole::Stone,WorkerRole::Gold};role=WorkerRole::Auto;for(int i:order){const NodeKind candidate=autoRoles[i]==WorkerRole::Wood?NodeKind::Tree:autoRoles[i]==WorkerRole::Food?NodeKind::Berry:autoRoles[i]==WorkerRole::Stone?NodeKind::Stone:NodeKind::Gold;if(std::any_of(nodes_.begin(),nodes_.end(),[&](const Node&n){return n.amount>0&&n.kind==candidate;})){role=autoRoles[i];break;}}if(role==WorkerRole::Auto)continue;}
       NodeKind want=role==WorkerRole::Wood?NodeKind::Tree:role==WorkerRole::Stone?NodeKind::Stone:role==WorkerRole::Gold?NodeKind::Gold:role==WorkerRole::Food?NodeKind::Berry:NodeKind::Tree;
-      Node*node=nullptr;double nearest=1e9;for(auto&n:nodes_)if(n.amount>0&&n.kind==want){double d=dist(u.x,u.y,n.x,n.y);if(d<nearest){nearest=d;node=&n;}}
+      // Idle repeat: an idle villager claimed the nearest deposit on the last scan
+      // and it is still there, so aim for that one instead of walking the whole
+      // node list again (and stop dancing between two equidistant deposits).
+      Node*node=nullptr;double nearest=1e9;
+      if(u.gatherTargetSet)for(auto&n:nodes_)if(n.amount>0&&n.kind==want&&dist(n.x,n.y,u.gatherX,u.gatherY)<8){node=&n;break;}
+      if(!node)for(auto&n:nodes_)if(n.amount>0&&n.kind==want){double d=dist(u.x,u.y,n.x,n.y);if(d<nearest){nearest=d;node=&n;}}
       if(node){u.carryKind=node->kind;u.gatherX=node->x;u.gatherY=node->y;u.gatherTargetSet=true;u.targetX=node->x;u.targetY=node->y;u.targetId=-1;u.order=UnitOrder::Gather;}
     }
   }
