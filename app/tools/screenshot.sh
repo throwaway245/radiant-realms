@@ -8,6 +8,9 @@
 #   advance-seconds  fast-forward the simulation, e.g. 400 to reach winter
 #   click            synthetic left click in HUD coordinates, e.g. "280,606"
 #
+# Set RR_SCREENSHOT_LEVEL=0 to capture the main menu instead. Menu clicks use
+# 960x540 canvas coordinates, e.g. "248,363" starts the test level.
+#
 # The game is built once if needed; SDL's dummy video driver keeps this headless
 # so it also works on CI boxes without X11 or Wayland.
 set -euo pipefail
@@ -25,6 +28,7 @@ fi
 
 env SDL_VIDEODRIVER=dummy \
     RR_SCREENSHOT="$out" \
+    RR_SCREENSHOT_LEVEL="${RR_SCREENSHOT_LEVEL:-1}" \
     RR_SCREENSHOT_FRAMES="$frames" \
     RR_SCREENSHOT_ZOOM="$zoom" \
     RR_SCREENSHOT_ADVANCE="$advance" \

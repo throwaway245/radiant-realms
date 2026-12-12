@@ -17,6 +17,7 @@
 #ifdef RR_HAS_SDL
 #include "radiant/sdl_compat.hpp"
 #include "radiant/gpu_canvas.hpp"
+#include "radiant/main_menu.hpp"
 #include <SDL3_image/SDL_image.h>
 #include <memory>
 #endif
@@ -93,6 +94,7 @@ struct Frontend {
   struct ArtImage{std::vector<std::uint32_t> pixels;int width{},height{};};
   std::unordered_map<std::string,ArtImage> artImages;
   std::unique_ptr<GpuCanvas> gpuCanvas;
+  MainMenu menu;
 #endif
   RRDisplay* display{}; RRWindow window{}; RRGC gc{}; int screen{}; Engine game;
   // The whole game window - HUD included - is rendered into this low-resolution
@@ -179,9 +181,17 @@ struct Frontend {
     // never drawn. Wire both in so the whole pack is exercised by the game.
     loadArt("arclands/Resources/sapling.png","sapling",false);
     for(int r=0;r<9;++r)loadArt("arclands/Icons/resources.png",("res_"+std::to_string(r)).c_str(),false,r*16,0,16,16);
+    loadArt("menu/valley.png", "menu_valley", false);
+    loadArt("menu/radiant_realms.png", "menu_title", false);
+    loadArt("menu/start_test_level.png", "menu_start", false);
+    loadArt("menu/level_editor.png", "menu_editor", false);
     createPixelCanvas();
 #endif
     if(!game.load(savePath))game.restart();
+    if (std::getenv("RR_SCREENSHOT")) {
+      const char* level = std::getenv("RR_SCREENSHOT_LEVEL");
+      if (level && *level == '1') menu.active = false;
+    }
     // Offline captures can start at a given whole magnification step.
     if(const char*shotZoom=std::getenv("RR_SCREENSHOT_ZOOM");shotZoom&&*shotZoom)zoom=std::clamp(std::atof(shotZoom),1.0,6.0);
     centerOnKeep();
@@ -1298,6 +1308,55 @@ struct Frontend {
     }
     return false;
   }
+  void menuInput(const RRUiEvent& event) {
+    if (event.type == MotionNotify) {
+      mouseX = event.xmotion.x;
+      mouseY = event.xmotion.y;
+    } else if (event.type == ButtonPress || event.type == ButtonRelease) {
+      mouseX = event.xbutton.x;
+      mouseY = event.xbutton.y;
+      menu.button(event.type, event.xbutton.button, uiMouseX(), uiMouseY());
+    } else if (event.type == KeyPress) {
+      menu.keyDown(event.xkey.keycode);
+    }
+    if (!menu.active) {
+      centerOnKeep();
+      uiAudio().playClick();
+    }
+  }
+
+  void drawMainMenu() {
+    clearPixelCanvas(0xff0c1429);
+    drawArt("menu_valley", 0, 0, canvasW, canvasH);
+
+    // Fireflies in the shaded foreground use wall time, not simulation ticks.
+    const double time = SDL_GetTicks() * .001;
+    for (int i = 0; i < 30; ++i) {
+      const double phase = time * .7 + i * 2.4;
+      const int x = 16 + (i * 137) % 504 + static_cast<int>(8 * std::sin(phase));
+      const int y = 164 + (i * 89) % 360 + static_cast<int>(14 * std::cos(phase * .6));
+      const int light = static_cast<int>(120 * (1 + std::sin(phase * 1.6)));
+      cBlend(x - 2, y - 2, 6, 6, 0xffffad34, light / 7);
+      cBlend(x, y, 2, 2, 0xffffe584, light);
+    }
+
+    if (!drawArt("menu_title", 45, 60, 406, 246))
+      cText(91, 209, "Radiant Realms", 0xffffdf86, true, 4);
+    const auto& start = MainMenu::Start;
+    const auto& editor = MainMenu::Editor;
+    const bool hover = MainMenu::overStart(uiMouseX(), uiMouseY());
+    const int lift = hover ? (menu.pressed ? -2 : 2) : 0;
+    if (!drawArt("menu_start", start.x, start.y - lift, start.w, start.h)) {
+      cFill(start.x, start.y - lift, start.w, start.h, 0xffffcd48);
+      cText(start.x + 54, start.y + 34 - lift, "Start Test Level", 0xff431e18, false, 2);
+    }
+    if (!drawArt("menu_editor", editor.x, editor.y, editor.w, editor.h)) {
+      cFill(editor.x, editor.y, editor.w, editor.h, 0xff34405c);
+      cText(editor.x + 74, editor.y + 34, "Level Editor", 0xffb1beda, false, 2);
+    }
+    presentPixelCanvas();
+  }
+
   // Per-stage render timing, reported by RR_BENCH when a capture run exits.
   long long stageNs[3]{}; long long benchFrames{};
   void render(){reactToOutcome();
@@ -1367,6 +1426,7 @@ int runFrontend() {
       RRUiEvent e;rrNextEvent(display,&e);
       if(e.type==ClientMessage&&static_cast<RRAtom>(e.xclient.data.l[0])==wmDelete)running=false;
       else if(e.type==ConfigureNotify){if(e.xconfigure.width!=ViewW||e.xconfigure.height!=ViewH)ui.resizeView(e.xconfigure.width,e.xconfigure.height);}
+      else if(ui.menu.active)ui.menuInput(e);
       else if(e.type==KeyPress)ui.keyDown(e.xkey);
       else if(e.type==KeyRelease){RRUiEvent next{};if(rrPollEvents(display)&&rrPeekEvent(display,&next)&&next.type==KeyPress&&next.xkey.keycode==e.xkey.keycode&&next.xkey.time==e.xkey.time){rrNextEvent(display,&next);continue;}ui.keyUp(e.xkey);}
       else if(e.type==ButtonPress){
@@ -1402,33 +1462,58 @@ int runFrontend() {
       }
     }
     const auto now=std::chrono::steady_clock::now();const double dt=std::chrono::duration<double>(now-previous).count();previous=now;
-    // Smooth, inertial camera: ease the camera velocity toward the input
-    // direction so panning glides into motion and settles instead of snapping.
-    // The zoom stays at integer steps (pixel-perfect / crisp); only the motion
-    // is eased, which is what makes the view feel smooth.
-    ui.panDirX=static_cast<double>(static_cast<int>(ui.panRight)-static_cast<int>(ui.panLeft));
-    ui.panDirY=static_cast<double>(static_cast<int>(ui.panDown)-static_cast<int>(ui.panUp));
-    ui.edgePan();
-    if(ui.panDirX!=0&&ui.panDirY!=0){ui.panDirX*=0.70710678;ui.panDirY*=0.70710678;}
-    const double panSpeed=560.0/ui.zoom;
-    const double targetVX=ui.panDirX*panSpeed,targetVY=ui.panDirY*panSpeed;
-    const double k=1.0-std::exp(-std::min(dt,.05)*9.0);
-    ui.camVX+=(targetVX-ui.camVX)*k;
-    ui.camVY+=(targetVY-ui.camVY)*k;
-    ui.camX+=ui.camVX*std::min(dt,.05);
-    ui.camY+=ui.camVY*std::min(dt,.05);
-    ui.clampCamera();
-    ui.game.update(std::min(dt,.05));
-    gameAudio.serviceStream();
-    if(std::chrono::duration<double>(now-lastSave).count()>8){ui.game.save(ui.savePath);lastSave=now;}
-    ui.render();
+    if (ui.menu.active) {
+      lastSave = now;
+      ui.drawMainMenu();
+    } else {
+      // Smooth, inertial camera: ease the camera velocity toward the input
+      // direction so panning glides into motion and settles instead of snapping.
+      // The zoom stays at integer steps (pixel-perfect / crisp); only the motion
+      // is eased, which is what makes the view feel smooth.
+      ui.panDirX=static_cast<double>(static_cast<int>(ui.panRight)-static_cast<int>(ui.panLeft));
+      ui.panDirY=static_cast<double>(static_cast<int>(ui.panDown)-static_cast<int>(ui.panUp));
+      ui.edgePan();
+      if(ui.panDirX!=0&&ui.panDirY!=0){ui.panDirX*=0.70710678;ui.panDirY*=0.70710678;}
+      const double panSpeed=560.0/ui.zoom;
+      const double targetVX=ui.panDirX*panSpeed,targetVY=ui.panDirY*panSpeed;
+      const double k=1.0-std::exp(-std::min(dt,.05)*9.0);
+      ui.camVX+=(targetVX-ui.camVX)*k;
+      ui.camVY+=(targetVY-ui.camVY)*k;
+      ui.camX+=ui.camVX*std::min(dt,.05);
+      ui.camY+=ui.camVY*std::min(dt,.05);
+      ui.clampCamera();
+      ui.game.update(std::min(dt,.05));
+      gameAudio.serviceStream();
+      if(std::chrono::duration<double>(now-lastSave).count()>8){ui.game.save(ui.savePath);lastSave=now;}
+      ui.render();
+    }
 #ifdef RR_HAS_SDL
     if(std::getenv("RR_SCREENSHOT")&&ui.shotFrames==0){
       // Optional synthetic click so offline captures can exercise panels/docks.
-      if(const char*clickEnv=std::getenv("RR_SCREENSHOT_CLICK")){int cx=0,cy=0;if(std::sscanf(clickEnv,"%d,%d",&cx,&cy)==2){const double bs=ui.blitScale();ui.mouseX=static_cast<int>(cx*bs);ui.mouseY=static_cast<int>(cy*bs);ui.click(cx,cy,0);}}
-      if(const char*keyEnv=std::getenv("RR_SCREENSHOT_KEY")){RRKeyEvent ev{};ev.type=KeyPress;ev.keycode=static_cast<unsigned>(std::toupper(static_cast<unsigned char>(keyEnv[0])));ui.keyDown(ev);}
+      if (const char* click = std::getenv("RR_SCREENSHOT_CLICK")) {
+        int cx = 0, cy = 0;
+        if (std::sscanf(click, "%d,%d", &cx, &cy) == 2) {
+          ui.mouseX = static_cast<int>(cx * ui.blitScale() + ui.viewportOffsetX());
+          ui.mouseY = static_cast<int>(cy * ui.blitScale() + ui.viewportOffsetY());
+          if (ui.menu.active) {
+            ui.menu.button(ButtonPress, Button1, cx, cy);
+            ui.menu.button(ButtonRelease, Button1, cx, cy);
+          } else ui.click(cx, cy, 0);
+        }
+      }
+      if (const char* key = std::getenv("RR_SCREENSHOT_KEY")) {
+        RRKeyEvent ev{};
+        ev.type = KeyPress;
+        ev.keycode = static_cast<unsigned>(std::toupper(static_cast<unsigned char>(key[0])));
+        if (ui.menu.active) ui.menu.keyDown(ev.keycode);
+        else ui.keyDown(ev);
+      }
+      if (const char* advance = std::getenv("RR_SCREENSHOT_ADVANCE"); advance && !ui.menu.active) {
+        const double seconds = std::atof(advance);
+        for (double t = 0; t < seconds; t += 1.0/20.0) ui.game.update(1.0/20.0);
+        ui.centerOnKeep();
+      }
     }
-    if(std::getenv("RR_SCREENSHOT")&&ui.shotFrames==0){if(const char*adv=std::getenv("RR_SCREENSHOT_ADVANCE")){const double seconds=std::atof(adv);for(double t=0;t<seconds;t+=1.0/20.0)ui.game.update(1.0/20.0);ui.centerOnKeep();}}
     if(std::getenv("RR_SCREENSHOT")){static const char*shotEnv=std::getenv("RR_SCREENSHOT_FRAMES");const int frames=shotEnv?std::max(1,std::atoi(shotEnv)):1;
       if(++ui.shotFrames>=frames){saveScreenshot(display);running=false;
         if(ui.benchFrames&&std::getenv("RR_BENCH"))std::cout<<"world "<<(ui.stageNs[0]/1000/ui.benchFrames)<<" hud "<<(ui.stageNs[1]/1000/ui.benchFrames)<<" present "<<(ui.stageNs[2]/1000/ui.benchFrames)<<" us/frame over "<<ui.benchFrames<<" frames\n";}}
@@ -1438,7 +1523,11 @@ int runFrontend() {
     // 60 Hz limit only for fallback renderers without presentation sync.
     if(!display->vsync){const auto elapsed=std::chrono::steady_clock::now()-frameStart;const auto target=std::chrono::duration<double>(1.0/60.0);if(elapsed<target)SDL_DelayPrecise(static_cast<Uint64>((target-elapsed).count()*1'000'000'000.0));}
   }
-  ui.game.save(ui.savePath);gameAudio.close();ui.shutdownGraphics();rrFreeGC(display,gc);rrDestroyWindow(display,window);rrCloseDisplay(display);return 0;
+  // Preserve first-run save creation, but never rewrite a campaign from the menu.
+  std::error_code error;
+  if (!ui.menu.active || (!std::getenv("RR_SCREENSHOT") && !std::filesystem::exists(ui.savePath, error) && !error))
+    ui.game.save(ui.savePath);
+  gameAudio.close();ui.shutdownGraphics();rrFreeGC(display,gc);rrDestroyWindow(display,window);rrCloseDisplay(display);return 0;
 }
 
 } // namespace radiant

@@ -1,4 +1,5 @@
 #include "radiant/sdl_compat.hpp"
+#include "radiant/main_menu.hpp"
 
 #include <cassert>
 #include <cstdint>
@@ -41,6 +42,32 @@ int main(int argc, char** argv) {
   assert(translated.type == ButtonPress);
   assert(translated.xbutton.button == Button1);
   assert(translated.xbutton.x == 123 && translated.xbutton.y == 234);
+
+  // Only a complete left click on Start (or Enter) can leave the menu.
+  using radiant::MainMenu;
+  MainMenu menu;
+  const int x = MainMenu::Start.x + MainMenu::Start.w / 2;
+  const int start = MainMenu::Start.y + MainMenu::Start.h / 2;
+  const int editor = MainMenu::Editor.y + MainMenu::Editor.h / 2;
+  menu.keyDown(RRKey_space);
+  menu.button(ButtonPress, Button1, x, editor);
+  menu.button(ButtonRelease, Button1, x, editor);
+  menu.button(ButtonPress, Button3, x, start);
+  menu.button(ButtonRelease, Button3, x, start);
+  assert(menu.active && !menu.pressed);
+  menu.button(ButtonPress, Button1, x, start);
+  assert(menu.active && menu.pressed);
+  menu.button(ButtonRelease, Button1, x, editor);
+  menu.button(ButtonRelease, Button1, x, start);
+  assert(menu.active && !menu.pressed);
+  menu.button(ButtonPress, Button1, x, start);
+  menu.button(ButtonRelease, Button1, x, start);
+  assert(!menu.active);
+  for (auto enter : {RRKey_Return, RRKey_KP_Enter}) {
+    MainMenu keyboardMenu;
+    keyboardMenu.keyDown(enter);
+    assert(!keyboardMenu.active);
+  }
 
   // Both native platforms use the same SDL3 renderer path and color mapping.
   rrSetColor(display, gc, 0x12ab34);
