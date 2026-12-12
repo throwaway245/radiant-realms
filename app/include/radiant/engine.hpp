@@ -144,6 +144,12 @@ class Engine {
   std::uint32_t seed_, weatherSeed_{};
   std::vector<Tile> tiles_;
   std::vector<unsigned char> navTerrain_;
+  // Reused by the single-threaded A* search so path requests do not allocate
+  // and initialize several map-sized buffers for every moving unit.
+  std::vector<unsigned char> navBlocked_, pathClosed_;
+  std::vector<double> pathCost_;
+  std::vector<int> pathParent_, pathReverse_;
+  std::vector<std::pair<double,int>> pathOpen_;
   bool navTerrainDirty_{true};
   std::vector<Node> nodes_;
   std::vector<Unit> units_;

@@ -172,6 +172,7 @@ bool GpuCanvas::ensureVertexCapacity(std::size_t vertices) {
 void GpuCanvas::resize(int width, int height) { width_ = std::max(1, width); height_ = std::max(1, height); }
 void GpuCanvas::beginFrame(std::uint32_t clearColor) {
   vertices_.clear();
+  lastFill_.valid = false;
   clearColor_ = clearColor;
 }
 void GpuCanvas::appendQuad(float x0, float y0, float x1, float y1,
@@ -188,12 +189,25 @@ void GpuCanvas::appendQuad(float x0, float y0, float x1, float y1,
 }
 void GpuCanvas::fill(int x, int y, int width, int height, std::uint32_t color, Uint8 opacity) {
   if (width <= 0 || height <= 0 || !pipeline_) return;
+  if(lastFill_.valid&&lastFill_.y==y&&lastFill_.height==height&&lastFill_.color==color&&lastFill_.opacity==opacity&&
+     (x==lastFill_.x+lastFill_.width||x+width==lastFill_.x)){
+    const int left=std::min(x,lastFill_.x),right=std::max(x+width,lastFill_.x+lastFill_.width);
+    lastFill_.x=left;lastFill_.width=right-left;
+    const float nx0=left*(2.0f/width_)-1.0f,nx1=right*(2.0f/width_)-1.0f;
+    Vertex* quad=vertices_.data()+lastFill_.firstVertex;
+    quad[0].x=quad[3].x=quad[5].x=nx0;
+    quad[1].x=quad[2].x=quad[4].x=nx1;
+    return;
+  }
   const float u = 0.5f / 2048.0f, v = 0.5f / 2048.0f;
+  const std::size_t firstVertex=vertices_.size();
   appendQuad(static_cast<float>(x), static_cast<float>(y), static_cast<float>(x + width), static_cast<float>(y + height), u, v, u, v, color, opacity);
+  lastFill_={x,y,width,height,color,opacity,firstVertex,true};
 }
 bool GpuCanvas::sprite(const std::string& key, int x, int y, int width, int height, bool flip, Uint8 opacity) {
   const auto it = atlasRects_.find(key);
   if (it == atlasRects_.end() || width <= 0 || height <= 0 || opacity == 0) return false;
+  lastFill_.valid=false;
   const auto& r = it->second;
   appendQuad(static_cast<float>(x), static_cast<float>(y), static_cast<float>(x + width), static_cast<float>(y + height),
     flip ? r.u1 : r.u0, r.v0, flip ? r.u0 : r.u1, r.v1, 0xffffffffu, opacity);
