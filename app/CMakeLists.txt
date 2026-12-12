@@ -99,3 +99,7 @@ target_link_libraries(frontend-tests PRIVATE SDL3::SDL3 SDL3_image::SDL3_image)
 target_compile_definitions(frontend-tests PRIVATE RR_ART_DIR=\"${CMAKE_CURRENT_SOURCE_DIR}/assets\")
 add_test(NAME frontend-tests COMMAND frontend-tests)
 set_tests_properties(frontend-tests PROPERTIES ENVIRONMENT "SDL_VIDEODRIVER=dummy;RR_FORCE_RENDERER=1")
+
+add_executable(terrain-tests tests/terrain_tests.cpp)
+target_link_libraries(terrain-tests PRIVATE radiant_engine)
+add_test(NAME terrain-tests COMMAND terrain-tests)
