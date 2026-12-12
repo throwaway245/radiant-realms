@@ -45,7 +45,7 @@ struct EditorUI {
   const Swatch& swatch(int index) const;
   const Swatch& selected() const { return swatch(pick); }
   Brush brush(bool right = false) const;
-  int brushRadius() const;
+  int brushRadius(bool right = false) const;
   bool overWorld(int x, int y) const;
   std::vector<EditorButton> buttons() const;
   Result act(EditorAction action, int index = 0, bool confirmed = false);

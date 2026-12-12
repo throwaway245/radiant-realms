@@ -13,8 +13,8 @@ const Tab Palette[] = {
     {"Terrain", {{"Grass", Terrain::Grass}, {"Meadow", Terrain::Meadow}, {"Dirt", Terrain::Dirt},
                  {"Cobble", Terrain::Cobble}, {"Sand", Terrain::Sand}, {"Water", Terrain::Water},
                  {"Corrupted", Terrain::Corrupted}}},
-    {"Hills", {{"Knoll", Tool::Knoll}, {"Plateau", Tool::Plateau}, {"Mesa", Tool::Mesa},
-               {"Move stairs", Tool::Stairs}, {"Lower", Tool::Lower}}},
+    {"Hills", {{"Raise", Elevation::Raised}, {"Lower", Elevation::Ground}, {"Slope N", Elevation::SlopeNorth},
+               {"Slope E", Elevation::SlopeEast}, {"Slope S", Elevation::SlopeSouth}, {"Slope W", Elevation::SlopeWest}}},
     {"Nature", {{"Fir", PropKind{Deposit::Fir}}, {"Oak", PropKind{Deposit::Oak}},
                 {"Sapling", PropKind{D::Sapling}}, {"Mushroom", PropKind{D::Mushroom}},
                 {"Berries", PropKind{Deposit::Berries}}, {"Stone", PropKind{Deposit::Stone}},
@@ -54,10 +54,10 @@ const Swatch& EditorUI::swatch(int index) const { return Palette[tab].tools[inde
 Brush EditorUI::brush(bool right) const {
   if (!right && !erasing) return selected().brush;
   if (tab == 0) return Terrain::Grass;
-  return tab == 1 ? Tool::Lower : Tool::Erase;
+  return tab == 1 ? Brush{Elevation::Ground} : Brush{Tool::Erase};
 }
 
-int EditorUI::brushRadius() const { return tab == 0 ? radius : 0; }
+int EditorUI::brushRadius(bool right) const { return sizedBrush(brush(right)) ? radius : 0; }
 
 std::vector<EditorButton> EditorUI::buttons() const {
   std::vector<EditorButton> result;
@@ -94,7 +94,7 @@ std::vector<EditorButton> EditorUI::buttons() const {
   const auto& tools = Palette[tab].tools;
   for (int i = 0; i < static_cast<int>(tools.size()); ++i)
     result.push_back({{14 + 80 * i, 478, 76, 48}, A::Pick, tools[i].label, i, pick == i && !erasing});
-  if (tab == 0) {
+  if (sizedBrush(brush())) {
     result.push_back({{663, 493, 24, 18}, A::Smaller, "-", 0, false, radius > 0});
     result.push_back({{738, 493, 24, 18}, A::Larger, "+", 0, false, radius < 3});
   }
@@ -114,7 +114,7 @@ void EditorUI::listSlots() {
     std::ifstream in(file);
     std::string magic;
     int version, size;
-    slots_[i] = (in >> magic >> version >> size) && magic == "RADIANT_LEVEL" && version == 1
+    slots_[i] = (in >> magic >> version >> size) && magic == "RADIANT_LEVEL" && (version == 1 || version == Level::FileVersion)
                     ? std::to_string(size) + " tiles across" : "Unreadable";
   }
 }

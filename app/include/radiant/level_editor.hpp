@@ -10,7 +10,8 @@ namespace radiant {
 class LevelEditor {
  public:
   explicit LevelEditor(Level level = Level{});
-  const Level& level() const { return stroke_ ? *stroke_ : history_[position_]; }
+  const Level& committedLevel() const { return history_[position_]; }
+  const Level& level() const { return stroke_ ? *stroke_ : committedLevel(); }
   bool painting() const { return stroke_.has_value(); }
   bool dirty() const { return changed_ || position_ != saved_; }
   bool canUndo() const { return position_ > 0 || changed_; }

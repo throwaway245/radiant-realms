@@ -111,8 +111,9 @@ struct Frontend {
   double viewZ{1}, viewOX{0}, viewOY{0};
   int worldX(double x)const{return static_cast<int>(std::lround(x*viewZ+viewOX));}
   int worldY(double y)const{return static_cast<int>(std::lround(y*viewZ+viewOY));}
+  int surfaceY(double x,double y)const{return worldY(game.surfaceY(x,y));}
   int HEADER{HeaderH}, FOOTER{FooterH};
-  double camX{},camY{},zoom{1},mouseWX{},mouseWY{};double camVX{},camVY{},panDirX{},panDirY{};
+  double camX{},camY{},zoom{1},mouseWX{},mouseWY{},mouseSceneY{};double camVX{},camVY{},panDirX{},panDirY{};
   bool panUp{},panDown{},panLeft{},panRight{},dragging{},selectDragging{},attackMode{},moveMode{},placing{},flareMode{},rallyMode{};
   bool techMenu{},helpMenu{};
   BuildingKind placement{BuildingKind::LumberCamp}; WorkerRole selectedRole{WorkerRole::Wood};
@@ -126,7 +127,7 @@ struct Frontend {
 #ifdef RR_HAS_SDL
 
     // Rows 0-2 contain 3x3 ground transitions; rows 3-4 contain opaque fills.
-    // The first three columns of rows 5-9 form one continuous escarpment.
+    // Rows 6-9 hold the left, middle and right cliff-face textures.
     struct AtlasCell{const char*key;int col;int row;};
     const AtlasCell groundCells[]={
       {"meadow_solid",1,1},{"grass_solid",6,1},{"corrupt_solid",11,1},
@@ -156,8 +157,23 @@ struct Frontend {
         artImages[std::string(family.first)+std::to_string(mask)]=std::move(cell);
       }
     }
-    for(int row=0;row<5;++row)for(int col=0;col<3;++col)
-      loadArt("arclands/Tiles/basic_nature.png",("escarpment_"+std::to_string(row)+"_"+std::to_string(col)).c_str(),false,col*16,(row+5)*16,16,16);
+    if (loadArt("arclands/Tiles/basic_nature.png", "cliff_source", false, 0, 96, 48, 64)) {
+      const auto source = std::move(artImages.at("cliff_source"));
+      artImages.erase("cliff_source");
+      for (int ends = 0; ends < 4; ++ends) {
+        ArtImage face;
+        face.width = 16;
+        face.height = 64;
+        face.pixels.reserve(16 * 64);
+        for (int y = 0; y < 64; ++y) for (int x = 0; x < 16; ++x) {
+          const int col = x < 8 ? ((ends & 1) ? 0 : 1) : ((ends & 2) ? 2 : 1);
+          auto pixel = source.pixels[y * 48 + col * 16 + x];
+          if (!(pixel >> 24)) pixel = source.pixels[y * 48 + 16 + x];
+          face.pixels.push_back(pixel >> 24 ? pixel : 0xff57596d);
+        }
+        artImages["cliff_face_" + std::to_string(ends)] = std::move(face);
+      }
+    }
     // The sheet has no sand, earth or paving. Recolor only fully opaque
     // ground cells; none of the transparent cliff fragments become road tiles.
     for(int i=0;i<8;++i){
@@ -464,7 +480,7 @@ struct Frontend {
   // fixed 960x540 canvas represents the fitted 16:9 viewport and is scaled up
   // once at presentation, so larger displays do not reveal extra map.
   double viewZoom()const{return zoom/blitScale();}
-  const char*fogTerrainShade(Terrain terrain)const{switch(terrain){case Terrain::Grass:return "#42414a";case Terrain::Meadow:return "#4d4c56";case Terrain::Dirt:return "#45444d";case Terrain::Cobble:return "#403f48";case Terrain::Water:return "#302f39";case Terrain::Hill:return "#4b4a54";case Terrain::Cliff:return "#383740";case Terrain::Ramp:return "#53525c";case Terrain::Sand:return "#57565f";case Terrain::Corrupted:return "#2a2932";case Terrain::Void:return "#080a10";}return "#34323c";}
+  const char*fogTerrainShade(Terrain terrain)const{switch(terrain){case Terrain::Grass:return "#42414a";case Terrain::Meadow:return "#4d4c56";case Terrain::Dirt:return "#45444d";case Terrain::Cobble:return "#403f48";case Terrain::Water:return "#302f39";case Terrain::Cliff:return "#383740";case Terrain::Sand:return "#57565f";case Terrain::Corrupted:return "#2a2932";case Terrain::Void:return "#080a10";}return "#34323c";}
   bool visible(double x,double y)const{return game.tile(static_cast<int>(x/TileSize),static_cast<int>(y/TileSize)).visible;}
   bool visible(const Building&b)const{const double hx=b.width*TileSize*.5-3,hy=b.height*TileSize*.5-3;return visible(b.x,b.y)||visible(b.x-hx,b.y-hy)||visible(b.x+hx,b.y-hy)||visible(b.x-hx,b.y+hy)||visible(b.x+hx,b.y+hy);}
   void clampCamera(){
@@ -491,13 +507,13 @@ struct Frontend {
     createPixelCanvas();
     clampCamera();
   }
-  void centerOnKeep(){for(const auto&b:game.buildings())if(b.id==game.keepId()){const double z=viewZoom();camX=b.x-canvasW*.5/z;camY=b.y-canvasH*.52/z;clampCamera();return;}}
+  void centerOnKeep(){for(const auto&b:game.buildings())if(b.id==game.keepId()){const double z=viewZoom();camX=b.x-canvasW*.5/z;camY=game.surfaceY(b.x,b.y)-canvasH*.52/z;clampCamera();return;}}
   // Window-space input -> world position, honouring the canvas scale.
-  void worldAt(int x,int y){const double z=viewZoom(),bs=blitScale();mouseWX=camX+(x-viewportOffsetX())/(z*bs);mouseWY=camY+(y-viewportOffsetY())/(z*bs);}
+  void worldAt(int x,int y){const double z=viewZoom(),bs=blitScale();mouseWX=(std::round(camX*z)+(x-viewportOffsetX())/bs)/z;mouseSceneY=(std::round(camY*z)+(y-viewportOffsetY())/bs)/z;mouseWY=game.pickSurface(mouseWX,mouseSceneY);}
   double hudTopPixels()const{return viewportOffsetY()+(uiOffY+static_cast<int>(std::lround(54*u)))*blitScale();}
   double hudBottomPixels()const{return viewportOffsetY()+(uiOffY+static_cast<int>(std::lround((uiH-54)*u)))*blitScale();}
   bool inWorldScreen(double x,double y)const{return x>=viewportOffsetX()&&x<viewportOffsetX()+canvasW*blitScale()&&y>hudTopPixels()&&y<hudBottomPixels();}
-  bool mouseInsideWorld()const{const double z=viewZoom(),bs=blitScale();const double x=(mouseWX-camX)*z*bs+viewportOffsetX(),y=(mouseWY-camY)*z*bs+viewportOffsetY();return x>=viewportOffsetX()&&x<viewportOffsetX()+canvasW*bs&&y>hudTopPixels()&&y<hudBottomPixels();}
+  bool mouseInsideWorld()const{return inWorldScreen(mouseX,mouseY);}
   bool worldClick(int x,int y,unsigned state){
     worldAt(static_cast<int>(std::lround(x*blitScale()+viewportOffsetX())),static_cast<int>(std::lround(y*blitScale()+viewportOffsetY())));
     const double screenY=y*blitScale()+viewportOffsetY();
@@ -506,9 +522,9 @@ struct Frontend {
     if(flareMode){game.solarFlare(mouseWX,mouseWY);flareMode=false;return true;}
     if(placing){if(game.place(placement,mouseWX,mouseWY)&&(!(state&ShiftMask)||!game.canAfford(placement)))placing=false;return true;}
     const Unit*hit=nullptr;double nearest=24;
-    for(const auto&u:game.units())if(u.faction==Faction::Player&&visible(u.x,u.y)){const double d=std::hypot(mouseWX-u.x,mouseWY-u.y);if(d<nearest){nearest=d;hit=&u;}}
+    for(const auto&u:game.units())if(u.faction==Faction::Player&&visible(u.x,u.y)){const double d=std::hypot(mouseWX-u.x,mouseSceneY-game.surfaceY(u.x,u.y));if(d<nearest){nearest=d;hit=&u;}}
     bool sameKind=false;if(hit){const auto now=std::chrono::steady_clock::now();sameKind=hasLastUnitClick&&hit->kind==lastUnitKind&&std::chrono::duration_cast<std::chrono::milliseconds>(now-lastUnitClick).count()<320;lastUnitClick=now;lastUnitKind=hit->kind;hasLastUnitClick=true;}
-    game.selectAt(mouseWX,mouseWY,state&ShiftMask,sameKind);return true;
+    game.selectAt(mouseWX,mouseSceneY,state&ShiftMask,sameKind,true);return true;
   }
   std::uint32_t terrainHash(std::uint32_t x,std::uint32_t y)const{std::uint32_t h=(x+373u)*0x1f123bb5u^((y+419u)*0x5f356495u);h=(h^(h>>15))*0x85ebca6bu;return h^(h>>13);}
   // ---------------------------------------------------------------------
@@ -516,21 +532,19 @@ struct Frontend {
   // variants; each variant is pre-cropped into its own ArtImage by loadArt and
   // blitted with nearest sampling at 2x, which matches the 32px tile grid.
   // ---------------------------------------------------------------------
-  bool atlasTile(const char*key,int dstX,int dstY,int dstW,int dstH){return blitArt(key,dstX,dstY,dstW,dstH,false,1.0);}
   // Terrain neighbour test used both for ground stitching and for cliffs.
   Terrain terrainAt(int tx,int ty)const{return game.tile(tx,ty).terrain;}
-  static const char* terrainShade(Terrain terrain){switch(terrain){case Terrain::Grass:return "#6EAD57";case Terrain::Meadow:return "#B1C34F";case Terrain::Sand:return "#c9b073";case Terrain::Water:return "#4C6389";case Terrain::Cliff:return "#67657E";case Terrain::Corrupted:return "#528F86";case Terrain::Dirt:return "#8f7a52";case Terrain::Hill:case Terrain::Ramp:return "#B1C34F";default:return "#6EAD57";}}
+  static const char* terrainShade(Terrain terrain){switch(terrain){case Terrain::Grass:return "#6EAD57";case Terrain::Meadow:return "#B1C34F";case Terrain::Sand:return "#c9b073";case Terrain::Water:return "#4C6389";case Terrain::Cliff:return "#67657E";case Terrain::Corrupted:return "#528F86";case Terrain::Dirt:return "#8f7a52";default:return "#6EAD57";}}
   // Terrain fills. Each family has four flecked cells plus a solid interior
   // cell; the hash picks a flecked variant so the ground never repeats a
   // visible stamp, and large flat areas fall back to the solid cell.
   const char* groundFill(Terrain terrain,int tx,int ty)const{
     const std::uint32_t h=terrainHash(static_cast<std::uint32_t>(tx),static_cast<std::uint32_t>(ty));
     switch(terrain){
-      case Terrain::Meadow: case Terrain::Hill:{static const char*meadow[]={"meadow_0","meadow_1","meadow_2","meadow_3","meadow_4","meadow_5","meadow_6","meadow_7"};return meadow[h%8u];}
+      case Terrain::Meadow:{static const char*meadow[]={"meadow_0","meadow_1","meadow_2","meadow_3","meadow_4","meadow_5","meadow_6","meadow_7"};return meadow[h%8u];}
       case Terrain::Grass:{static const char*grass[]={"grass_0","grass_1","grass_2","grass_3","grass_4","grass_5","grass_6","grass_7"};return grass[h%8u];}
       case Terrain::Corrupted:{static const char*corrupt[]={"corrupt_0","corrupt_1","corrupt_2","corrupt_3","corrupt_4","corrupt_5","corrupt_6","corrupt_7"};return corrupt[h%8u];}
       case Terrain::Dirt:{static const char*earth[]={"earth_0","earth_1","earth_2","earth_3","earth_4","earth_5","earth_6","earth_7"};return earth[h%8u];}
-      case Terrain::Ramp:{static const char*earth[]={"earth_0","earth_1","earth_2","earth_3","earth_4","earth_5","earth_6","earth_7"};return earth[h%8u];}
       case Terrain::Sand:{static const char*sand[]={"sand_0","sand_1","sand_2","sand_3","sand_4","sand_5","sand_6","sand_7"};return sand[h%8u];}
       case Terrain::Cobble:{static const char*paving[]={"paving_0","paving_1","paving_2","paving_3","paving_4","paving_5","paving_6","paving_7"};return paving[h%8u];}
       default:return "grass_0";
@@ -540,24 +554,98 @@ struct Frontend {
   // unrelated 3-tile world grid. The outside of each patch is grass.
   bool patchCell(Terrain terrain,int tx,int ty,std::string&key)const{
     if(terrain!=Terrain::Meadow&&terrain!=Terrain::Corrupted)return false;
-    const auto west=terrainAt(tx-1,ty),east=terrainAt(tx+1,ty);
-    const auto north=terrainAt(tx,ty-1),south=terrainAt(tx,ty+1);
-    if(west!=Terrain::Grass&&east!=Terrain::Grass&&north!=Terrain::Grass&&south!=Terrain::Grass)return false;
-    const int mask=(west==Terrain::Grass?1:0)|(east==Terrain::Grass?2:0)|
-                   (north==Terrain::Grass?4:0)|(south==Terrain::Grass?8:0);
+    const auto elevation = game.tile(tx, ty).elevation;
+    const auto grass = [&](int side) {
+      const auto [dx, dy] = TileSides[side];
+      const auto& near = game.tile(tx + dx, ty + dy);
+      return near.terrain == Terrain::Grass && connectsAcross(elevation, near.elevation, side);
+    };
+    const int mask = (grass(3) ? 1 : 0) | (grass(1) ? 2 : 0) | (grass(0) ? 4 : 0) | (grass(2) ? 8 : 0);
+    if (!mask) return false;
     key=std::string(terrain==Terrain::Meadow?"patchmeadow_":"patchcorrupt_")+std::to_string(mask);
     return artImages.find(key)!=artImages.end();
   }
-  void drawTerrainDetails(Terrain terrain,int tx,int ty,int sx,int sy,int sz,double z,bool inSight){
-    if(terrain==Terrain::Water||terrain==Terrain::Void)return;
-    const char*light="#779452";const char*dark="#577345";
-    switch(terrain){case Terrain::Grass:light=inSight?"#789451":"#494852";dark=inSight?"#587648":"#393a43";break;case Terrain::Meadow:light=inSight?"#a1b466":"#55545e";dark=inSight?"#6e8d4e":"#44444d";break;case Terrain::Dirt:light=inSight?"#ad8859":"#4b484e";dark=inSight?"#806744":"#3c3b43";break;case Terrain::Cobble:light=inSight?"#969181":"#46454d";dark=inSight?"#625f57":"#393840";break;case Terrain::Hill:light=inSight?"#a0ad5c":"#55545d";dark=inSight?"#627447":"#414149";break;case Terrain::Cliff:light=inSight?"#887562":"#3e3c42";dark=inSight?"#534d47":"#34333a";break;case Terrain::Ramp:light=inSight?"#c4ae6e":"#53515a";dark=inSight?"#8d8056":"#424149";break;case Terrain::Sand:light=inSight?"#c4aa72":"#58565e";dark=inSight?"#a5895a":"#49484f";break;case Terrain::Corrupted:light=inSight?"#67566a":"#34313b";dark=inSight?"#433848":"#2b2932";break;default:break;}
-    const int pixel=std::max(1,static_cast<int>(std::round(z))),span=std::max(1,sz-6*pixel);
-    for(std::uint32_t i=0;i<2;++i){const auto h=terrainHash(static_cast<std::uint32_t>(tx*7)+i,static_cast<std::uint32_t>(ty*11)+i*3);const int px=sx+2*pixel+static_cast<int>(h%static_cast<std::uint32_t>(span)),py=sy+2*pixel+static_cast<int>((h>>9)%static_cast<std::uint32_t>(span));rect(px,py,static_cast<int>((1+h%2)*pixel),pixel,(h&4)?light:dark);}
-    if(terrain==Terrain::Cobble){const int seam=sy+static_cast<int>((terrainHash(tx,ty)>>5)%static_cast<std::uint32_t>(std::max(1,sz/2)));line(sx+2*pixel,seam,sx+sz-2*pixel,seam,inSight?"#625f57":"#393840");}
+
+  CanvasPatch tilePatch(int tx, int ty) const {
+    const auto elevation = game.tile(tx, ty).elevation;
+    const auto corner = [&](int x, int y) { return worldY((ty + y) * TileSize - HillRise * tileHeight(elevation, x, y)); };
+    return {worldX(tx * TileSize), worldX((tx + 1) * TileSize), corner(0, 0), corner(1, 0), corner(0, 1), corner(1, 1)};
   }
-  int hillFaceRow(int tx,int ty)const{if(game.tile(tx,ty).terrain!=Terrain::Cliff)return -1;for(int k=1;k<=2;++k){const Terrain above=game.tile(tx,ty-k).terrain;if(above==Terrain::Hill||above==Terrain::Ramp)return k-1;if(above!=Terrain::Cliff)return -1;}return -1;}
-  void drawHillFace(int tx,int ty,int sx,int sy,int sz,double z,bool inSight,int row){const int p=std::max(1,static_cast<int>(std::round(z))),lip=std::max(2,(row==0?4:2)*p);const char*rock=inSight?"#77727a":"#403f48";const char*seam=inSight?"#514d59":"#34333c";const char*light=inSight?"#aaa18d":"#514e56";const char*grass=inSight?"#687e4d":"#3e4047";rect(sx,sy,sz,sz,rock);rect(sx,sy,sz,lip,grass);line(sx,sy+lip-1,sx+sz-1,sy+lip-1,inSight?"#9ba565":"#55545b");const bool endW=hillFaceRow(tx-1,ty)<0,endE=hillFaceRow(tx+1,ty)<0;if(endW)line(sx,sy+lip,sx,sy+sz-1,"#292833");if(endE)line(sx+sz-1,sy+lip,sx+sz-1,sy+sz-1,"#292833");for(int course=1;course<=3;++course){const int yy=sy+lip+course*std::max(4,6*p);if(yy<sy+sz-2){line(sx+(endW?2*p:p),yy,sx+sz-(endE?2*p:p),yy,seam);const auto h=terrainHash(static_cast<std::uint32_t>(tx+course*13),static_cast<std::uint32_t>(ty*7+course));const int joint=sx+static_cast<int>(h%static_cast<std::uint32_t>(std::max(1,sz-4*p)))+2*p;if(joint<sx+sz-2*p)line(joint,yy-std::max(2,3*p),joint,yy,seam);}}line(sx,sy+sz-1,sx+sz-1,sy+sz-1,"#292833");rect(sx+std::max(1,2*p),sy+lip+std::max(2,2*p),std::max(2,3*p),std::max(1,p),light);}
+  template <typename Draw>
+  void patchColumns(CanvasPatch q, Draw draw) {
+    for (int x = std::max(0, q.left); x < std::min(canvasW, q.right); ++x) {
+      const double t = (x + .5 - q.left) / (q.right - q.left);
+      const int lo = std::lround(q.topLeft + (q.topRight - q.topLeft) * t);
+      const int hi = std::lround(q.bottomLeft + (q.bottomRight - q.bottomLeft) * t);
+      if (lo < hi) draw(x, lo, hi, t);
+    }
+  }
+  void patchFill(CanvasPatch q, std::uint32_t color, int alpha = 255) {
+    if (q.rectangular()) { cBlend(q.left, q.topLeft, q.right - q.left, q.bottomLeft - q.topLeft, color, alpha); return; }
+    if (gpuCanvas && gpuCanvas->ready()) { gpuCanvas->fill(q, color, static_cast<Uint8>(alpha)); return; }
+    patchColumns(q, [&](int x, int lo, int hi, double) { cBlend(x, lo, 1, hi - lo, color, alpha); });
+  }
+  void patchSprite(const std::string& key, CanvasPatch q, const char* fallback) {
+    if (q.rectangular() && blitArt(key, q.left, q.topLeft, q.right - q.left, q.bottomLeft - q.topLeft, false, 1.0)) return;
+    if (gpuCanvas && gpuCanvas->ready() && gpuCanvas->sprite(key, q)) return;
+    const auto art = artImages.find(key);
+    if (art == artImages.end()) { patchFill(q, argb(fallback)); return; }
+    const auto& image = art->second;
+    patchColumns(q, [&](int x, int lo, int hi, double t) {
+      const int sourceX = static_cast<int>(t * image.width);
+      for (int y = std::max(0, lo); y < std::min(canvasH, hi); ++y) {
+        const int sourceY = (y - lo) * image.height / (hi - lo);
+        const auto pixel = image.pixels[sourceY * image.width + sourceX];
+        if ((pixel >> 24) == 255) cSet(x, y, pixel);
+        else if (pixel >> 24) cBlend(x, y, 1, 1, pixel, pixel >> 24);
+      }
+    });
+  }
+
+  // Parts of a shared edge can meet at the foot of a lateral slope. Draw only
+  // the portion that really drops; adjacent cliff strips share both endpoints.
+  static std::pair<double, double> exposedSpan(double left, double right) {
+    if (left <= 0 && right <= 0) return {0, 0};
+    return {left < 0 ? left / (left - right) : 0, right < 0 ? left / (left - right) : 1};
+  }
+  void drawCliffFace(int tx, int ty, CanvasPatch q, bool visible) {
+    const auto drop = [&](int x) {
+      const auto top = edgeHeights(game.tile(x, ty).elevation, 2);
+      const auto bottom = edgeHeights(game.tile(x, ty + 1).elevation, 0);
+      return std::array<double, 4>{top.first, top.second, bottom.first, bottom.second};
+    };
+    const auto [a, b, c, d] = drop(tx);
+    const auto [start, end] = exposedSpan(a - c, b - d);
+    if (start == end) return;
+    const auto west = drop(tx - 1), east = drop(tx + 1);
+    const bool leftEnd = a <= c || a != west[1] || c != west[3];
+    const bool rightEnd = b <= d || b != east[0] || d != east[2];
+    static const char* faces[] = {"cliff_face_0", "cliff_face_1", "cliff_face_2", "cliff_face_3"};
+    const auto xAt = [&](double f) { return std::lround(q.left + (q.right - q.left) * f); };
+    const auto yAt = [&](double l, double r, double f) { return worldY((ty + 1) * TileSize - HillRise * (l + (r - l) * f)); };
+    const CanvasPatch face{static_cast<int>(xAt(start)), static_cast<int>(xAt(end)),
+                           yAt(a, b, start), yAt(a, b, end), yAt(c, d, start), yAt(c, d, end)};
+    patchSprite(faces[leftEnd | (rightEnd << 1)], face, "#67657e");
+    if (!visible) patchFill(face, argb("#131a2b"), 118);
+  }
+
+  void drawHillRim(int tx, int ty, CanvasPatch q, const Tile& t) {
+    const int nearX = q.right - 1;
+    const std::array<std::array<int, 4>, 4> edges{{
+        {q.left, q.topLeft, nearX, q.topRight}, {nearX, q.topRight, nearX, q.bottomRight - 1},
+        {q.left, q.bottomLeft - 1, nearX, q.bottomRight - 1}, {q.left, q.topLeft, q.left, q.bottomLeft - 1}}};
+    for (int side = 0; side < 4; ++side) {
+      const auto [dx, dy] = TileSides[side];
+      const auto [a, b] = edgeHeights(t.elevation, side);
+      const auto [c, d] = edgeHeights(game.tile(tx + dx, ty + dy).elevation, oppositeSide(side));
+      const auto [start, end] = exposedSpan(a - c, b - d);
+      if (start == end) continue;
+      const auto [x0, y0, x1, y1] = edges[side];
+      const auto mix = [](int lo, int hi, double f) { return static_cast<int>(std::lround(lo + (hi - lo) * f)); };
+      const char* rim = !t.visible ? "#39444a" : game.winter() ? "#afc4be" : side == 2 ? "#9db269" : "#537a48";
+      cLine(mix(x0, x1, start), mix(y0, y1, start), mix(x0, x1, end), mix(y0, y1, end), argb(rim));
+    }
+  }
   // Screen-space edge haze that darkens the outer frontier, echoing the
   // browser prototype's world vignette.
   void drawVignette(){
@@ -586,15 +674,15 @@ struct Frontend {
   void panFromMinimap(int x,int y){const int mapW=196,mapH=104,px=uiW-mapW-24,py=HeaderH+118;const double wx=(x-px)*game.width()*TileSize/mapW,wy=(y-py)*game.height()*TileSize/mapH;const double z=viewZoom();camX=wx-ViewW/(2*z);camY=wy-ViewH/(2*z);clampCamera();}
   const Building* selectedBuilding()const{for(const auto&b:game.buildings())if(b.id==game.selectedBuildingId())return &b;return nullptr;}
   void drawBuildingRange(){const auto*b=selectedBuilding();if(!b||!visible(*b))return;double range=b->kind==BuildingKind::Watchtower?275:b->kind==BuildingKind::Stronghold?255:b->kind==BuildingKind::EnemyTower?250:0;if(range<=0)return;
-    if(game.tile(static_cast<int>(b->x/TileSize),static_cast<int>(b->y/TileSize)).terrain==Terrain::Hill)range+=48;const double z=viewZoom();const int r=static_cast<int>(range*z);
-    cDashedEllipse(worldX(b->x),worldY(b->y),r,r,argb("#d9c86b"),std::max(1,static_cast<int>(std::round(2*z))));}
-  void drawBuildingSelection(){const auto*b=selectedBuilding();if(!b||!visible(*b))return;const double z=viewZoom();const int cx=worldX(b->x),cy=worldY(b->y),hx=static_cast<int>(b->width*TileSize*z/2),hy=static_cast<int>(b->height*TileSize*z/2);const char*shade=b->faction==Faction::Player?"#f8e5a9":"#d86b6a";for(int dx:{-1,1})for(int dy:{-1,1}){const int x=cx+dx*hx,y=cy+dy*hy;line(x+(dx>0?-15:0),y,x+(dx>0?1:16),y,shade);line(x,y+(dy>0?-11:0),x,y+(dy>0?1:12),shade);}if(b->rallySet&&game.canSetRallyPoint(b->id)){const int startX=worldX(b->x),startY=worldY(b->y+b->height*TileSize*.5+8),targetX=worldX(b->rallyX),targetY=worldY(b->rallyY);cLine(startX,startY,targetX,targetY,argb("#d9b976"),std::max(1,static_cast<int>(z)));const int radius=std::max(5,static_cast<int>(11*z));cEllipse(targetX,targetY,radius,radius/2+2,argb("#f0d48a"),false,std::max(1,static_cast<int>(z)));cEllipse(targetX,targetY,std::max(2,radius/3),std::max(2,radius/6),argb("#f0d48a"),true);}}
+    if(game.elevationAt(b->x,b->y)==Elevation::Raised)range+=48;const double z=viewZoom();const int r=static_cast<int>(range*z);
+    cDashedEllipse(worldX(b->x),surfaceY(b->x,b->y),r,r,argb("#d9c86b"),std::max(1,static_cast<int>(std::round(2*z))));}
+  void drawBuildingSelection(){const auto*b=selectedBuilding();if(!b||!visible(*b))return;const double z=viewZoom();const int cx=worldX(b->x),cy=surfaceY(b->x,b->y),hx=static_cast<int>(b->width*TileSize*z/2),hy=static_cast<int>(b->height*TileSize*z/2);const char*shade=b->faction==Faction::Player?"#f8e5a9":"#d86b6a";for(int dx:{-1,1})for(int dy:{-1,1}){const int x=cx+dx*hx,y=cy+dy*hy;line(x+(dx>0?-15:0),y,x+(dx>0?1:16),y,shade);line(x,y+(dy>0?-11:0),x,y+(dy>0?1:12),shade);}if(b->rallySet&&game.canSetRallyPoint(b->id)){const int startX=worldX(b->x),startY=worldY(game.surfaceY(b->x,b->y)+b->height*TileSize*.5+8),targetX=worldX(b->rallyX),targetY=surfaceY(b->rallyX,b->rallyY);cLine(startX,startY,targetX,targetY,argb("#d9b976"),std::max(1,static_cast<int>(z)));const int radius=std::max(5,static_cast<int>(11*z));cEllipse(targetX,targetY,radius,radius/2+2,argb("#f0d48a"),false,std::max(1,static_cast<int>(z)));cEllipse(targetX,targetY,std::max(2,radius/3),std::max(2,radius/6),argb("#f0d48a"),true);}}
   void drawGroundEffects(){const double z=viewZoom();for(const auto&e:game.groundEffects())if(visible(e.x,e.y)){const double progress=1.0-e.life/std::max(.001,e.maxLife),scale=e.kind==GroundEffectKind::SolarFlare?.72+.28*progress:.4+.7*progress;
     const int rx=std::max(2,static_cast<int>(std::round(e.radius*scale*z))),ry=e.kind==GroundEffectKind::SolarFlare?rx:std::max(2,static_cast<int>(std::round(e.radius*.65*scale*z)));
-    cEllipse(worldX(e.x),worldY(e.y),rx,ry,argb(e.color.c_str()),false,std::max(1,static_cast<int>(std::round((e.kind==GroundEffectKind::SolarFlare?4:3)*z))));
-    if(e.kind==GroundEffectKind::SolarFlare){const int x=worldX(e.x),y=worldY(e.y),arm=static_cast<int>(7*z);line(x-arm,y,x+arm,y,"#fff4c4");line(x,y-arm,x,y+arm,"#fff4c4");}}}
-  void drawProjectiles(){const double z=viewZoom();for(const auto&p:game.projectiles())if(visible(p.x,p.y)){const int x=worldX(p.x),y=worldY(p.y);const char*shade=p.kind==UnitKind::Sunweaver?"#d6a7ff":p.faction==Faction::Enemy?"#d9827c":"#f5df9a";if(p.kind==UnitKind::Sunweaver){circle(x,y,std::max(4,static_cast<int>(5*z)),"#553b75","#342b3d");circle(x,y,std::max(2,static_cast<int>(3*z)),"#f3d8ff","#a989cf");}else{const double dx=p.targetX-p.x,dy=p.targetY-p.y,len=std::max(1.0,std::hypot(dx,dy)),ux=dx/len,uy=dy/len,px=-uy,py=ux;const int tailX=x-static_cast<int>(ux*7*z),tailY=y-static_cast<int>(uy*7*z),tipX=x+static_cast<int>(ux*3*z),tipY=y+static_cast<int>(uy*3*z);line(tailX+static_cast<int>(px*2*z),tailY+static_cast<int>(py*2*z),tipX+static_cast<int>(px*2*z),tipY+static_cast<int>(py*2*z),"#393239");line(tailX,tailY,tipX,tipY,shade);line(tipX,tipY,tipX-static_cast<int>((ux+px*.8)*4*z),tipY-static_cast<int>((uy+py*.8)*4*z),"#f0e2c1");line(tipX,tipY,tipX-static_cast<int>((ux-px*.8)*4*z),tipY-static_cast<int>((uy-py*.8)*4*z),shade);}}}
-  void drawEffects(){const double z=viewZoom();for(const auto&p:game.particles())if(visible(p.x,p.y)){const int x=worldX(p.x),y=worldY(p.y-p.z),size=std::max(1,static_cast<int>(std::round(p.size*z)));rect(x-1,y-1,size+2,size+2,"#28262d");rect(x,y,size,size,p.color.c_str());}for(const auto&t:game.floatingTexts())if(visible(t.x,t.y+20)){const int x=worldX(t.x),y=worldY(t.y);text(x+1,y+1,t.text,"#28262d");text(x,y,t.text,t.color.c_str());}}
+    cEllipse(worldX(e.x),surfaceY(e.x,e.y),rx,ry,argb(e.color.c_str()),false,std::max(1,static_cast<int>(std::round((e.kind==GroundEffectKind::SolarFlare?4:3)*z))));
+    if(e.kind==GroundEffectKind::SolarFlare){const int x=worldX(e.x),y=surfaceY(e.x,e.y),arm=static_cast<int>(7*z);line(x-arm,y,x+arm,y,"#fff4c4");line(x,y-arm,x,y+arm,"#fff4c4");}}}
+  void drawProjectiles(){const double z=viewZoom();for(const auto&p:game.projectiles())if(visible(p.x,p.y)){const int x=worldX(p.x),y=surfaceY(p.x,p.y);const char*shade=p.kind==UnitKind::Sunweaver?"#d6a7ff":p.faction==Faction::Enemy?"#d9827c":"#f5df9a";if(p.kind==UnitKind::Sunweaver){circle(x,y,std::max(4,static_cast<int>(5*z)),"#553b75","#342b3d");circle(x,y,std::max(2,static_cast<int>(3*z)),"#f3d8ff","#a989cf");}else{const double dx=p.targetX-p.x,dy=p.targetY-p.y,len=std::max(1.0,std::hypot(dx,dy)),ux=dx/len,uy=dy/len,px=-uy,py=ux;const int tailX=x-static_cast<int>(ux*7*z),tailY=y-static_cast<int>(uy*7*z),tipX=x+static_cast<int>(ux*3*z),tipY=y+static_cast<int>(uy*3*z);line(tailX+static_cast<int>(px*2*z),tailY+static_cast<int>(py*2*z),tipX+static_cast<int>(px*2*z),tipY+static_cast<int>(py*2*z),"#393239");line(tailX,tailY,tipX,tipY,shade);line(tipX,tipY,tipX-static_cast<int>((ux+px*.8)*4*z),tipY-static_cast<int>((uy+py*.8)*4*z),"#f0e2c1");line(tipX,tipY,tipX-static_cast<int>((ux-px*.8)*4*z),tipY-static_cast<int>((uy-py*.8)*4*z),shade);}}}
+  void drawEffects(){const double z=viewZoom();for(const auto&p:game.particles())if(visible(p.x,p.y)){const int x=worldX(p.x),y=worldY(game.surfaceY(p.x,p.y)-p.z),size=std::max(1,static_cast<int>(std::round(p.size*z)));rect(x-1,y-1,size+2,size+2,"#28262d");rect(x,y,size,size,p.color.c_str());}for(const auto&t:game.floatingTexts())if(visible(t.x,t.y+20)){const int x=worldX(t.x),y=surfaceY(t.x,t.y);text(x+1,y+1,t.text,"#28262d");text(x,y,t.text,t.color.c_str());}}
   // ---------------------------------------------------------------------
   // Depth-sorted scene. Nodes, buildings and units used to be drawn in ~60
   // horizontal strips, which multiplied every scan over the entity lists by the
@@ -654,15 +742,15 @@ struct Frontend {
     const int right=clampi(static_cast<int>((camX+canvasW/z)/TileSize)+2,0,game.width()),bottom=clampi(static_cast<int>((camY+canvasH/z)/TileSize)+2,0,game.height());
     for(int ty=top;ty<bottom;++ty)for(int tx=left;tx<right;++tx){
       const auto&t=game.tile(tx,ty);
-      const int sx=worldX(tx*TileSize),sy=worldY(ty*TileSize),ex=worldX((tx+1)*TileSize),ey=worldY((ty+1)*TileSize),sw=std::max(1,ex-sx),sh=std::max(1,ey-sy);
+      const auto q = tilePatch(tx, ty);
+      const int sx=q.left,sy=q.topLeft,sw=q.right-q.left,sh=q.bottomLeft-sy;
       // Skip tiles that fall outside the canvas (the world is a big circle and
       // the camera can sit on its rim).
-      if(sx>=canvasW||sy>=canvasH||sx+sw<=0||sy+sh<=0)continue;
-      if(!t.seen||t.terrain==Terrain::Void){rectPx(sx,sy,sw,sh,"#080a10");continue;}
+      if(q.left>=canvasW||std::min(q.topLeft,q.topRight)>=canvasH||q.right<=0||
+         worldY((ty+1)*TileSize)<=0)continue;
+      if(!t.seen||t.terrain==Terrain::Void){patchFill(q,argb("#080a10"));continue;}
       const bool water=t.terrain==Terrain::Water;
       const bool cliff=t.terrain==Terrain::Cliff;
-      const bool bridge=t.terrain==Terrain::Cobble&&t.terrain==Terrain::Cobble&&terrainAt(tx-1,ty)!=Terrain::Cobble&&terrainAt(tx+1,ty)!=Terrain::Cobble&&terrainAt(tx,ty-1)!=Terrain::Cobble&&terrainAt(tx,ty+1)!=Terrain::Cobble;
-      (void)bridge;
       if(water){
         // Deep body plus a lighter shallow band on the land side, then a couple
         // of drifting ripple dashes. Winter swaps the palette for pack ice with
@@ -686,62 +774,32 @@ struct Frontend {
           cFill(sx+static_cast<int>((hush>>8)%static_cast<unsigned>(std::max(1,sw-dashW))),sy+2*sh/3,dashW/2+2,dashH,argb("#4e7a8e"));
         }
         if(!t.visible)cBlend(sx,sy,sw,sh,argb("#131a2b"),110);
-        continue;
-      }
-      // Ground base: opaque atlas fills, with authored neighbour-aware borders.
-      std::string patch;
-      const bool usePatch=(t.terrain==Terrain::Grass||t.terrain==Terrain::Meadow||t.terrain==Terrain::Corrupted)&&patchCell(t.terrain,tx,ty,patch);
-#ifdef RR_HAS_SDL
-      if(usePatch)atlasTile(patch.c_str(),sx,sy,sw,sh);
-      else{
-        const char*fillKey=groundFill(t.terrain,tx,ty);
-        if(!atlasTile(fillKey,sx,sy,sw,sh))rectPx(sx,sy,sw,sh,terrainShade(t.terrain));
-      }
-#else
-      rectPx(sx,sy,sw,sh,terrainShade(t.terrain));
-#endif
-      const auto face=[](Terrain q){return q==Terrain::Cliff||q==Terrain::Ramp;};
-      if(t.terrain==Terrain::Hill&&face(terrainAt(tx,ty+1))&&terrainAt(tx,ty+1)!=Terrain::Ramp){
-        const int col=terrainAt(tx-1,ty)==Terrain::Hill?terrainAt(tx+1,ty)==Terrain::Hill?1:2:0;
-        atlasTile(("escarpment_0_"+std::to_string(col)).c_str(),sx,sy,sw,sh);
-      }
-      if(cliff){
-        int depth=0;
-        while(depth<4&&face(terrainAt(tx,ty-depth-1)))++depth;
-        if(depth<4&&terrainAt(tx,ty-depth-1)==Terrain::Hill){
-          const int col=terrainAt(tx-1,ty)==Terrain::Cliff?terrainAt(tx+1,ty)==Terrain::Cliff?1:2:0;
-          atlasTile(("escarpment_"+std::to_string(depth+1)+"_"+std::to_string(col)).c_str(),sx,sy,sw,sh);
+      }else{
+        std::string patch;
+        if(cliff)patchFill(q,argb(terrainShade(t.terrain)));
+        else patchSprite(patchCell(t.terrain,tx,ty,patch)?patch:groundFill(t.terrain,tx,ty),q,terrainShade(t.terrain));
+        if(game.winter()&&!cliff)patchFill(q,argb("#dfe7ec"),132);
+        if(!t.visible)patchFill(q,argb("#131a2b"),118);
+        if(t.elevation!=Elevation::Ground){
+          drawCliffFace(tx,ty,q,t.visible);
+          drawHillRim(tx,ty,q,t);
         }
       }
-      if(t.terrain==Terrain::Ramp){
-        // A continuous worn stair connects the upper meadow to the lower plain.
-        const int inset=std::max(1,sw/7);
-        rectPx(sx+inset,sy,sw-2*inset,sh,"#897e66");
-        rectPx(sx+inset,sy+sh/3,sw-2*inset,std::max(1,sh/12),"#bdb197");
-        rectPx(sx+inset,sy+2*sh/3,sw-2*inset,std::max(1,sh/12),"#655c58");
-      }
-      // Snow falls on crowns and stairs, never on sheer rock.
-      if(game.winter()&&!cliff)cBlend(sx,sy,sw,sh,argb("#dfe7ec"),132);
-      if(!t.visible)cBlend(sx,sy,sw,sh,argb("#131a2b"),118);
-    }
-
-    if (editing() && editor->grid) {
-      for (int y = top; y < bottom; ++y) for (int x = left; x < right; ++x) {
-        if (terrainAt(x, y) == Terrain::Void) continue;
-        const int sx = worldX(x * TileSize), sy = worldY(y * TileSize);
-        cBlend(sx, sy, worldX((x + 1) * TileSize) - sx, 1, 0xff102039, 40);
-        cBlend(sx, sy, 1, worldY((y + 1) * TileSize) - sy, 0xff102039, 40);
+      if (editing() && editor->grid) {
+        plotLine(q.left, q.topLeft, q.right - 1, q.topRight,
+                 [&](int x, int y) { cBlend(x, y, 1, 1, 0xff102039, 40); });
+        cBlend(q.left, q.topLeft, 1, q.bottomLeft - q.topLeft, 0xff102039, 40);
       }
     }
     drawBuildingRange();drawGroundEffects();
     drawSortedScene(z);
     drawBuildingSelection();drawProjectiles();drawEffects();
-    if(placing&&mouseInsideWorld()){const auto footprint=specFootprint(placement);const int w=std::max(10,static_cast<int>(footprint.first*TileSize*z)),h=std::max(10,static_cast<int>(footprint.second*TileSize*z)),x=worldX(mouseWX),y=worldY(mouseWY);const bool valid=game.canPlace(placement,mouseWX,mouseWY)&&game.canAfford(placement);rect(x-w/2,y-h/2,w,h,valid?"#607d48":"#8f4d4d",valid?"#d0df8e":"#e7a09a");
+    if(placing&&mouseInsideWorld()){const auto footprint=specFootprint(placement);const int w=std::max(10,static_cast<int>(footprint.first*TileSize*z)),h=std::max(10,static_cast<int>(footprint.second*TileSize*z)),x=worldX(mouseWX),y=surfaceY(mouseWX,mouseWY);const bool valid=game.canPlace(placement,mouseWX,mouseWY)&&game.canAfford(placement);rect(x-w/2,y-h/2,w,h,valid?"#607d48":"#8f4d4d",valid?"#d0df8e":"#e7a09a");
 #ifdef RR_HAS_SDL
       if(placement==BuildingKind::Cottage){const auto art=artImages.find("cottage");if(art!=artImages.end()){const int cw=static_cast<int>(art->second.width*z),ch=static_cast<int>(art->second.height*z);drawArt("cottage",x-cw/2,y+h/2-ch,cw,ch,false,.78);}}
 #endif
     }
-    if(flareMode&&mouseInsideWorld()){const int r=static_cast<int>(118*z);cEllipse(worldX(mouseWX),worldY(mouseWY),r,r,argb("#ffe17a"),false,std::max(1,static_cast<int>(z)));}
+    if(flareMode&&mouseInsideWorld()){const int r=static_cast<int>(118*z);cEllipse(worldX(mouseWX),surfaceY(mouseWX,mouseWY),r,r,argb("#ffe17a"),false,std::max(1,static_cast<int>(z)));}
     if(selectDragging){const int mx=canvasX(mouseX),my=canvasY(mouseY),startX=canvasX(selectStartX),startY=canvasY(selectStartY);
       const int x=std::min(startX,mx),y=std::min(startY,my);
       const int w=std::abs(startX-mx),h=std::abs(startY-my);
@@ -796,7 +854,7 @@ struct Frontend {
 #endif
     return false;
   }
-  void drawNode(const Node&n){const double z=viewZoom();const int s=std::max(1,static_cast<int>(std::round(3*z)));{const int x=worldX(n.x),y=worldY(n.y);const bool inSight=visible(n.x,n.y);if(n.kind==NodeKind::Tree){
+  void drawNode(const Node&n){const double z=viewZoom();const int s=std::max(1,static_cast<int>(std::round(3*z)));{const int x=worldX(n.x),y=surfaceY(n.x,n.y);const bool inSight=visible(n.x,n.y);if(n.kind==NodeKind::Tree){
 #ifdef RR_HAS_SDL
         std::uint32_t treeHash=static_cast<std::uint32_t>(n.x/TileSize)*1664525u+static_cast<std::uint32_t>(n.y/TileSize)*1013904223u;
         const bool young=(treeHash%6u)==0;const auto sap=artImages.find("sapling");
@@ -814,7 +872,7 @@ struct Frontend {
     const auto art = artImages.find(key);
     if (art == artImages.end()) return;
     const int w = static_cast<int>(art->second.width * z), h = static_cast<int>(art->second.height * z);
-    const int x = worldX(d.x), foot = worldY(d.y + (d.kind == DecorationKind::Wagon ? TileSize : 6));
+    const int x = worldX(d.x), foot = worldY(game.surfaceY(d.x,d.y) + (d.kind == DecorationKind::Wagon ? TileSize : 6));
     shadowEllipse(x, foot - 1, w, std::max(2, w / 4));
     drawArt(key, x - w / 2, foot - h, w, h);
   }
@@ -896,7 +954,7 @@ struct Frontend {
     const int sh=std::max(1,static_cast<int>(std::round(it->second.height*scale)));
     return drawArt(key,boxX+(w-sw)/2,footY-sh,sw,sh,false,1.0);
   }
-  void drawBuilding(const Building&b){const double z=viewZoom();{const bool keepLike=b.kind==BuildingKind::Keep||b.kind==BuildingKind::Stronghold,towerLike=b.kind==BuildingKind::Watchtower||b.kind==BuildingKind::EnemyTower;const double widthScale=keepLike?1.28:.95,heightScale=keepLike?1.25:towerLike?1.45:1.0;const int w=std::max(10,static_cast<int>(b.width*TileSize*z*widthScale)),h=std::max(10,static_cast<int>(b.height*TileSize*z*heightScale)),x=worldX(b.x)-w/2,footY=worldY(b.y+b.height*TileSize*.5),y=footY-h;const char*base=b.faction==Faction::Enemy?"#49364a":"#8a6846";const bool hostile=b.faction==Faction::Enemy;
+  void drawBuilding(const Building&b){const double z=viewZoom();{const bool keepLike=b.kind==BuildingKind::Keep||b.kind==BuildingKind::Stronghold,towerLike=b.kind==BuildingKind::Watchtower||b.kind==BuildingKind::EnemyTower;const double widthScale=keepLike?1.28:.95,heightScale=keepLike?1.25:towerLike?1.45:1.0;const int w=std::max(10,static_cast<int>(b.width*TileSize*z*widthScale)),h=std::max(10,static_cast<int>(b.height*TileSize*z*heightScale)),x=worldX(b.x)-w/2,footY=worldY(game.surfaceY(b.x,b.y)+b.height*TileSize*.5),y=footY-h;const char*base=b.faction==Faction::Enemy?"#49364a":"#8a6846";const bool hostile=b.faction==Faction::Enemy;
       switch(b.kind){case BuildingKind::Keep:base="#bd934e";break;case BuildingKind::Cottage:base="#a87848";break;case BuildingKind::LumberCamp:base="#786348";break;case BuildingKind::Quarry:base="#858077";break;case BuildingKind::Windmill:base="#b79850";break;case BuildingKind::Barracks:base="#95744b";break;case BuildingKind::ArcheryRange:base="#7b7054";break;case BuildingKind::Watchtower:case BuildingKind::EnemyTower:base="#6a6674";break;case BuildingKind::Blacksmith:base="#75645f";break;case BuildingKind::SunSanctum:base="#b1955c";break;case BuildingKind::StoneWall:base="#797c7a";break;case BuildingKind::Stronghold:base="#633d50";break;case BuildingKind::EnemyHut:base="#79505a";break;}
       const bool tower=b.kind==BuildingKind::Watchtower||b.kind==BuildingKind::EnemyTower;const bool wall=b.kind==BuildingKind::StoneWall;const int roofH=wall?0:std::max(5,h/3);
       rect(x+2,y+h-4,w-4,4,"#323039");
@@ -936,7 +994,7 @@ struct Frontend {
       else if(b.hp<b.maxHp||hostile){const int bw=static_cast<int>(std::clamp(w,34*static_cast<int>(z),64*static_cast<int>(z))),bh=std::max(3,static_cast<int>(7*z)),bx=x+w/2-bw/2,by=y-10*static_cast<int>(z);rect(bx,by,bw,bh,"#362d31");rect(bx,by,static_cast<int>(bw*b.hp/b.maxHp),bh,hostile?"#cc6b68":"#8fbd6a");}
       if(!b.queue.empty()){const int bw=static_cast<int>(52*z),bh=std::max(3,static_cast<int>(5*z)),bx=x+w/2-bw/2,by=y+h-4*static_cast<int>(z);rect(bx,by,bw,bh,"#332d32");const double progress=std::clamp(1.0-b.queue.front().remaining/trainingTime(b.queue.front().kind),0.0,1.0);rect(bx,by,static_cast<int>(bw*progress),bh,"#e1ba68");}
     }}
-  void drawUnit(const Unit&u){const double z=viewZoom();const double scale=u.kind==UnitKind::DreadWarlord?1.25:1.0;const int x=worldX(u.x),y=worldY(u.y),cell=std::max(2,static_cast<int>(std::round(3*z*scale)));const int shadowW=static_cast<int>(24*z*scale),shadowH=static_cast<int>(12*z*scale);shadowEllipse(x,y+3,shadowW,shadowH);if(u.selected)cEllipse(x,y+static_cast<int>(2*z),std::max(2,static_cast<int>(16*z*scale)),std::max(2,static_cast<int>(9*z*scale)),argb("#b8cc73"),false,std::max(1,static_cast<int>(z)));if(!drawUnitSprite(u,x,y,z))drawPixelUnit(u,x,y,cell);if(u.kind==UnitKind::Villager&&u.carry>0){const char*bundle=u.carryKind==NodeKind::Tree?"#9b6943":u.carryKind==NodeKind::Gold?"#e6bf65":u.carryKind==NodeKind::Berry?"#bc635c":"#a7aaa5";const int bw=static_cast<int>(12*z),bh=static_cast<int>(9*z),bx=x-bw/2,by=y-10*cell+static_cast<int>(2*z);rect(bx,by,bw,bh,"#29272d");rect(bx+static_cast<int>(2*z),by+static_cast<int>(2*z),bw-static_cast<int>(4*z),bh-static_cast<int>(4*z),bundle);}if(u.hp<u.maxHp||u.selected||u.kind==UnitKind::DreadWarlord){const int bw=static_cast<int>((u.kind==UnitKind::DreadWarlord?44:28)*z),bh=std::max(3,static_cast<int>(5*z)),bx=x-bw/2,by=y-10*cell-bh-3;rect(bx,by,bw,bh,"#30282d");rect(bx,by,static_cast<int>(bw*u.hp/u.maxHp),bh,u.faction==Faction::Enemy?"#c45f57":"#92bd75");}}
+  void drawUnit(const Unit&u){const double z=viewZoom();const double scale=u.kind==UnitKind::DreadWarlord?1.25:1.0;const int x=worldX(u.x),y=surfaceY(u.x,u.y),cell=std::max(2,static_cast<int>(std::round(3*z*scale)));const int shadowW=static_cast<int>(24*z*scale),shadowH=static_cast<int>(12*z*scale);shadowEllipse(x,y+3,shadowW,shadowH);if(u.selected)cEllipse(x,y+static_cast<int>(2*z),std::max(2,static_cast<int>(16*z*scale)),std::max(2,static_cast<int>(9*z*scale)),argb("#b8cc73"),false,std::max(1,static_cast<int>(z)));if(!drawUnitSprite(u,x,y,z))drawPixelUnit(u,x,y,cell);if(u.kind==UnitKind::Villager&&u.carry>0){const char*bundle=u.carryKind==NodeKind::Tree?"#9b6943":u.carryKind==NodeKind::Gold?"#e6bf65":u.carryKind==NodeKind::Berry?"#bc635c":"#a7aaa5";const int bw=static_cast<int>(12*z),bh=static_cast<int>(9*z),bx=x-bw/2,by=y-10*cell+static_cast<int>(2*z);rect(bx,by,bw,bh,"#29272d");rect(bx+static_cast<int>(2*z),by+static_cast<int>(2*z),bw-static_cast<int>(4*z),bh-static_cast<int>(4*z),bundle);}if(u.hp<u.maxHp||u.selected||u.kind==UnitKind::DreadWarlord){const int bw=static_cast<int>((u.kind==UnitKind::DreadWarlord?44:28)*z),bh=std::max(3,static_cast<int>(5*z)),bx=x-bw/2,by=y-10*cell-bh-3;rect(bx,by,bw,bh,"#30282d");rect(bx,by,static_cast<int>(bw*u.hp/u.maxHp),bh,u.faction==Faction::Enemy?"#c45f57":"#92bd75");}}
   // ---------------------------------------------------------------------
   // Floating HUD panels, mirroring the browser prototype: stockpile bar,
   // objectives, raid watch, minimap, inspector and a tabbed command dock.
@@ -1194,11 +1252,12 @@ struct Frontend {
           switch(t.terrain){
             case Terrain::Grass:shade=argb("#66844c");break;case Terrain::Meadow:shade=argb("#829b55");break;
             case Terrain::Dirt:shade=argb("#98764d");break;case Terrain::Cobble:shade=argb("#77736c");break;
-            case Terrain::Water:shade=game.winter()?argb("#a5c0c5"):argb("#365d71");break;case Terrain::Hill:shade=argb("#85914e");break;
-            case Terrain::Cliff:shade=argb("#71614e");break;case Terrain::Ramp:shade=argb("#a99a61");break;case Terrain::Sand:shade=argb("#b69b66");break;
+            case Terrain::Water:shade=game.winter()?argb("#a5c0c5"):argb("#365d71");break;
+            case Terrain::Cliff:shade=argb("#71614e");break;case Terrain::Sand:shade=argb("#b69b66");break;
             case Terrain::Corrupted:shade=argb("#4e455d");break;case Terrain::Void:break;
           }
           if(!t.visible)shade=argb(fogTerrainShade(t.terrain));
+          else if(t.elevation!=Elevation::Ground)shade=argb(isSlope(t.elevation)?"#91a45d":"#adba72");
         }
         minimapCache[static_cast<size_t>(my)*mapW+mx]=shade;
       }
@@ -1356,6 +1415,14 @@ struct Frontend {
   // The editor uses the same canvas, atlas, type and beveled trays as the game.
   void editorFrame(SDL_Rect box) { arcFrame(box.x, box.y, box.w, box.h); }
 
+  void slopeArrow(Elevation elevation, int x, int y, int length, const char* color) {
+    const auto [dx, dy] = TileSides[downhillSide(elevation)];
+    const int tipX = x + dx * length, tipY = y + dy * length, head = std::max(2, length / 2);
+    line(x - dx * length, y - dy * length, tipX, tipY, color, 2);
+    for (int sign : {-1, 1}) line(tipX, tipY, tipX - dx * head + sign * dy * head,
+                                  tipY - dy * head + sign * dx * head, color, 2);
+  }
+
   void editorIcon(const Brush& brush, int x, int y) {
     auto sprite = [&](const char* key) {
       const auto art = artImages.find(key);
@@ -1372,23 +1439,17 @@ struct Frontend {
       } else drawArt(groundFill(*terrain, 2, 0), x - 17, y - 11, 34, 22);
       return;
     }
-    if (const auto* tool = std::get_if<Tool>(&brush)) {
-      if (*tool == Tool::Stairs) {
-        for (int i = 0; i < 5; ++i) rect(x - 10, y - 11 + 5 * i, 20, 4, "#d4b98f", "#897e66");
-      } else if (*tool == Tool::Lower) {
-        rect(x - 16, y + 9, 32, 4, "#92c969");
-        line(x, y - 11, x, y + 5, "#e7c978", 3);
-        for (int d : {-1, 1}) line(x, y + 5, x + d * 7, y - 2, "#e7c978", 3);
-      } else {
-        const int w = *tool == Tool::Knoll ? 7 : *tool == Tool::Plateau ? 10 : 14;
-        rect(x - w * 2, y - 12, w * 4, 8, "#adc64c");
-        for (int row = 0; row < 5; ++row) for (int col = 0; col < 4; ++col) {
-          const auto key = "escarpment_" + std::to_string(row) + "_" + (col == 0 ? "0" : col == 3 ? "2" : "1");
-          drawArt(key, x + (col - 2) * w, y - 7 + 4 * row, w, 4);
-        }
+    if (const auto* elevation = std::get_if<Elevation>(&brush)) {
+      drawArt(groundFill(Terrain::Grass, 0, 0), x - 14, y - 11, 28, 21);
+      if (isSlope(*elevation)) slopeArrow(*elevation, x, y, 7, "#f7e8ab");
+      else if (*elevation == Elevation::Raised) drawArt("cliff_face_3", x - 14, y + 1, 28, 10);
+      else {
+        line(x, y - 7, x, y + 5, "#f7e8ab", 2);
+        for (int d : {-1, 1}) line(x, y + 5, x + d * 5, y, "#f7e8ab", 2);
       }
       return;
     }
+    if (std::holds_alternative<Tool>(brush)) return;
     const auto& prop = std::get<PropKind>(brush);
     if (const auto* deco = std::get_if<DecorationKind>(&prop)) sprite(decorationKey(*deco));
     if (const auto* deposit = std::get_if<Deposit>(&prop)) {
@@ -1452,31 +1513,35 @@ struct Frontend {
 
   std::pair<int, int> editorTile() const {
     const double z = viewZoom();
-    return {int(std::floor((std::round(camX * z) + uiMouseX()) / (TileSize * z))),
-            int(std::floor((std::round(camY * z) + uiMouseY()) / (TileSize * z)))};
+    const double x = (std::round(camX * z) + uiMouseX()) / z;
+    const double y = (std::round(camY * z) + uiMouseY()) / z;
+    // Lifting a tile moves it under the pointer. Keep the pick geometry fixed
+    // for the whole stroke so a held click cannot sculpt neighboring rows.
+    const auto& before = editor->document.committedLevel();
+    const double world = pickSurfaceY(x, y, [&](int tx, int ty) -> const TerrainCell& { return before.cell(tx, ty); });
+    return {int(std::floor(x / TileSize)), int(std::floor(world / TileSize))};
   }
 
   void drawBrush(const Brush& brush, const Target& target, int tx, int ty) {
-    const int r = editor->brushRadius();
-    const bool remove = brush == Brush{Tool::Erase} || brush == Brush{Tool::Lower};
+    const int r = editor->brushRadius(editor->strokeButton == Button3);
+    const bool remove = brush == Brush{Tool::Erase} || brush == Brush{Elevation::Ground};
     const TileRect a = r ? TileRect{tx - r, ty - r, 2 * r + 1, 2 * r + 1} : target.area;
-    const int x = worldX(a.x * TileSize), y = worldY(a.y * TileSize);
-    const int w = worldX((a.x + a.w) * TileSize) - x, h = worldY((a.y + a.h) * TileSize) - y;
-    const bool good = target.valid() && !remove;
-    if (r) {
-      for (int j = ty - r; j <= ty + r; ++j) for (int i = tx - r; i <= tx + r; ++i) {
-        const bool valid = editor->document.level().preview(brush, i, j).valid();
-        const int sx = worldX(i * TileSize), sy = worldY(j * TileSize);
-        cBlend(sx, sy, worldX((i + 1) * TileSize) - sx, worldY((j + 1) * TileSize) - sy,
-               valid ? 0xffffed91 : 0xffff5266, 82);
-      }
-    } else cBlend(x, y, w, h, good ? 0xffffed91 : 0xffff5266, 78);
-    if (target.stairX >= 0) {
-      const int sx = worldX(target.stairX * TileSize), sy = worldY((a.y + a.h - Hill::Face) * TileSize);
-      cBlend(sx, sy, worldX((target.stairX + 1) * TileSize) - sx, y + h - sy, 0xff63462d, 120);
+    for (int y = a.y; y < a.y + a.h; ++y) for (int x = a.x; x < a.x + a.w; ++x) {
+      const bool valid = r ? editor->document.level().preview(brush, x, y).valid() : target.valid();
+      const auto q = tilePatch(x, y);
+      const std::uint32_t fill = valid && !remove ? 0xffffed91 : 0xffff5266;
+      patchFill(q, fill, 78);
+      if (x == a.x) cLine(q.left, q.topLeft, q.left, q.bottomLeft - 1, fill);
+      if (x == a.x + a.w - 1) cLine(q.right - 1, q.topRight, q.right - 1, q.bottomRight - 1, fill);
+      if (y == a.y) cLine(q.left, q.topLeft, q.right - 1, q.topRight, fill);
+      if (y == a.y + a.h - 1) cLine(q.left, q.bottomLeft - 1, q.right - 1, q.bottomRight - 1, fill);
     }
-    if (good && std::holds_alternative<PropKind>(brush) && w >= 24) editorIcon(brush, x + w / 2, y + h / 2);
-    frameRect(x, y, w, h, good ? "#ffed9d" : "#ff9392", 2);
+    if (target.valid()) {
+      const int x = worldX(a.centerX()), y = surfaceY(a.centerX(), a.centerY());
+      if (std::holds_alternative<PropKind>(brush)) editorIcon(brush, x, y);
+      if (const auto* elevation = std::get_if<Elevation>(&brush); elevation && isSlope(*elevation))
+        slopeArrow(*elevation, x, y, std::max(4, static_cast<int>(7 * viewZoom())), "#fff4bf");
+    }
   }
 
   void drawEditorDialog() {
@@ -1488,7 +1553,7 @@ struct Frontend {
       int y = 194;
       for (const char* line : {"WASD / arrows / middle drag    Pan", "Wheel   Zoom     H   Center     G   Grid",
            "Left click or drag   Apply the selected tool", "Right click / E   Erase in the current layer",
-           "Tab   Next group    1-7   Select    [ ]   Size", "Hills   Place, move stairs or lower a hill",
+           "Tab   Next group    1-7   Select    [ ]   Size", "Hills   Paint height, then mark downhill slopes",
            "Ctrl Z / Y   Undo / redo    Ctrl S   Save", "Ctrl N / O   New / open    Ctrl Shift S   Save as",
            "Playtest needs a Keep and an enemy building.", "Esc   Return from playtest or exit the editor"}) {
         pixelText(324, y, line, "#eee7cc");
@@ -1531,19 +1596,18 @@ struct Frontend {
     }
     pixelText(594, 487, tool, "#ffda85");
     if (world) text(747, 487, "X" + std::to_string(tx) + " Y" + std::to_string(ty), "#b5cbe7");
-    if (ed.tab == 0) {
+    if (sizedBrush(brush)) {
       text(594, 506, "Brush size", "#e1e6eb");
       const std::string size = std::to_string(2 * ed.radius + 1);
       text(702, 506, size + "x" + size, "#e1e6eb");
     } else {
       std::string hint = "Left: place    Right: remove";
-      if (ed.tab == 1) hint = "Left: sculpt    Right: lower";
-      if (brush == Brush{Tool::Stairs}) hint = "Click a new column on the hill";
-      if (brush == Brush{Tool::Lower}) hint = "Click a hill to restore its ground";
+      if (std::holds_alternative<Elevation>(brush)) hint = "Arrow points toward low ground";
       if (brush == Brush{Tool::Erase}) hint = "Drag across props to remove them";
       text(594, 506, hint, "#e1e6eb");
     }
-    const std::string help = ed.tab == 0 ? "Drag to paint    Right: grass" : "Tab: group    1-7: tool";
+    const std::string help = ed.tab == 0 ? "Drag to paint    Right: grass" :
+                             ed.tab == 1 ? "Drag to sculpt    Right: lower" : "Tab: group    1-7: tool";
     const bool error = world && !target.valid() && !ed.document.painting();
     text(594, 523, !ed.message.empty() ? ed.message : error ? target.error : help,
          !ed.message.empty() ? "#ffda85" : error ? "#ffafa4" : "#b5cbe7");
@@ -1696,7 +1760,7 @@ struct Frontend {
     } else if (button == Button1 || button == Button3) {
       ed.message.clear();
       ed.strokeButton = button;
-      ed.document.begin(ed.brush(button == Button3), ed.brushRadius());
+      ed.document.begin(ed.brush(button == Button3), ed.brushRadius(button == Button3));
       paintEditor();
     }
   }
@@ -1851,9 +1915,9 @@ int runFrontend() {
       else if(e.type==ButtonPress){
         if(e.xbutton.button==Button4)ui.zoomAt(e.xbutton.x,e.xbutton.y,1.15);
         else if(e.xbutton.button==Button5)ui.zoomAt(e.xbutton.x,e.xbutton.y,1/1.15);
-        else if(e.xbutton.button==Button3){const bool onMap=ui.onMinimap(ui.uiMouseX(),ui.uiMouseY());const bool inWorld=ui.inWorldScreen(e.xbutton.x,e.xbutton.y);if(inWorld&&!onMap&&!ui.techMenu&&!ui.helpMenu&&!ui.game.relicChoicePending()&&!ui.placing&&!ui.flareMode){ui.worldAt(e.xbutton.x,e.xbutton.y);if(ui.rallyMode){if(ui.game.setRallyPoint(ui.game.selectedBuildingId(),ui.mouseWX,ui.mouseWY))ui.rallyMode=false;}else ui.game.command(ui.mouseWX,ui.mouseWY,ui.attackMode,ui.moveMode);ui.attackMode=ui.moveMode=false;}}
+        else if(e.xbutton.button==Button3){const bool onMap=ui.onMinimap(ui.uiMouseX(),ui.uiMouseY());const bool inWorld=ui.inWorldScreen(e.xbutton.x,e.xbutton.y);if(inWorld&&!onMap&&!ui.techMenu&&!ui.helpMenu&&!ui.game.relicChoicePending()&&!ui.placing&&!ui.flareMode){ui.worldAt(e.xbutton.x,e.xbutton.y);if(ui.rallyMode){if(ui.game.setRallyPoint(ui.game.selectedBuildingId(),ui.mouseWX,ui.mouseWY))ui.rallyMode=false;}else ui.game.command(ui.mouseWX,ui.mouseWY,ui.attackMode,ui.moveMode,ui.mouseSceneY);ui.attackMode=ui.moveMode=false;}}
         else if(e.xbutton.button==Button2||(e.xbutton.button==Button1&&(e.xbutton.state&Mod1Mask))){ui.dragging=true;ui.lastX=e.xbutton.x;ui.lastY=e.xbutton.y;}
-        else if(e.xbutton.button==Button1){ui.worldAt(e.xbutton.x,e.xbutton.y);ui.selectDragging=true;ui.selectStartX=e.xbutton.x;ui.selectStartY=e.xbutton.y;ui.selectStartWX=ui.mouseWX;ui.selectStartWY=ui.mouseWY;}
+        else if(e.xbutton.button==Button1){ui.worldAt(e.xbutton.x,e.xbutton.y);ui.selectDragging=true;ui.selectStartX=e.xbutton.x;ui.selectStartY=e.xbutton.y;ui.selectStartWX=ui.mouseWX;ui.selectStartWY=ui.mouseSceneY;}
       }
       else if(e.type==ButtonRelease){
         if(e.xbutton.button==Button2)ui.dragging=false;
@@ -1864,8 +1928,8 @@ int runFrontend() {
             const bool box=std::abs(e.xbutton.x-ui.selectStartX)>7||std::abs(e.xbutton.y-ui.selectStartY)>7;
             const int hx=ui.uiMouseX(),hy=ui.uiMouseY();const bool inWorld=ui.inWorldScreen(e.xbutton.x,e.xbutton.y)&&!ui.onMinimap(hx,hy);
             const bool startInWorld=ui.inWorldScreen(ui.selectStartX,ui.selectStartY)&&!ui.onMinimap(ui.canvasX(ui.selectStartX),ui.canvasY(ui.selectStartY));
-            if((ui.moveMode||ui.attackMode)&&inWorld&&(!box||startInWorld)&&!ui.placing&&!ui.flareMode&&!ui.techMenu&&!ui.helpMenu&&!ui.game.relicChoicePending()){ui.worldAt(e.xbutton.x,e.xbutton.y);ui.game.command(ui.mouseWX,ui.mouseWY,ui.attackMode,ui.moveMode);ui.attackMode=ui.moveMode=false;}
-            else if(box){if(startInWorld&&inWorld&&!ui.placing&&!ui.flareMode&&!ui.techMenu&&!ui.helpMenu&&!ui.game.relicChoicePending())ui.game.selectRectangle(ui.selectStartWX,ui.selectStartWY,ui.mouseWX,ui.mouseWY,(e.xbutton.state&ShiftMask)!=0);}
+            if((ui.moveMode||ui.attackMode)&&inWorld&&(!box||startInWorld)&&!ui.placing&&!ui.flareMode&&!ui.techMenu&&!ui.helpMenu&&!ui.game.relicChoicePending()){ui.worldAt(e.xbutton.x,e.xbutton.y);ui.game.command(ui.mouseWX,ui.mouseWY,ui.attackMode,ui.moveMode,ui.mouseSceneY);ui.attackMode=ui.moveMode=false;}
+            else if(box){if(startInWorld&&inWorld&&!ui.placing&&!ui.flareMode&&!ui.techMenu&&!ui.helpMenu&&!ui.game.relicChoicePending())ui.game.selectRectangle(ui.selectStartWX,ui.selectStartWY,ui.mouseWX,ui.mouseSceneY,(e.xbutton.state&ShiftMask)!=0,true);}
             else if(ui.game.relicChoicePending()||ui.techMenu||ui.helpMenu)
               ui.click(static_cast<int>((hx-ui.uiOffX)/ui.u),static_cast<int>((hy-ui.uiOffY)/ui.u),e.xbutton.state);
             else if(!ui.compactHudClick(hx,hy,e.xbutton.state))ui.worldClick(hx,hy,e.xbutton.state);
