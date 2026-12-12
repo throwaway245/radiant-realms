@@ -16,6 +16,7 @@
 #include <unordered_map>
 #ifdef RR_HAS_SDL
 #include "radiant/sdl_compat.hpp"
+#include "radiant/gpu_canvas.hpp"
 #include <SDL3_image/SDL_image.h>
 #include <memory>
 #endif
@@ -87,11 +88,11 @@ static void setAudioMuted(bool muted){audioMutedRef()=muted;uiAudio().setMuted(m
 
 struct Frontend {
 #ifdef RR_HAS_SDL
-  // Sprites are decoded once into linear RGBA canvases (8-bit per channel) and
-  // blitted straight into the pixel canvas, so scaling stays nearest-neighbour
-  // and no intermediate GPU picture is created per size.
+  // Sprites are decoded once and packed into a GPU atlas at startup. The native
+  // renderer scales them with nearest sampling in one ordered scene batch.
   struct ArtImage{std::vector<std::uint32_t> pixels;int width{},height{};};
   std::unordered_map<std::string,ArtImage> artImages;
+  std::unique_ptr<GpuCanvas> gpuCanvas;
 #endif
   RRDisplay* display{}; RRWindow window{}; RRGC gc{}; int screen{}; Engine game;
   // The whole game window - HUD included - is rendered into this low-resolution
@@ -184,10 +185,11 @@ struct Frontend {
   }
   ~Frontend(){
 #ifdef RR_HAS_SDL
-    if(pixelCanvas)SDL_DestroyTexture(pixelCanvas);
+    shutdownGraphics();
 #endif
   }
 #ifdef RR_HAS_SDL
+  void shutdownGraphics(){gpuCanvas.reset();if(pixelCanvas){SDL_DestroyTexture(pixelCanvas);pixelCanvas=nullptr;}}
   bool loadArt(const char*file,const char*key,bool dim,int cropX=0,int cropY=0,int cropW=0,int cropH=0,bool hearth=false,bool keyedGrass=false){
     const std::string path=std::string(RR_ART_DIR)+"/"+file;SDL_Surface*source=IMG_Load(path.c_str());if(!source)return false;
     SDL_Surface*rgba=(source->format==SDL_PIXELFORMAT_RGBA32)?source:SDL_ConvertSurface(source,SDL_PIXELFORMAT_RGBA32);if(rgba!=source)SDL_DestroySurface(source);if(!rgba)return false;
@@ -247,6 +249,12 @@ struct Frontend {
   bool blitArt(const std::string&key,int dstX,int dstY,int dstW,int dstH,bool flip,double opacity){
     if(dstW<=0||dstH<=0)return false;
     const int alpha=static_cast<int>(std::clamp(opacity,0.0,1.0)*255);if(alpha<=0)return false;
+#ifdef RR_HAS_SDL
+    if(gpuCanvas&&gpuCanvas->ready()){
+      if(dstX>=canvasW||dstY>=canvasH||dstX+dstW<=0||dstY+dstH<=0)return true;
+      return gpuCanvas->sprite(key,dstX,dstY,dstW,dstH,flip,static_cast<Uint8>(alpha));
+    }
+#endif
     const ScaledImage*scaled=scaledSprite(key,dstW,dstH,flip);if(!scaled)return false;
     // Cull sprites that are fully outside the canvas before touching pixels.
     if(dstX>=canvasW||dstY>=canvasH||dstX+dstW<=0||dstY+dstH<=0)return true;
@@ -269,13 +277,9 @@ struct Frontend {
   bool drawArt(const std::string&key,int x,int y,int w,int h,bool flip=false,double opacity=1.0){return blitArt(key,x,y,w,h,flip,opacity);}
 #endif
   // ---------------------------------------------------------------------
-  // Pixel canvas: software rasterizes every primitive of the frame (world,
-  // sprites, panels and text) into an RGBA buffer sized in canvas pixels, then
-  // presents it with one nearest-neighbour blit. Two consequences matter:
-  //  * the art is genuinely pixel-perfect - HUD text and icons sit on the same
-  //    pixel grid as the terrain, and each canvas pixel is a hard screen block;
-  //  * a frame issues a single SDL texture upload, which keeps the renderer
-  //    cost flat no matter how many tiles, sprites or glyphs the frame draws.
+  // Canvas-space helpers retain the crisp pixel grid on every backend. The
+  // native path streams ordered vertices into SDL_GPU; the CPU pixel buffer
+  // remains for renderer-backed captures and fallback drivers.
   // ---------------------------------------------------------------------
   double blitScale()const{return canvasW>0?static_cast<double>(ViewW)/canvasW:1.0;}
   int pickCanvasWidth(int viewW,int viewH)const{
@@ -292,6 +296,16 @@ struct Frontend {
 #ifdef RR_HAS_SDL
     canvasW=pickCanvasWidth(ViewW,ViewH);canvasH=std::max(180,ViewH*canvasW/ViewW);
     uToCanvas=static_cast<double>(canvasW)/DesignW;vToCanvas=static_cast<double>(canvasH)/DesignH;
+    if(gpuCanvas&&gpuCanvas->ready()){gpuCanvas->resize(canvasW,canvasH);return;}
+    if(display->gpu){
+      std::unordered_map<std::string,GpuCanvas::ImageView> views;views.reserve(artImages.size());
+      for(const auto&entry:artImages)views.emplace(entry.first,GpuCanvas::ImageView{entry.second.pixels.data(),entry.second.width,entry.second.height});
+      gpuCanvas=std::make_unique<GpuCanvas>(display->gpu);
+      if(gpuCanvas->initialize(views,canvasW,canvasH,window,RR_GPU_SHADER_DIR))return;
+      gpuCanvas.reset();
+      SDL_Log("SDL_GPU scene pipeline unavailable; falling back to SDL_Render: %s",SDL_GetError());
+      if(!rrUseRendererFallback(display))std::cerr<<"renderer fallback: "<<SDL_GetError()<<"\n";
+    }
     pixelBuffer.assign(static_cast<size_t>(canvasW)*canvasH,0xff10151bu);
     if(pixelCanvas)SDL_DestroyTexture(pixelCanvas);
     pixelCanvas=SDL_CreateTexture(display->renderer,SDL_PIXELFORMAT_ARGB8888,SDL_TEXTUREACCESS_STREAMING,canvasW,canvasH);
@@ -299,11 +313,18 @@ struct Frontend {
 #endif
   }
   static std::uint32_t argb(const char*hex){if(!hex||hex[0]!='#')return 0xff000000u;unsigned r=0,g=0,b=0;std::sscanf(hex,"#%2x%2x%2x",&r,&g,&b);return 0xff000000u|(r<<16)|(g<<8)|b;}
-  void clearPixelCanvas(std::uint32_t colour){std::fill(pixelBuffer.begin(),pixelBuffer.end(),colour);}
+  void clearPixelCanvas(std::uint32_t colour){
+#ifdef RR_HAS_SDL
+    if(gpuCanvas&&gpuCanvas->ready()){gpuCanvas->beginFrame(colour);return;}
+#endif
+    std::fill(pixelBuffer.begin(),pixelBuffer.end(),colour);}
   // Opaque axis-aligned fill in canvas space.
   void cFill(int x,int y,int w,int h,std::uint32_t colour){
     int x0=std::max(0,x),y0=std::max(0,y),x1=std::min(canvasW,x+w),y1=std::min(canvasH,y+h);
     if(x0>=x1||y0>=y1)return;
+#ifdef RR_HAS_SDL
+    if(gpuCanvas&&gpuCanvas->ready()){gpuCanvas->fill(x0,y0,x1-x0,y1-y0,colour);return;}
+#endif
     for(int row=y0;row<y1;++row){std::uint32_t*target=pixelBuffer.data()+static_cast<size_t>(row)*canvasW;std::fill(target+x0,target+x1,colour);}
   }
   // Alpha-blended fill; alpha 0-255 scaled by pct/100.
@@ -312,12 +333,19 @@ struct Frontend {
     const int x0=std::max(0,x),y0=std::max(0,y),x1=std::min(canvasW,x+w),y1=std::min(canvasH,y+h);
     if(x0>=x1||y0>=y1)return;
     if(alpha>=255){cFill(x0,y0,x1-x0,y1-y0,colour);return;}
+#ifdef RR_HAS_SDL
+    if(gpuCanvas&&gpuCanvas->ready()){gpuCanvas->fill(x0,y0,x1-x0,y1-y0,colour,static_cast<Uint8>(std::min(255,alpha)));return;}
+#endif
     const unsigned sr=(colour>>16)&255,sg=(colour>>8)&255,sb=colour&255,sa=static_cast<unsigned>(std::min(255,alpha));
     for(int row=y0;row<y1;++row){std::uint32_t*target=pixelBuffer.data()+static_cast<size_t>(row)*canvasW+x0;
       for(int col=x0;col<x1;++col,++target){const std::uint32_t dst=*target;const unsigned dr=(dst>>16)&255,dg=(dst>>8)&255,db=dst&255;
         *target=0xff000000u|((((sr*sa+dr*(255-sa))/255)&255)<<16)|((((sg*sa+dg*(255-sa))/255)&255)<<8)|(((sb*sa+db*(255-sa))/255)&255);}}
   }
-  void cSet(int x,int y,std::uint32_t colour){if(x<0||y<0||x>=canvasW||y>=canvasH)return;pixelBuffer[static_cast<size_t>(y)*canvasW+x]=colour;}
+  void cSet(int x,int y,std::uint32_t colour){if(x<0||y<0||x>=canvasW||y>=canvasH)return;
+#ifdef RR_HAS_SDL
+    if(gpuCanvas&&gpuCanvas->ready()){gpuCanvas->fill(x,y,1,1,colour);return;}
+#endif
+    pixelBuffer[static_cast<size_t>(y)*canvasW+x]=colour;}
   // One ring of an ellipse outline / fill. The radius is squeezed vertically to
   // fake the ground plane of the top-down camera and to keep 32px tiles square
   // on screen (orthographic, 45 degree vertical angle from the camera).
@@ -356,6 +384,10 @@ struct Frontend {
   }
   void presentPixelCanvas(){
 #ifdef RR_HAS_SDL
+    if(gpuCanvas&&gpuCanvas->ready()){
+      if(!gpuCanvas->present(window))SDL_Log("SDL_GPU frame submission failed: %s",SDL_GetError());
+      return;
+    }
     if(!pixelCanvas)return;
     void* texturePixels=nullptr;int texturePitch=0;
     if(SDL_LockTexture(pixelCanvas,nullptr,&texturePixels,&texturePitch)){
@@ -1333,7 +1365,7 @@ int runFrontend() {
     // 60 Hz limit only for fallback renderers without presentation sync.
     if(!display->vsync){const auto elapsed=std::chrono::steady_clock::now()-frameStart;const auto target=std::chrono::duration<double>(1.0/60.0);if(elapsed<target)SDL_DelayPrecise(static_cast<Uint64>((target-elapsed).count()*1'000'000'000.0));}
   }
-  ui.game.save(ui.savePath);gameAudio.close();rrFreeGC(display,gc);rrDestroyWindow(display,window);rrCloseDisplay(display);return 0;
+  ui.game.save(ui.savePath);gameAudio.close();ui.shutdownGraphics();rrFreeGC(display,gc);rrDestroyWindow(display,window);rrCloseDisplay(display);return 0;
 }
 
 } // namespace radiant
