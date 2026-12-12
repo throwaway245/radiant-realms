@@ -57,7 +57,7 @@ struct RelicDef { Relic id; const char* title; const char* text; };
 
 class Engine {
  public:
-  // Pass zero dimensions for realm-sized campaign maps; explicit dimensions are useful for tests/tools.
+  // The default game is the authored Arc Lands map; explicit dimensions are useful for engine tools.
   Engine(int width = 0, int height = 0, std::uint32_t seed = 245);
   void update(double dt);
   bool place(BuildingKind kind, double x, double y);
@@ -81,7 +81,6 @@ class Engine {
   void togglePause();
   void toggleSpeed();
   void restart();
-  void startRealm(int id);
   bool save(const std::string& path) const;
   bool load(const std::string& path);
 
@@ -109,14 +108,11 @@ class Engine {
   int keepId() const { return keepId_; }
   int selectedBuildingId() const { return selectedBuildingId_; }
   const Node* selectedNode() const { return selectedNodeIndex_>=0&&selectedNodeIndex_<static_cast<int>(nodes_.size())?&nodes_[static_cast<size_t>(selectedNodeIndex_)]:nullptr; }
-  int realmId() const { return realmId_; }
-  int unlockedRealm() const { return unlockedRealm_; }
   int kills() const { return kills_; }
   int campsRazed() const { return campsRazed_; }
   int trainedSoldiers() const { return trainedSoldiers_; }
   bool builtLumberCamp() const { return builtLumberCamp_; }
   double heroReviveTimer() const { return heroReviveTimer_; }
-  const std::string& realmName() const { return realmName_; }
   int keepTier() const { return keepTier_; }
   int population() const;
   int populationCap() const;
@@ -137,10 +133,10 @@ class Engine {
   void reveal(double x, double y, int radius);
 
  private:
-  int width_, height_, nextId_{1}, keepId_{-1}, selectedBuildingId_{-1}, selectedNodeIndex_{-1}, realmId_{1}, keepTier_{1}, unlockedRealm_{1};
-  bool realmSizedMaps_{};
+  int width_, height_, nextId_{1}, keepId_{-1}, selectedBuildingId_{-1}, selectedNodeIndex_{-1}, keepTier_{1};
+  bool defaultWorld_{};
   double homeX_{}, homeY_{};
-  std::string realmName_{"Sunlit Meadowlands"}, banner_;
+  std::string banner_;
   std::uint32_t seed_, weatherSeed_{};
   std::vector<Tile> tiles_;
   std::vector<unsigned char> navTerrain_;
@@ -193,7 +189,6 @@ class Engine {
   void showBanner(std::string text, double seconds = 4.5);
 };
 
-int campaignMapDiameter(int realmId);
 std::string name(BuildingKind kind);
 std::string name(UnitKind kind);
 std::string relicName(Relic relic);

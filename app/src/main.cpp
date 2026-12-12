@@ -7,9 +7,9 @@ namespace radiant {
 #if !defined(RR_HAS_SDL)
 int runHeadless() {
   Engine game;
-  std::cout << "Radiant Realms - C++ campaign engine (headless build)\n"
+  std::cout << "Radiant Realms - Arc Lands world engine (headless build)\n"
             << "Build with SDL3 to run the native game window.\n"
-            << "Realm: " << game.realmName() << " | " << game.width() << "x" << game.height()
+            << "World: Arc Lands | " << game.width() << "x" << game.height()
             << " tiles | " << game.units().size() << " units | " << game.nodes().size() << " finite deposits\n";
   return 0;
 }
