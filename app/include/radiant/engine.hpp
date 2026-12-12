@@ -14,6 +14,8 @@ constexpr int TileSize = 32;
 enum class Terrain { Grass, Meadow, Dirt, Cobble, Water, Hill, Cliff, Ramp, Sand, Corrupted, Void };
 enum class Weather { Clear, Rain, Snow };
 enum class NodeKind { Tree, Stone, Berry, Gold };
+enum class DecorationKind { Sapling, Mushroom, Rock, Crate, Jar, Wagon };
+struct Decoration { DecorationKind kind; double x, y; };
 enum class Faction { Player, Enemy };
 enum class UnitKind { Villager, Warden, Spearman, Swordsman, Archer, Sunweaver, PrismPaladin, Raider, OrcBrute, ShadowArcher, DreadWarlord };
 enum class BuildingKind { Keep, Cottage, LumberCamp, Quarry, Windmill, Barracks, ArcheryRange, Watchtower, Blacksmith, SunSanctum, StoneWall, Stronghold, EnemyHut, EnemyTower };
@@ -55,6 +57,9 @@ struct Building {
 struct Resources { int wood{120}, stone{80}, food{100}, gold{35}; };
 struct RelicDef { Relic id; const char* title; const char* text; };
 
+class Level;
+enum class LevelMode { Edit, Play };
+
 class Engine {
  public:
   // The default game is the authored Arc Lands map; explicit dimensions are useful for engine tools.
@@ -81,6 +86,8 @@ class Engine {
   void togglePause();
   void toggleSpeed();
   void restart();
+  void startLevel(const Level& level, LevelMode mode);
+  bool authored() const { return authored_; }
   bool save(const std::string& path) const;
   bool load(const std::string& path);
 
@@ -88,6 +95,7 @@ class Engine {
   int height() const { return height_; }
   const Tile& tile(int x, int y) const;
   const std::vector<Node>& nodes() const { return nodes_; }
+  const std::vector<Decoration>& decorations() const { return decorations_; }
   const std::vector<Unit>& units() const { return units_; }
   const std::vector<Building>& buildings() const { return buildings_; }
   const std::vector<Projectile>& projectiles() const { return projectiles_; }
@@ -134,7 +142,8 @@ class Engine {
 
  private:
   int width_, height_, nextId_{1}, keepId_{-1}, selectedBuildingId_{-1}, selectedNodeIndex_{-1}, keepTier_{1};
-  bool defaultWorld_{};
+  const int originalWidth_, originalHeight_;
+  bool defaultWorld_{}, authored_{};
   double homeX_{}, homeY_{};
   std::string banner_;
   std::uint32_t seed_, weatherSeed_{};
@@ -148,6 +157,7 @@ class Engine {
   std::vector<std::pair<double,int>> pathOpen_;
   bool navTerrainDirty_{true};
   std::vector<Node> nodes_;
+  std::vector<Decoration> decorations_;
   std::vector<Unit> units_;
   std::vector<Building> buildings_;
   std::vector<Projectile> projectiles_;
@@ -169,6 +179,7 @@ class Engine {
   ArmyStance stance_{ArmyStance::Defend};
   int speed_{1};
   bool winter_{false}, paused_{false}, defeated_{false}, won_{false};
+  void resetState();
   void generateWorld();
   void addBuilding(BuildingKind kind, Faction faction, double x, double y, double progress = 1.0);
   void addUnit(UnitKind kind, Faction faction, double x, double y);
@@ -189,6 +200,7 @@ class Engine {
   void showBanner(std::string text, double seconds = 4.5);
 };
 
+std::pair<int, int> buildingFootprint(BuildingKind kind);
 std::string name(BuildingKind kind);
 std::string name(UnitKind kind);
 std::string relicName(Relic relic);

@@ -7,6 +7,7 @@
 
 namespace radiant {
 bool Engine::save(const std::string& path) const {
+  if (authored()) return false;  // Custom maps and playtests never replace a campaign.
   std::ofstream out(path, std::ios::trunc);
   if (!out) return false;
   out << "RADIANT_SAVE 14\n" << width_ << ' ' << height_ << ' ' << 1 << ' ' << 1 << ' ' << seed_ << ' ' << weatherSeed_ << '\n';

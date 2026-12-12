@@ -1,4 +1,5 @@
 #include "radiant/engine.hpp"
+#include "radiant/level.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -77,14 +78,20 @@ bool isMilitary(UnitKind k){return k!=UnitKind::Villager;}
 double attackCooldown(UnitKind k){switch(k){case UnitKind::Villager:return 1.1;case UnitKind::Warden:return .95;case UnitKind::Spearman:return 1.0;case UnitKind::Swordsman:return 1.05;case UnitKind::Archer:return 1.15;case UnitKind::Sunweaver:return 1.35;case UnitKind::PrismPaladin:return .9;case UnitKind::Raider:return 1.05;case UnitKind::OrcBrute:return 1.2;case UnitKind::ShadowArcher:return 1.3;case UnitKind::DreadWarlord:return 1.1;}return 1.0;}
 }
 
+std::pair<int, int> buildingFootprint(BuildingKind kind) {
+  const auto building = spec(kind);
+  return {building.width, building.height};
+}
+
 Engine::Engine(int width,int height,std::uint32_t seed)
-    : width_(width==0?128:width), height_(height==0?112:height), defaultWorld_(width==0&&height==0), seed_(seed) {
+    : width_(width==0?128:width), height_(height==0?112:height), originalWidth_(width_), originalHeight_(height_),
+      defaultWorld_(width==0&&height==0), seed_(seed) {
   if((width==0)!=(height==0)||width<0||height<0||(width>0&&(width<8||height<8)))
     throw std::invalid_argument("dimensions must both be zero or at least 8x8");
   restart();
 }
 
-void Engine::restart(){
+void Engine::resetState(){
   weatherSeed_=seed_^0xa53c9e17u;if(weatherSeed_==0)weatherSeed_=1;
   resources_={240,150,220,110};nextId_=1;keepId_=-1;selectedBuildingId_=-1;selectedNodeIndex_=-1;keepTier_=1;
   elapsed_=0;seasonTimer_=180;weatherTimer_=55;raidTimer_=105;fogTimer_=0;passiveTimer_=0;wave_=0;kills_=0;
@@ -94,6 +101,58 @@ void Engine::restart(){
   buildings_.clear();units_.clear();nodes_.clear();projectiles_.clear();particles_.clear();floatingTexts_.clear();
   groundEffects_.clear();effectSequence_=0;navTerrain_.clear();navTerrainDirty_=true;
   homeX_=width_*TileSize/2.0;homeY_=height_*TileSize/2.0;
+  decorations_.clear();
+}
+
+void Engine::startLevel(const Level& level, LevelMode mode) {
+  width_ = height_ = level.diameter();
+  authored_ = true;
+  resetState();
+  paused_ = mode == LevelMode::Edit;
+  tiles_.resize(width_ * height_);
+  for (int y = 0; y < height_; ++y) {
+    for (int x = 0; x < width_; ++x) {
+      const Terrain terrain = level.terrain(x, y);
+      const bool reveal = paused_ && terrain != Terrain::Void;
+      tiles_[y * width_ + x] = {terrain, reveal, reveal};
+    }
+  }
+  // Use the same stats, ids, rally points and worker bookkeeping as a new game.
+  for (const auto& prop : level.props()) {
+    const auto area = prop.bounds();
+    const double x = area.centerX(), y = area.centerY();
+    if (const auto* b = std::get_if<BuildingKind>(&prop.kind)) {
+      addBuilding(*b, *b >= BuildingKind::Stronghold ? Faction::Enemy : Faction::Player, x, y);
+      if (*b == BuildingKind::Keep) {
+        keepId_ = buildings_.back().id;
+        homeX_ = x;
+        homeY_ = y;
+      }
+      if (*b == BuildingKind::LumberCamp) builtLumberCamp_ = true;
+    } else if (const auto* u = std::get_if<UnitKind>(&prop.kind)) {
+      addUnit(*u, spec(*u).faction, x, y);
+      if (*u == UnitKind::Villager) ++workerRoles_[index(WorkerRole::Auto)];
+    } else if (const auto* d = std::get_if<DecorationKind>(&prop.kind)) {
+      decorations_.push_back({*d, x, y});
+    } else {
+      const auto deposit = std::get<Deposit>(prop.kind);
+      const auto kind = deposit == Deposit::Stone ? NodeKind::Stone : deposit == Deposit::Gold ? NodeKind::Gold :
+                        deposit == Deposit::Berries ? NodeKind::Berry : NodeKind::Tree;
+      const int amount = kind == NodeKind::Stone ? 250 : kind == NodeKind::Gold ? 260 : 180;
+      nodes_.push_back({nextId_++, kind, x, y, amount, deposit == Deposit::Oak});
+    }
+  }
+  if (!paused_) {
+    selectedBuildingId_ = keepId_;
+    updateFog();
+  }
+}
+
+void Engine::restart(){
+  width_ = originalWidth_;
+  height_ = originalHeight_;
+  authored_ = false;
+  resetState();
   generateWorld();
   const double cx=homeX_,cy=homeY_,t=TileSize;
   addBuilding(BuildingKind::Keep,Faction::Player,cx,cy);keepId_=buildings_.back().id;selectedBuildingId_=keepId_;

@@ -15,6 +15,7 @@
 #include <string>
 #include <unordered_map>
 #ifdef RR_HAS_SDL
+#include "radiant/editor_ui.hpp"
 #include "radiant/sdl_compat.hpp"
 #include "radiant/gpu_canvas.hpp"
 #include "radiant/main_menu.hpp"
@@ -95,6 +96,9 @@ struct Frontend {
   std::unordered_map<std::string,ArtImage> artImages;
   std::unique_ptr<GpuCanvas> gpuCanvas;
   MainMenu menu;
+  std::optional<EditorUI> editor;
+  bool exitRequested{};
+  bool editing() const { return editor && !editor->testing; }
 #endif
   RRDisplay* display{}; RRWindow window{}; RRGC gc{}; int screen{}; Engine game;
   // The whole game window - HUD included - is rendered into this low-resolution
@@ -190,11 +194,12 @@ struct Frontend {
     if(!game.load(savePath))game.restart();
     if (std::getenv("RR_SCREENSHOT")) {
       const char* level = std::getenv("RR_SCREENSHOT_LEVEL");
-      if (level && *level == '1') menu.active = false;
+      if (level && *level == '1') menu.choice = MainMenu::Choice::Start;
+      if (level && *level == '2') menu.choice = MainMenu::Choice::Editor;
     }
     // Offline captures can start at a given whole magnification step.
     if(const char*shotZoom=std::getenv("RR_SCREENSHOT_ZOOM");shotZoom&&*shotZoom)zoom=std::clamp(std::atof(shotZoom),1.0,6.0);
-    centerOnKeep();
+    if (!menu.active()) launchChoice();
   }
   ~Frontend(){
 #ifdef RR_HAS_SDL
@@ -462,7 +467,18 @@ struct Frontend {
   const char*fogTerrainShade(Terrain terrain)const{switch(terrain){case Terrain::Grass:return "#42414a";case Terrain::Meadow:return "#4d4c56";case Terrain::Dirt:return "#45444d";case Terrain::Cobble:return "#403f48";case Terrain::Water:return "#302f39";case Terrain::Hill:return "#4b4a54";case Terrain::Cliff:return "#383740";case Terrain::Ramp:return "#53525c";case Terrain::Sand:return "#57565f";case Terrain::Corrupted:return "#2a2932";case Terrain::Void:return "#080a10";}return "#34323c";}
   bool visible(double x,double y)const{return game.tile(static_cast<int>(x/TileSize),static_cast<int>(y/TileSize)).visible;}
   bool visible(const Building&b)const{const double hx=b.width*TileSize*.5-3,hy=b.height*TileSize*.5-3;return visible(b.x,b.y)||visible(b.x-hx,b.y-hy)||visible(b.x+hx,b.y-hy)||visible(b.x-hx,b.y+hy)||visible(b.x+hx,b.y+hy);}
-  void clampCamera(){const double z=viewZoom(),vw=canvasW/z,vh=canvasH/z,worldW=game.width()*TileSize,worldH=game.height()*TileSize;camX=std::clamp(camX,0.0,std::max(0.0,worldW-vw));camY=std::clamp(camY,0.0,std::max(0.0,worldH-vh));}
+  void clampCamera(){
+    const double z=viewZoom(),vw=canvasW/z,vh=canvasH/z,worldW=game.width()*TileSize,worldH=game.height()*TileSize;
+    if (game.authored()) {
+      // Allow the camera to reach the rim, including tiles underneath the dock.
+      const double dx = camX + vw / 2 - worldW / 2, dy = camY + vh / 2 - worldH / 2;
+      const double scale = std::min(1.0, worldW * .5 / std::max(1.0, std::hypot(dx, dy)));
+      camX = (worldW - vw) / 2 + dx * scale;
+      camY = (worldH - vh) / 2 + dy * scale;
+      return;
+    }
+    camX=std::clamp(camX,0.0,std::max(0.0,worldW-vw));camY=std::clamp(camY,0.0,std::max(0.0,worldH-vh));
+  }
   // UI space is the canvas scaled up by the presentation factor: HUD logical
   // coordinates (DESIGNED_W/H) map onto it, and the world is mapped onto the
   // canvas itself. That keeps the HUD fixed while the visible map grows with the
@@ -586,12 +602,15 @@ struct Frontend {
   // back to front; the frontier props keep their own coarse strip buckets
   // because they are static set dressing.
   // ---------------------------------------------------------------------
-  enum class SceneKind : unsigned char {Node, Building, Unit};
+  enum class SceneKind : unsigned char {Node, Building, Unit, Decoration};
   struct SceneItem{double sortY;const void* item;SceneKind kind;};
   std::vector<SceneItem> sceneItems;
   void drawSortedScene(double z){
     auto&items=sceneItems;items.clear();const auto required=game.nodes().size()+game.buildings().size()+game.units().size();if(items.capacity()<required)items.reserve(required);
     const double top=camY-200,bottom=camY+canvasH/z+200;
+    for (const auto& d : game.decorations()) {
+      if (d.y >= top && d.y <= bottom && visible(d.x, d.y)) items.push_back({d.y, &d, SceneKind::Decoration});
+    }
     for(const auto&n:game.nodes()){
       if(n.amount<=0||n.y<top||n.y>bottom||!game.tile(static_cast<int>(n.x/TileSize),static_cast<int>(n.y/TileSize)).seen)continue;
       items.push_back({n.y+12,&n,SceneKind::Node});
@@ -608,13 +627,15 @@ struct Frontend {
       items.push_back({u.y,&u,SceneKind::Unit});
     }
     std::sort(items.begin(),items.end(),[](const SceneItem&a,const SceneItem&b){return a.sortY<b.sortY;});
-    int propLayer=propLayerFor(camY-propBucketHeight());
+    // The test town's fixed props are not part of a custom map.
+    int propLayer=game.authored() ? 512 : propLayerFor(camY-propBucketHeight());
     for(const auto&item:items){
       while(propLayer<512&&propBucketY(propLayer)<item.sortY){drawFrontierProps(propBucketY(propLayer),propBucketY(propLayer+1));++propLayer;}
       switch(item.kind){
         case SceneKind::Node:drawNode(*static_cast<const Node*>(item.item));break;
         case SceneKind::Building:drawBuilding(*static_cast<const Building*>(item.item));break;
         case SceneKind::Unit:drawUnit(*static_cast<const Unit*>(item.item));break;
+        case SceneKind::Decoration:drawDecoration(*static_cast<const Decoration*>(item.item), z);break;
       }
     }
     const int lastLayer=propLayerFor(camY+canvasH/viewZoom()+propBucketHeight());
@@ -625,7 +646,7 @@ struct Frontend {
   int propLayerFor(double worldY)const{return static_cast<int>(std::floor(worldY/PropBucket));}
   static constexpr double propBucketHeight(){return PropBucket;}
   void drawWorld(){
-    const double z=viewZoom();clearPixelCanvas(argb("#10151b"));
+    const double z=viewZoom();clearPixelCanvas(argb(game.authored() ? "#080a10" : "#10151b"));
     // Cache the scrolling view once per frame: every world-space draw call
     // multiplies by it, so the per-call cost stays one multiply.
     viewZ=z;viewOX=-std::lround(camX*z);viewOY=-std::lround(camY*z);
@@ -704,6 +725,14 @@ struct Frontend {
       if(!t.visible)cBlend(sx,sy,sw,sh,argb("#131a2b"),118);
     }
 
+    if (editing() && editor->grid) {
+      for (int y = top; y < bottom; ++y) for (int x = left; x < right; ++x) {
+        if (terrainAt(x, y) == Terrain::Void) continue;
+        const int sx = worldX(x * TileSize), sy = worldY(y * TileSize);
+        cBlend(sx, sy, worldX((x + 1) * TileSize) - sx, 1, 0xff102039, 40);
+        cBlend(sx, sy, 1, worldY((y + 1) * TileSize) - sy, 0xff102039, 40);
+      }
+    }
     drawBuildingRange();drawGroundEffects();
     drawSortedScene(z);
     drawBuildingSelection();drawProjectiles();drawEffects();
@@ -720,7 +749,7 @@ struct Frontend {
     drawWeather();
   }
   double trainingTime(UnitKind k)const{switch(k){case UnitKind::Villager:return 5;case UnitKind::Warden:return 12;case UnitKind::Spearman:return 6;case UnitKind::Swordsman:return 8;case UnitKind::Archer:return 6.5;case UnitKind::Sunweaver:return 9;case UnitKind::PrismPaladin:return 12;default:return 1;}}
-  std::pair<int,int> specFootprint(BuildingKind b)const{switch(b){case BuildingKind::Keep:case BuildingKind::Stronghold:return {3,3};case BuildingKind::Barracks:case BuildingKind::ArcheryRange:case BuildingKind::SunSanctum:return {3,2};case BuildingKind::StoneWall:return {1,1};default:return {2,2};}}
+  std::pair<int,int> specFootprint(BuildingKind b)const{return buildingFootprint(b);}
   void drawWeather(){
     if(game.weather()==Weather::Clear)return;
     const bool snow=game.weather()==Weather::Snow;
@@ -771,11 +800,24 @@ struct Frontend {
 #ifdef RR_HAS_SDL
         std::uint32_t treeHash=static_cast<std::uint32_t>(n.x/TileSize)*1664525u+static_cast<std::uint32_t>(n.y/TileSize)*1013904223u;
         const bool young=(treeHash%6u)==0;const auto sap=artImages.find("sapling");
-        if(young&&sap!=artImages.end()){const double z=viewZoom();const int sw=static_cast<int>(22*z),sh=static_cast<int>(17*z);shadowEllipse(x,y+static_cast<int>(3*z),static_cast<int>(std::max(2.0,20*z)),static_cast<int>(std::max(2.0,8*z)));drawArt("sapling",x-sw/2,y-sh,sw,sh);}
+        if(!game.authored()&&young&&sap!=artImages.end()){const double z=viewZoom();const int sw=static_cast<int>(22*z),sh=static_cast<int>(17*z);shadowEllipse(x,y+static_cast<int>(3*z),static_cast<int>(std::max(2.0,20*z)),static_cast<int>(std::max(2.0,8*z)));drawArt("sapling",x-sw/2,y-sh,sw,sh);}
         else
 #endif
         drawTreeSprite(x,y,s,inSight,n.oak,static_cast<int>(n.x/TileSize),static_cast<int>(n.y/TileSize));
       }else if(n.kind==NodeKind::Stone||n.kind==NodeKind::Gold){if(!drawRockSprite(x,y,inSight)){const char*rock=inSight?"#85898a":"#4b5050";const char*light=inSight?"#b7b7ad":"#62645e";rect(x-10*s,y-8*s,20*s,8*s,rock,"#3b4142");rect(x-8*s,y-14*s,16*s,8*s,light,"#3b4142");rect(x-3*s,y-19*s,9*s,7*s,rock,"#3b4142");}if(n.kind==NodeKind::Gold){rect(x-6*s,y-11*s,3*s,2*s,inSight?"#efc56d":"#77603b");rect(x+3*s,y-15*s,3*s,2*s,inSight?"#c18a48":"#665137");rect(x+5*s,y-7*s,3*s,2*s,inSight?"#efc56d":"#77603b");if(inSight&&static_cast<int>(game.elapsed()*4+n.x/TileSize)%5==0){const int glitter=std::max(2,static_cast<int>(2*z));rect(x-static_cast<int>(3*z),y-static_cast<int>(18*z),glitter,glitter,"#fff1be");}}}else{circle(x-5*s,y-6*s,7*s,inSight?"#476951":"#303d35","#28352c");circle(x+5*s,y-7*s,7*s,inSight?"#7e9d56":"#46533c","#28352c");circle(x,y-9*s,7*s,inSight?"#60814e":"#3c4b39","#28352c");const char*berry=inSight?"#bc635c":"#6c4849";circle(x-5*s,y-6*s,2*s,berry,"#533947");circle(x+5*s,y-7*s,2*s,berry,"#533947");circle(x+2*s,y-10*s,2*s,berry,"#533947");}if(game.selectedNode()==&n){rrSetLineStyle(display,gc,std::max(1u,static_cast<unsigned>(std::round(3*z))),LineSolid,CapButt,JoinMiter);cEllipse(x-static_cast<int>(22*z)+int(static_cast<unsigned>(44*z))/2, y-static_cast<int>(13*z)+int(static_cast<unsigned>(26*z))/2, int(static_cast<unsigned>(44*z))/2, int(static_cast<unsigned>(26*z))/2,argb("#f5da78"),false,std::max(1,int(3*z)));rrSetLineStyle(display,gc,1,LineSolid,CapButt,JoinMiter);}}}
+  static const char* decorationKey(DecorationKind kind) {
+    static const char* keys[] = {"sapling", "mushroom", "stone_small", "crate", "jar", "wagon"};
+    return keys[static_cast<size_t>(kind)];
+  }
+  void drawDecoration(const Decoration& d, double z) {
+    const char* key = decorationKey(d.kind);
+    const auto art = artImages.find(key);
+    if (art == artImages.end()) return;
+    const int w = static_cast<int>(art->second.width * z), h = static_cast<int>(art->second.height * z);
+    const int x = worldX(d.x), foot = worldY(d.y + (d.kind == DecorationKind::Wagon ? TileSize : 6));
+    shadowEllipse(x, foot - 1, w, std::max(2, w / 4));
+    drawArt(key, x - w / 2, foot - h, w, h);
+  }
   void drawFrontierProps(double layerMin=-1e30,double layerMax=1e30){
     const auto keep=std::find_if(game.buildings().begin(),game.buildings().end(),[&](const Building&b){return b.id==game.keepId();});if(keep==game.buildings().end())return;
     const double z=viewZoom();const int s=std::max(1,static_cast<int>(std::round(2*z)));
@@ -1178,13 +1220,16 @@ struct Frontend {
     // The map is painted straight into the pixel canvas: one canvas pixel per
     // sample, so the minimap is as crisp as the world. It refreshes four times a
     // second into a small cached buffer to avoid rescanning the map every frame.
+    drawMinimapContents(px,py,mapW,mapH);
+    const int buttonY=py+mapH+8;bevel(px,buttonY,60,18,"#292d38");text(px+8,buttonY+12,"HOME","#d7d1c3");bevel(px+66,buttonY,26,18,"#292d38");text(px+75,buttonY+12,"-","#d7d1c3");bevel(px+96,buttonY,26,18,"#292d38");text(px+103,buttonY+12,"+","#d7d1c3");
+  }
+  void drawMinimapContents(int px,int py,int mapW,int mapH){
     drawMinimapTerrain(px,py,mapW,mapH);
     for(const auto&n:game.nodes())if(n.amount>0&&(n.kind==NodeKind::Stone||n.kind==NodeKind::Gold)&&game.tile(static_cast<int>(n.x/TileSize),static_cast<int>(n.y/TileSize)).seen){const int x=px+static_cast<int>(n.x/(game.width()*TileSize)*mapW),y=py+static_cast<int>(n.y/(game.height()*TileSize)*mapH);rect(x,y,2,2,n.kind==NodeKind::Gold?"#f1c953":"#c1c8c4");}
     for(const auto&b:game.buildings()){if(b.faction==Faction::Enemy&&!visible(b))continue;const int x=px+static_cast<int>(b.x/(game.width()*TileSize)*mapW),y=py+static_cast<int>(b.y/(game.height()*TileSize)*mapH),bw=std::max(3,b.width*mapW/game.width()),bh=std::max(3,b.height*mapH/game.height());rect(x-bw/2,y-bh/2,bw,bh,b.faction==Faction::Player?"#edd192":"#d67b70");}
     for(const auto&u:game.units()){if(u.faction==Faction::Enemy&&!game.tile(static_cast<int>(u.x/TileSize),static_cast<int>(u.y/TileSize)).visible)continue;const int x=px+static_cast<int>(u.x/(game.width()*TileSize)*mapW),y=py+static_cast<int>(u.y/(game.height()*TileSize)*mapH);rect(x,y,2,2,u.faction==Faction::Player?"#f2d16f":"#ff4655");}
     const double z=viewZoom();const int rawX=static_cast<int>(camX/(game.width()*TileSize)*mapW),rawY=static_cast<int>(camY/(game.height()*TileSize)*mapH),rawW=std::max(4,static_cast<int>(canvasW/z/(game.width()*TileSize)*mapW)),rawH=std::max(4,static_cast<int>(canvasH/z/(game.height()*TileSize)*mapH)),vx=std::max(0,rawX),vy=std::max(0,rawY),vr=std::min(mapW,rawX+rawW),vb=std::min(mapH,rawY+rawH);
     if(vr>vx&&vb>vy)frameRect(px+vx,py+vy,vr-vx,vb-vy,"#e0cf9a",1);
-    const int buttonY=py+mapH+8;bevel(px,buttonY,60,18,"#292d38");text(px+8,buttonY+12,"HOME","#d7d1c3");bevel(px+66,buttonY,26,18,"#292d38");text(px+75,buttonY+12,"-","#d7d1c3");bevel(px+96,buttonY,26,18,"#292d38");text(px+103,buttonY+12,"+","#d7d1c3");
   }
   void reactToOutcome(){
     if(game.won()&&!victoryShown){victoryShown=true;uiAudio().playVictory();finishing=true;}
@@ -1308,6 +1353,359 @@ struct Frontend {
     }
     return false;
   }
+  // The editor uses the same canvas, atlas, type and beveled trays as the game.
+  void editorFrame(SDL_Rect box) { arcFrame(box.x, box.y, box.w, box.h); }
+
+  void editorIcon(const Brush& brush, int x, int y) {
+    auto sprite = [&](const char* key) {
+      const auto art = artImages.find(key);
+      if (art == artImages.end()) return;
+      const auto& image = art->second;
+      const double scale = std::min(35.0 / image.width, 27.0 / image.height);
+      const int w = int(image.width * scale), h = int(image.height * scale);
+      drawArt(key, x - w / 2, y - h / 2, w, h);
+    };
+    if (const auto* terrain = std::get_if<Terrain>(&brush)) {
+      rect(x - 18, y - 12, 36, 24, "#3f6377", "#101a32");
+      if (*terrain == Terrain::Water) {
+        for (int i = 0; i < 4; ++i) rect(x - 13 + (i * 13) % 19, y - 8 + i * 5, 9, 2, "#6f9cac");
+      } else drawArt(groundFill(*terrain, 2, 0), x - 17, y - 11, 34, 22);
+      return;
+    }
+    if (const auto* tool = std::get_if<Tool>(&brush)) {
+      if (*tool == Tool::Stairs) {
+        for (int i = 0; i < 5; ++i) rect(x - 10, y - 11 + 5 * i, 20, 4, "#d4b98f", "#897e66");
+      } else if (*tool == Tool::Lower) {
+        rect(x - 16, y + 9, 32, 4, "#92c969");
+        line(x, y - 11, x, y + 5, "#e7c978", 3);
+        for (int d : {-1, 1}) line(x, y + 5, x + d * 7, y - 2, "#e7c978", 3);
+      } else {
+        const int w = *tool == Tool::Knoll ? 7 : *tool == Tool::Plateau ? 10 : 14;
+        rect(x - w * 2, y - 12, w * 4, 8, "#adc64c");
+        for (int row = 0; row < 5; ++row) for (int col = 0; col < 4; ++col) {
+          const auto key = "escarpment_" + std::to_string(row) + "_" + (col == 0 ? "0" : col == 3 ? "2" : "1");
+          drawArt(key, x + (col - 2) * w, y - 7 + 4 * row, w, 4);
+        }
+      }
+      return;
+    }
+    const auto& prop = std::get<PropKind>(brush);
+    if (const auto* deco = std::get_if<DecorationKind>(&prop)) sprite(decorationKey(*deco));
+    if (const auto* deposit = std::get_if<Deposit>(&prop)) {
+      if (*deposit == Deposit::Berries) iconFood(x, y, 2);
+      else if (*deposit == Deposit::Oak) sprite("oak_tree");
+      else if (*deposit == Deposit::Fir) sprite("fir_tree");
+      else {
+        sprite("stone_big");
+        if (*deposit == Deposit::Gold) iconCoin(x + 8, y + 5, 2);
+      }
+    }
+    if (const auto* u = std::get_if<UnitKind>(&prop)) {
+      Unit unit;
+      unit.kind = *u;
+      unit.faction = *u >= UnitKind::Raider ? Faction::Enemy : Faction::Player;
+      if (!drawUnitSprite(unit, x, y + 8, 1)) drawPixelUnit(unit, x, y + 10, 2);
+    }
+    if (const auto* b = std::get_if<BuildingKind>(&prop)) {
+      using B = BuildingKind;
+      switch (*b) {
+        case B::Cottage: sprite("cottage"); break;
+        case B::Barracks: case B::EnemyHut: sprite("barracks"); break;
+        case B::SunSanctum: sprite("sunsanctum"); break;
+        case B::StoneWall: sprite("wooden_wall"); break;
+        case B::LumberCamp: iconWood(x - 5, y + 4, 2); break;
+        case B::Quarry: iconStone(x, y, 3); break;
+        case B::Windmill: iconWheat(x, y + 6, 2); break;
+        case B::ArcheryRange: iconSwords(x, y, 2); break;
+        case B::Blacksmith: iconShield(x, y, 2); break;
+        default: {
+          const bool tower = *b == B::Watchtower || *b == B::EnemyTower;
+          const char* flag = *b >= B::Stronghold ? "#d96c73" : "#ffce62";
+          const int w = tower ? 6 : 13;
+          rect(x - w, y - 4, 2 * w, 16, "#a08d77", "#191b2b");
+          for (int i = -w; i < w; i += 6) rect(x + i, y - 7, 4, 5, "#baafa0", "#191b2b");
+          rect(x - 2, y + 4, 5, 8, "#191b2b");
+          rect(x, y - 13, 1, 10, "#191b2b");
+          rect(x + 1, y - 13, 8, 5, flag);
+        }
+      }
+    }
+  }
+
+  void editorButton(const EditorButton& button) {
+    auto [x, y, w, h] = button.box;
+    const bool hover = button.enabled && EditorUI::hit(button.box, uiMouseX(), uiMouseY());
+    const bool selected = button.active;
+    const bool swatch = button.action == EditorAction::Pick;
+    const char* edge = selected ? "#ffce60" : hover ? "#eac97c" : "#101a32";
+    const char* fill = selected ? "#eee7cc" : hover ? "#435c86" : "#1b2b4d";
+    rect(x, y, w, h, fill, edge);
+    if (selected || hover) frameRect(x + 1, y + 1, w - 2, h - 2, edge, 1);
+    if (swatch) {
+      editorIcon(editor->swatch(button.index).brush, x + w / 2, y + 17);
+      text(x + 5, y + 12, std::to_string(button.index + 1), selected ? "#886333" : "#aab8ca");
+    }
+    const char* ink = !button.enabled ? "#7586a2" : selected ? "#172544" : hover ? "#ffe095" : "#e2e6eb";
+    cText(x + (w - measureText(button.text)) / 2, swatch ? y + h - 6 : y + (h + 7) / 2,
+          button.text, argb(ink), !selected && button.enabled);
+  }
+
+  std::pair<int, int> editorTile() const {
+    const double z = viewZoom();
+    return {int(std::floor((std::round(camX * z) + uiMouseX()) / (TileSize * z))),
+            int(std::floor((std::round(camY * z) + uiMouseY()) / (TileSize * z)))};
+  }
+
+  void drawBrush(const Brush& brush, const Target& target, int tx, int ty) {
+    const int r = editor->brushRadius();
+    const bool remove = brush == Brush{Tool::Erase} || brush == Brush{Tool::Lower};
+    const TileRect a = r ? TileRect{tx - r, ty - r, 2 * r + 1, 2 * r + 1} : target.area;
+    const int x = worldX(a.x * TileSize), y = worldY(a.y * TileSize);
+    const int w = worldX((a.x + a.w) * TileSize) - x, h = worldY((a.y + a.h) * TileSize) - y;
+    const bool good = target.valid() && !remove;
+    if (r) {
+      for (int j = ty - r; j <= ty + r; ++j) for (int i = tx - r; i <= tx + r; ++i) {
+        const bool valid = editor->document.level().preview(brush, i, j).valid();
+        const int sx = worldX(i * TileSize), sy = worldY(j * TileSize);
+        cBlend(sx, sy, worldX((i + 1) * TileSize) - sx, worldY((j + 1) * TileSize) - sy,
+               valid ? 0xffffed91 : 0xffff5266, 82);
+      }
+    } else cBlend(x, y, w, h, good ? 0xffffed91 : 0xffff5266, 78);
+    if (target.stairX >= 0) {
+      const int sx = worldX(target.stairX * TileSize), sy = worldY((a.y + a.h - Hill::Face) * TileSize);
+      cBlend(sx, sy, worldX((target.stairX + 1) * TileSize) - sx, y + h - sy, 0xff63462d, 120);
+    }
+    if (good && std::holds_alternative<PropKind>(brush) && w >= 24) editorIcon(brush, x + w / 2, y + h / 2);
+    frameRect(x, y, w, h, good ? "#ffed9d" : "#ff9392", 2);
+  }
+
+  void drawEditorDialog() {
+    cBlend(0, 0, canvasW, canvasH, 0xff091124, 156);
+    editorFrame(EditorUI::Modal);
+    const auto& title = editor->title;
+    cText(480 - measureText(title), 165, title, 0xffffda85, true, 2);
+    if (editor->dialog == EditorUI::Dialog::Guide) {
+      int y = 194;
+      for (const char* line : {"WASD / arrows / middle drag    Pan", "Wheel   Zoom     H   Center     G   Grid",
+           "Left click or drag   Apply the selected tool", "Right click / E   Erase in the current layer",
+           "Tab   Next group    1-7   Select    [ ]   Size", "Hills   Place, move stairs or lower a hill",
+           "Ctrl Z / Y   Undo / redo    Ctrl S   Save", "Ctrl N / O   New / open    Ctrl Shift S   Save as",
+           "Playtest needs a Keep and an enemy building.", "Esc   Return from playtest or exit the editor"}) {
+        pixelText(324, y, line, "#eee7cc");
+        y += 18;
+      }
+    }
+    if (editor->dialog == EditorUI::Dialog::Confirm)
+      cText(480 - 72, 232, "This cannot be undone.", 0xffe4e8ec, true);
+  }
+
+  void drawEditor() {
+    const auto& ed = *editor;
+    if (ed.dialog != EditorUI::Dialog::None) {
+      drawEditorDialog();
+      for (const auto& b : ed.buttons()) editorButton(b);
+      return;
+    }
+    const bool world = !dragging && !minimapDragging && ed.overWorld(uiMouseX(), uiMouseY());
+    const auto [tx, ty] = editorTile();
+    const auto brush = ed.brush(ed.strokeButton == Button3);
+    const auto target = ed.document.level().preview(brush, tx, ty);
+    if (world && terrainAt(tx, ty) != Terrain::Void) drawBrush(brush, target, tx, ty);
+    editorFrame(EditorUI::Title);
+    iconSun(26, 24, 2);
+    pixelText(47, 20, "Level editor", "#ffda85");
+    const std::string label = ed.slot ? "Level " + std::to_string(ed.slot) : "Untitled";
+    text(47, 33, label + (ed.document.dirty() ? "*" : "") + " / " + std::to_string(game.width()) + " tiles", "#d3deec");
+    editorFrame(EditorUI::Toolbar);
+    editorFrame(EditorUI::Dock);
+    editorFrame(EditorUI::MapFrame);
+    const auto map = EditorUI::Map;
+    drawMinimapContents(map.x, map.y, map.w, map.h);
+    for (const auto& b : ed.buttons()) editorButton(b);
+
+    rect(581, 479, 1, 46, "#7389a9");
+    std::string tool = ed.erasing || ed.strokeButton == Button3 ? "Eraser" : ed.selected().label;
+    if (const auto* prop = std::get_if<PropKind>(&brush)) {
+      if (const auto* b = std::get_if<BuildingKind>(prop)) tool = name(*b);
+      if (const auto* u = std::get_if<UnitKind>(prop)) tool = name(*u);
+    }
+    pixelText(594, 487, tool, "#ffda85");
+    if (world) text(747, 487, "X" + std::to_string(tx) + " Y" + std::to_string(ty), "#b5cbe7");
+    if (ed.tab == 0) {
+      text(594, 506, "Brush size", "#e1e6eb");
+      const std::string size = std::to_string(2 * ed.radius + 1);
+      text(702, 506, size + "x" + size, "#e1e6eb");
+    } else {
+      std::string hint = "Left: place    Right: remove";
+      if (ed.tab == 1) hint = "Left: sculpt    Right: lower";
+      if (brush == Brush{Tool::Stairs}) hint = "Click a new column on the hill";
+      if (brush == Brush{Tool::Lower}) hint = "Click a hill to restore its ground";
+      if (brush == Brush{Tool::Erase}) hint = "Drag across props to remove them";
+      text(594, 506, hint, "#e1e6eb");
+    }
+    const std::string help = ed.tab == 0 ? "Drag to paint    Right: grass" : "Tab: group    1-7: tool";
+    const bool error = world && !target.valid() && !ed.document.painting();
+    text(594, 523, !ed.message.empty() ? ed.message : error ? target.error : help,
+         !ed.message.empty() ? "#ffda85" : error ? "#ffafa4" : "#b5cbe7");
+  }
+
+  void syncEditor() {
+    if (!editor->refresh) return;
+    game.startLevel(editor->document.level(), LevelMode::Edit);
+    minimapSignature = 0;
+    editor->refresh = false;
+  }
+
+  void editorCenter(double x = .5, double y = .5) {
+    camVX = camVY = 0;
+    camX = x * game.width() * TileSize - canvasW / (2 * viewZoom());
+    camY = y * game.height() * TileSize - canvasH / (2 * viewZoom());
+    clampCamera();
+  }
+
+  void launchChoice() {
+    if (menu.choice == MainMenu::Choice::Editor) {
+      editor.emplace(std::filesystem::path(savePath).parent_path() / "levels");
+      syncEditor();
+      editorCenter();
+    } else {
+      if (game.authored()) {
+        game.restart();
+        if (!game.load(savePath)) game.restart();
+      }
+      centerOnKeep();
+    }
+  }
+
+  void clearInput() {
+    camVX = camVY = 0;
+    panUp = panDown = panLeft = panRight = dragging = minimapDragging = selectDragging = false;
+    placing = flareMode = attackMode = moveMode = rallyMode = techMenu = helpMenu = false;
+    hasLastUnitClick = victoryShown = defeatShown = finishing = false;
+  }
+
+  void endPlaytest() {
+    clearInput();
+    editor->testing = false;
+    editor->refresh = true;
+    syncEditor();
+    camX = editor->savedX;
+    camY = editor->savedY;
+    zoom = editor->savedZoom;
+    dockTab = 0;
+  }
+
+  void editorResult(EditorUI::Result result) {
+    using Result = EditorUI::Result;
+    if (result != Result::Stay || editor->dialog != EditorUI::Dialog::None) clearInput();
+    switch (result) {
+      case Result::Stay: break;
+      case Result::Center: syncEditor(); zoom = 1; editorCenter(); break;
+      case Result::Menu: editor.reset(); menu = {}; zoom = 1; break;
+      case Result::Quit: exitRequested = true; break;
+      case Result::Play:
+        editor->savedX = camX;
+        editor->savedY = camY;
+        editor->savedZoom = zoom;
+        editor->testing = true;
+        game.startLevel(editor->document.level(), LevelMode::Play);
+        zoom = 1;
+        centerOnKeep();
+        break;
+    }
+  }
+
+  void paintEditor() {
+    if (!editor->document.painting()) return;
+    if (!editor->overWorld(uiMouseX(), uiMouseY())) {
+      editor->document.interrupt();
+      return;
+    }
+    const auto [x, y] = editorTile();
+    editor->refresh |= editor->document.paint(x, y);
+  }
+
+  void editorInput(RRUiEvent& event) {
+    auto& ed = *editor;
+    if (event.type == KeyRelease) { keyUp(event.xkey); return; }
+    if (event.type == KeyPress) {
+      const auto k = event.xkey.keycode;
+      if (ed.dialog == EditorUI::Dialog::None && !(event.xkey.state & ControlMask)) {
+        if (k == RRKey_w || k == RRKey_Up) panUp = true;
+        else if (k == RRKey_s || k == RRKey_Down) panDown = true;
+        else if (k == RRKey_a || k == RRKey_Left) panLeft = true;
+        else if (k == RRKey_d || k == RRKey_Right) panRight = true;
+        else if (k == RRKey_h) editorCenter();
+        else if (k == RRKey_minus) zoomStep(-1);
+        else if (k == RRKey_plus || k == RRKey_equal) zoomStep(1);
+      }
+      editorResult(ed.key(event.xkey));
+      return;
+    }
+    if (event.type == MotionNotify) {
+      mouseX = event.xmotion.x;
+      mouseY = event.xmotion.y;
+      if (dragging) {
+        camX -= (mouseX - lastX) / (viewZoom() * blitScale());
+        camY -= (mouseY - lastY) / (viewZoom() * blitScale());
+        lastX = mouseX;
+        lastY = mouseY;
+        clampCamera();
+      } else if (minimapDragging) panEditorMap();
+      else paintEditor();
+      return;
+    }
+    if (event.type != ButtonPress && event.type != ButtonRelease) return;
+    mouseX = event.xbutton.x;
+    mouseY = event.xbutton.y;
+    const int x = uiMouseX(), y = uiMouseY();
+    const auto button = event.xbutton.button;
+    if (event.type == ButtonRelease) {
+      if (button == ed.strokeButton) {
+        paintEditor();
+        ed.finishStroke();
+      }
+      if (button == Button1) minimapDragging = false;
+      if (button == Button1 || button == Button2) dragging = false;
+      return;
+    }
+    if (dragging || minimapDragging || ed.strokeButton) return;
+    if (button == Button1) {
+      for (const auto& b : ed.buttons()) {
+        if (!EditorUI::hit(b.box, x, y)) continue;
+        if (b.enabled) {
+          uiAudio().playClick();
+          editorResult(ed.act(b.action, b.index));
+        }
+        return;
+      }
+      if (ed.dialog == EditorUI::Dialog::None && EditorUI::hit(EditorUI::Map, x, y)) {
+        minimapDragging = true;
+        panEditorMap();
+        return;
+      }
+    }
+    if (!ed.overWorld(x, y)) return;
+    if (button == Button4 || button == Button5) {
+      zoomAt(mouseX, mouseY, button == Button4 ? 1.15 : 1 / 1.15);
+    } else if (button == Button2 || (button == Button1 && (event.xbutton.state & Mod1Mask))) {
+      camVX = camVY = 0;
+      dragging = true;
+      lastX = mouseX;
+      lastY = mouseY;
+    } else if (button == Button1 || button == Button3) {
+      ed.message.clear();
+      ed.strokeButton = button;
+      ed.document.begin(ed.brush(button == Button3), ed.brushRadius());
+      paintEditor();
+    }
+  }
+
+  void panEditorMap() {
+    const auto map = EditorUI::Map;
+    editorCenter((uiMouseX() - map.x) / double(map.w), (uiMouseY() - map.y) / double(map.h));
+  }
+
   void menuInput(const RRUiEvent& event) {
     if (event.type == MotionNotify) {
       mouseX = event.xmotion.x;
@@ -1319,8 +1717,8 @@ struct Frontend {
     } else if (event.type == KeyPress) {
       menu.keyDown(event.xkey.keycode);
     }
-    if (!menu.active) {
-      centerOnKeep();
+    if (!menu.active()) {
+      launchChoice();
       uiAudio().playClick();
     }
   }
@@ -1344,26 +1742,31 @@ struct Frontend {
       cText(91, 209, "Radiant Realms", 0xffffdf86, true, 4);
     const auto& start = MainMenu::Start;
     const auto& editor = MainMenu::Editor;
-    const bool hover = MainMenu::overStart(uiMouseX(), uiMouseY());
-    const int lift = hover ? (menu.pressed ? -2 : 2) : 0;
+    const auto hover = MainMenu::hit(uiMouseX(), uiMouseY());
+    const int lift = hover == MainMenu::Choice::Start ? (menu.pressed == hover ? -2 : 2) : 0;
     if (!drawArt("menu_start", start.x, start.y - lift, start.w, start.h)) {
       cFill(start.x, start.y - lift, start.w, start.h, 0xffffcd48);
       cText(start.x + 54, start.y + 34 - lift, "Start Test Level", 0xff431e18, false, 2);
     }
-    if (!drawArt("menu_editor", editor.x, editor.y, editor.w, editor.h)) {
-      cFill(editor.x, editor.y, editor.w, editor.h, 0xff34405c);
-      cText(editor.x + 74, editor.y + 34, "Level Editor", 0xffb1beda, false, 2);
+    const int liftEditor = hover == MainMenu::Choice::Editor ? (menu.pressed == hover ? -2 : 2) : 0;
+    if (!drawArt("menu_editor", editor.x, editor.y - liftEditor, editor.w, editor.h)) {
+      cFill(editor.x, editor.y - liftEditor, editor.w, editor.h, 0xff34405c);
+      cText(editor.x + 74, editor.y + 34 - liftEditor, "Level Editor", 0xffffda85, false, 2);
     }
     presentPixelCanvas();
   }
 
   // Per-stage render timing, reported by RR_BENCH when a capture run exits.
   long long stageNs[3]{}; long long benchFrames{};
-  void render(){reactToOutcome();
+  void render(){if(!editing())reactToOutcome();
     const auto worldStart=std::chrono::steady_clock::now();
     drawWorld();
     const auto hudStart=std::chrono::steady_clock::now();
-    drawHud();
+    if (editing()) drawEditor();
+    else {
+      drawHud();
+      if (editor) editorButton({EditorUI::Back, EditorAction::Menu, "Back to editor [Esc]"});
+    }
     const auto presentStart=std::chrono::steady_clock::now();
     presentPixelCanvas();
     const auto end=std::chrono::steady_clock::now();
@@ -1385,7 +1788,14 @@ struct Frontend {
     if(techMenu){if(k>=RRKey_1&&k<=RRKey_9)useTech(static_cast<int>(k-RRKey_1));else if(k==RRKey_Escape||k==RRKey_t)techMenu=false;return;}
 
     if(helpMenu){if(k==RRKey_Escape||k==RRKey_j||k==RRKey_question)helpMenu=false;return;}
-    if(game.won()||game.defeated()){if(k==RRKey_Return||k==RRKey_KP_Enter){game.restart();centerOnKeep();}return;}
+    if(game.won()||game.defeated()){
+      if(k==RRKey_Return||k==RRKey_KP_Enter){
+        if (editor) game.startLevel(editor->document.level(), LevelMode::Play);
+        else game.restart();
+        centerOnKeep();
+      }
+      return;
+    }
     if(k==RRKey_Escape){placing=flareMode=attackMode=moveMode=rallyMode=false;game.clearSelection();}
     else if(k==RRKey_space)game.togglePause();else if(k==RRKey_plus||k==RRKey_equal||k==RRKey_minus)game.toggleSpeed();else if(k==RRKey_y||k==RRKey_Y)game.callWaveEarly();else if(k==RRKey_h||k==RRKey_H)centerOnKeep();else if(k==RRKey_t||k==RRKey_T){techMenu=true;rallyMode=moveMode=attackMode=false;}else if(k==RRKey_j||k==RRKey_J||k==RRKey_question){helpMenu=true;rallyMode=moveMode=attackMode=false;}
     else if(k==RRKey_u||k==RRKey_U)game.upgradeKeep();else if(k==RRKey_f||k==RRKey_F)game.selectArmy();else if(k==RRKey_z||k==RRKey_Z){if(game.selectedCount()==0)game.selectArmy();moveMode=!moveMode;placing=flareMode=attackMode=rallyMode=false;}else if(k==RRKey_x||k==RRKey_X){if(game.selectedCount()==0)game.selectArmy();attackMode=!attackMode;placing=flareMode=moveMode=rallyMode=false;}
@@ -1420,13 +1830,22 @@ int runFrontend() {
   RRGC gc=rrCreateGC(display,window,0,nullptr);rrShowWindow(display,window);
   Frontend ui(display,screen,window,gc);gameAudio.open();bool running=true;
   auto previous=std::chrono::steady_clock::now(),lastSave=previous;
-  while(running){
+  while(running && !ui.exitRequested){
     const auto frameStart=std::chrono::steady_clock::now();
     while(rrPollEvents(display)){
       RRUiEvent e;rrNextEvent(display,&e);
-      if(e.type==ClientMessage&&static_cast<RRAtom>(e.xclient.data.l[0])==wmDelete)running=false;
+      if(e.type==ClientMessage&&static_cast<RRAtom>(e.xclient.data.l[0])==wmDelete){
+        if (ui.editor && ui.editor->document.dirty()) {
+          if (ui.editor->testing) ui.endPlaytest();
+          ui.editorResult(ui.editor->act(EditorAction::Quit));
+        } else running=false;
+      }
       else if(e.type==ConfigureNotify){if(e.xconfigure.width!=ViewW||e.xconfigure.height!=ViewH)ui.resizeView(e.xconfigure.width,e.xconfigure.height);}
-      else if(ui.menu.active)ui.menuInput(e);
+      else if(ui.menu.active())ui.menuInput(e);
+      else if(ui.editing())ui.editorInput(e);
+      else if(ui.editor && ((e.type==KeyPress && e.xkey.keycode==RRKey_Escape) ||
+              (e.type==ButtonPress && e.xbutton.button==Button1 &&
+               EditorUI::hit(EditorUI::Back,ui.canvasX(e.xbutton.x),ui.canvasY(e.xbutton.y)))))ui.endPlaytest();
       else if(e.type==KeyPress)ui.keyDown(e.xkey);
       else if(e.type==KeyRelease){RRUiEvent next{};if(rrPollEvents(display)&&rrPeekEvent(display,&next)&&next.type==KeyPress&&next.xkey.keycode==e.xkey.keycode&&next.xkey.time==e.xkey.time){rrNextEvent(display,&next);continue;}ui.keyUp(e.xkey);}
       else if(e.type==ButtonPress){
@@ -1462,7 +1881,7 @@ int runFrontend() {
       }
     }
     const auto now=std::chrono::steady_clock::now();const double dt=std::chrono::duration<double>(now-previous).count();previous=now;
-    if (ui.menu.active) {
+    if (ui.menu.active()) {
       lastSave = now;
       ui.drawMainMenu();
     } else {
@@ -1472,7 +1891,7 @@ int runFrontend() {
       // is eased, which is what makes the view feel smooth.
       ui.panDirX=static_cast<double>(static_cast<int>(ui.panRight)-static_cast<int>(ui.panLeft));
       ui.panDirY=static_cast<double>(static_cast<int>(ui.panDown)-static_cast<int>(ui.panUp));
-      ui.edgePan();
+      if (!ui.editing()) ui.edgePan();
       if(ui.panDirX!=0&&ui.panDirY!=0){ui.panDirX*=0.70710678;ui.panDirY*=0.70710678;}
       const double panSpeed=560.0/ui.zoom;
       const double targetVX=ui.panDirX*panSpeed,targetVY=ui.panDirY*panSpeed;
@@ -1482,9 +1901,12 @@ int runFrontend() {
       ui.camX+=ui.camVX*std::min(dt,.05);
       ui.camY+=ui.camVY*std::min(dt,.05);
       ui.clampCamera();
-      ui.game.update(std::min(dt,.05));
+      if (ui.editing()) {
+        ui.paintEditor();
+        ui.syncEditor();
+      } else ui.game.update(std::min(dt,.05));
       gameAudio.serviceStream();
-      if(std::chrono::duration<double>(now-lastSave).count()>8){ui.game.save(ui.savePath);lastSave=now;}
+      if(!ui.editor && std::chrono::duration<double>(now-lastSave).count()>8){ui.game.save(ui.savePath);lastSave=now;}
       ui.render();
     }
 #ifdef RR_HAS_SDL
@@ -1495,9 +1917,17 @@ int runFrontend() {
         if (std::sscanf(click, "%d,%d", &cx, &cy) == 2) {
           ui.mouseX = static_cast<int>(cx * ui.blitScale() + ui.viewportOffsetX());
           ui.mouseY = static_cast<int>(cy * ui.blitScale() + ui.viewportOffsetY());
-          if (ui.menu.active) {
+          if (ui.menu.active()) {
             ui.menu.button(ButtonPress, Button1, cx, cy);
             ui.menu.button(ButtonRelease, Button1, cx, cy);
+            if (!ui.menu.active()) ui.launchChoice();
+          } else if (ui.editing()) {
+            for (int type : {ButtonPress, ButtonRelease}) {
+              RRUiEvent ev{};
+              ev.type = type;
+              ev.xbutton = {type, Button1, 0, ui.mouseX, ui.mouseY};
+              if (ui.editing()) ui.editorInput(ev);
+            }
           } else ui.click(cx, cy, 0);
         }
       }
@@ -1505,10 +1935,13 @@ int runFrontend() {
         RRKeyEvent ev{};
         ev.type = KeyPress;
         ev.keycode = static_cast<unsigned>(std::toupper(static_cast<unsigned char>(key[0])));
-        if (ui.menu.active) ui.menu.keyDown(ev.keycode);
+        if (ui.menu.active()) {
+          ui.menu.keyDown(ev.keycode);
+          if (!ui.menu.active()) ui.launchChoice();
+        } else if (ui.editing()) ui.editorResult(ui.editor->key(ev));
         else ui.keyDown(ev);
       }
-      if (const char* advance = std::getenv("RR_SCREENSHOT_ADVANCE"); advance && !ui.menu.active) {
+      if (const char* advance = std::getenv("RR_SCREENSHOT_ADVANCE"); advance && !ui.menu.active() && !ui.editing()) {
         const double seconds = std::atof(advance);
         for (double t = 0; t < seconds; t += 1.0/20.0) ui.game.update(1.0/20.0);
         ui.centerOnKeep();
@@ -1525,7 +1958,7 @@ int runFrontend() {
   }
   // Preserve first-run save creation, but never rewrite a campaign from the menu.
   std::error_code error;
-  if (!ui.menu.active || (!std::getenv("RR_SCREENSHOT") && !std::filesystem::exists(ui.savePath, error) && !error))
+  if (!ui.game.authored() && (!ui.menu.active() || (!std::getenv("RR_SCREENSHOT") && !std::filesystem::exists(ui.savePath, error) && !error)))
     ui.game.save(ui.savePath);
   gameAudio.close();ui.shutdownGraphics();rrFreeGC(display,gc);rrDestroyWindow(display,window);rrCloseDisplay(display);return 0;
 }
