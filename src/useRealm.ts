@@ -113,12 +113,14 @@ export function useRealm(options: Options) {
     let lastSave = lastTime;
 
     const resize = () => {
-      const bounds = game.getBoundingClientRect();
+      // The world is authored and rendered on the same fixed 960 × 540 pixel
+      // canvas on every display. CSS scales this backing image with nearest-
+      // neighbour sampling so terrain and sprites never acquire fractional pixels.
       const x = engine.camX + game.width / (2 * engine.zoom);
       const y = engine.camY + game.height / (2 * engine.zoom);
-      game.width = Math.max(1, Math.round(bounds.width));
-      game.height = Math.max(1, Math.round(bounds.height));
-      baseZoom.current = game.width < 650 ? 0.61 : clamp(Math.max(game.width / 1440, game.height / 800), 0.70, 1.18);
+      game.width = 960;
+      game.height = 540;
+      baseZoom.current = 1;
       engine.zoom = baseZoom.current * Math.pow(1.23, zoomStep.current);
       if (ready.current) {
         engine.camX = x - game.width / (2 * engine.zoom);
