@@ -1,0 +1,33 @@
+#!/usr/bin/env bash
+# Render one frame of the native game without a display and write it to PNG.
+#
+#   app/tools/screenshot.sh out.png [frames] [zoom] [advance-seconds] [click]
+#
+#   frames           how many frames to simulate before the capture (default 3)
+#   zoom             1..6, integer world magnification (default 1)
+#   advance-seconds  fast-forward the simulation, e.g. 400 to reach winter
+#   click            synthetic left click in HUD coordinates, e.g. "280,606"
+#
+# The game is built once if needed; SDL's dummy video driver keeps this headless
+# so it also works on CI boxes without X11 or Wayland.
+set -euo pipefail
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"   # app/
+out="${1:-/tmp/radiant-realms.png}"
+frames="${2:-3}"
+zoom="${3:-1}"
+advance="${4:-0}"
+click="${5:-}"
+
+if [ ! -x "$here/build/radiant-realms" ]; then
+  cmake -S "$here" -B "$here/build" -DCMAKE_BUILD_TYPE=Release >/dev/null
+  cmake --build "$here/build" -j "$(nproc 2>/dev/null || echo 2)" >/dev/null
+fi
+
+env SDL_VIDEODRIVER=dummy \
+    RR_SCREENSHOT="$out" \
+    RR_SCREENSHOT_FRAMES="$frames" \
+    RR_SCREENSHOT_ZOOM="$zoom" \
+    RR_SCREENSHOT_ADVANCE="$advance" \
+    ${click:+RR_SCREENSHOT_CLICK="$click"} \
+    "$here/build/radiant-realms"
+echo "wrote $out"
