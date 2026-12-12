@@ -49,11 +49,16 @@ inline void* rrDefaultVisual(RRDisplay*,int){return nullptr;} inline int rrDefau
 inline RRWindow rrCreateWindow(RRDisplay*d,RRWindow,int,int,unsigned w,unsigned h,unsigned long,unsigned long,unsigned long){
   d->window=SDL_CreateWindow("Radiant Realms - Frontier Campaign",static_cast<int>(w),static_cast<int>(h),SDL_WINDOW_RESIZABLE|SDL_WINDOW_HIGH_PIXEL_DENSITY);
   if(!d->window)return nullptr;
-  // Prefer a hardware renderer: the game draws a large sprite/tile world each frame.
-  // SDL3's GPU renderer is offered first, then the default accelerated pick, and
-  // finally the CPU rasterizer so headless/dummy drivers still run.
-  d->renderer=SDL_CreateRenderer(d->window,SDL_GPU_RENDERER);
-  if(!d->renderer)d->renderer=SDL_CreateRenderer(d->window,nullptr);
+  // The frame is uploaded as a single nearest-neighbour canvas texture. Prefer
+  // SDL3's GPU renderer explicitly so upload, scaling and presentation stay on
+  // the GPU; retain SDL_Render's default driver for software/headless sessions.
+  d->renderer=SDL_CreateGPURenderer(nullptr,d->window);
+  if(d->renderer)SDL_Log("Radiant Realms renderer: SDL_GPU");
+  else {
+    SDL_Log("SDL_GPU renderer unavailable (%s); trying SDL_Render fallback",SDL_GetError());
+    d->renderer=SDL_CreateRenderer(d->window,nullptr);
+    if(d->renderer)SDL_Log("Radiant Realms renderer: %s",SDL_GetRendererName(d->renderer));
+  }
   if(d->renderer&&!SDL_SetRenderVSync(d->renderer,1)){SDL_SetRenderVSync(d->renderer,0);}
   if(!d->renderer){SDL_DestroyWindow(d->window);d->window=nullptr;return nullptr;}
   SDL_GetWindowSize(d->window,&d->width,&d->height);
