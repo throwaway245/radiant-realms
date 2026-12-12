@@ -173,6 +173,29 @@ void Engine::generateWorld(){
   for(const auto&r:roads)for(int y=std::max(2,r[1]);y<std::min(height_-2,r[1]+r[3]);++y)for(int x=std::max(2,r[0]);x<std::min(width_-2,r[0]+r[2]);++x)
     if(tiles_[static_cast<size_t>(y*width_+x)].terrain!=Terrain::Water)tiles_[static_cast<size_t>(y*width_+x)].terrain=Terrain::Dirt;
   for(int y=std::max(2,cy-3);y<std::min(height_-2,cy+4);++y)for(int x=std::max(2,cx-3);x<std::min(width_-2,cx+4);++x)tiles_[static_cast<size_t>(y*width_+x)].terrain=Terrain::Cobble;
+  // The atlas' escarpment is a summit followed by four continuous rock rows.
+  // Reserve one walkable stair column through the face, with the summit and
+  // approach on the same column; all other face cells remain impassable.
+  auto hill=[&](int dx,int dy,int w,int crownHeight,int stair){
+    const int left=cx+dx,top=cy+dy,foot=top+crownHeight+4;
+    if(left<3||top<3||left+w>=width_-3||foot>=height_-3)return;
+    for(int y=top;y<foot;++y)for(int x=left;x<left+w;++x){
+      const auto ground=tile(x,y).terrain;
+      if(ground!=Terrain::Grass&&ground!=Terrain::Meadow)return;
+    }
+    for(int y=top;y<foot;++y)for(int x=left;x<left+w;++x)
+      tiles_[static_cast<size_t>(y*width_+x)].terrain=
+        y<top+crownHeight?Terrain::Hill:(x==left+stair?Terrain::Ramp:Terrain::Cliff);
+  };
+  if(defaultWorld_){
+    hill(-35,-15,8,6,4);
+    hill(20,-15,8,6,4);
+    hill(-30,5,8,6,4);
+    hill(25,5,8,6,4);
+    hill(-12,-43,9,5,4);
+  }else if(width_>=40&&height_>=35){
+    hill(-15,-11,8,6,4);
+  }
   // The Arc Lands atlas supplies every ground texture. This fixed grove plan
   // places its bundled oak and fir PNGs in broad woodland belts around town.
   const int groves[][2]={{-49,-39},{-34,-45},{-12,-44},{18,-46},{42,-42},{52,-20},
@@ -182,7 +205,7 @@ void Engine::generateWorld(){
     const int x=cx+groves[g][0]+treeOffsets[i][0],y=cy+groves[g][1]+treeOffsets[i][1];
     if(x<3||y<3||x>=width_-3||y>=height_-3)continue;
     const Terrain ground=tiles_[static_cast<size_t>(y*width_+x)].terrain;
-    if(ground==Terrain::Water||ground==Terrain::Dirt||ground==Terrain::Cobble)continue;
+    if(ground==Terrain::Water||ground==Terrain::Dirt||ground==Terrain::Cobble||ground==Terrain::Cliff||ground==Terrain::Ramp)continue;
     nodes_.push_back({nextId_++,NodeKind::Tree,(x+.5)*TileSize,(y+.5)*TileSize,180,(g+i)%3==0});
   }
   const int fields[][2]={{cx-27,cy-30},{cx+26,cy-31},{cx-28,cy+30},{cx+28,cy+31}};
