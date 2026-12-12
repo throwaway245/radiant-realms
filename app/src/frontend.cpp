@@ -604,8 +604,9 @@ struct Frontend {
   // ---------------------------------------------------------------------
   enum class SceneKind : unsigned char {Node, Building, Unit};
   struct SceneItem{double sortY;const void* item;SceneKind kind;};
+  std::vector<SceneItem> sceneItems;
   void drawSortedScene(double z){
-    std::vector<SceneItem> items;items.reserve(game.nodes().size()+game.buildings().size()+game.units().size());
+    auto&items=sceneItems;items.clear();const auto required=game.nodes().size()+game.buildings().size()+game.units().size();if(items.capacity()<required)items.reserve(required);
     const double top=camY-200,bottom=camY+canvasH/z+200;
     for(const auto&n:game.nodes()){
       if(n.amount<=0||n.y<top||n.y>bottom||!game.tile(static_cast<int>(n.x/TileSize),static_cast<int>(n.y/TileSize)).seen)continue;
