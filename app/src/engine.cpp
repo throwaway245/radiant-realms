@@ -85,6 +85,8 @@ Engine::Engine(int width,int height,std::uint32_t seed)
 }
 
 void Engine::restart(){
+  // An authored realm replays its level instead of generating a world.
+  if(authored_){const std::shared_ptr<const Level> level=authored_;authored_.reset();loadLevel(*level);return;}
   weatherSeed_=seed_^0xa53c9e17u;if(weatherSeed_==0)weatherSeed_=1;
   resources_={240,150,220,110};nextId_=1;keepId_=-1;selectedBuildingId_=-1;selectedNodeIndex_=-1;keepTier_=1;
   elapsed_=0;seasonTimer_=180;weatherTimer_=55;raidTimer_=105;fogTimer_=0;passiveTimer_=0;wave_=0;kills_=0;
@@ -92,7 +94,7 @@ void Engine::restart(){
   weather_=Weather::Clear;speed_=1;winter_=paused_=defeated_=won_=false;techs_.clear();relics_.clear();
   relicChoices_.clear();relicChoicePending_=false;workerRoles_.fill(0);banner_.clear();bannerTimer_=0;
   buildings_.clear();units_.clear();nodes_.clear();projectiles_.clear();particles_.clear();floatingTexts_.clear();
-  groundEffects_.clear();effectSequence_=0;navTerrain_.clear();navTerrainDirty_=true;
+  groundEffects_.clear();effectSequence_=0;navTerrain_.clear();navTerrainDirty_=true;props_.clear();
   homeX_=width_*TileSize/2.0;homeY_=height_*TileSize/2.0;
   generateWorld();
   const double cx=homeX_,cy=homeY_,t=TileSize;

@@ -18,6 +18,8 @@
 #include "radiant/sdl_compat.hpp"
 #include "radiant/gpu_canvas.hpp"
 #include "radiant/main_menu.hpp"
+#include "level_editor_ui.hpp"
+constexpr RRKeySym RRKey_F9=SDLK_F9;  // leaves a level playtest
 #include <SDL3_image/SDL_image.h>
 #include <memory>
 #endif
@@ -94,7 +96,9 @@ struct Frontend {
   struct ArtImage{std::vector<std::uint32_t> pixels;int width{},height{};};
   std::unordered_map<std::string,ArtImage> artImages;
   std::unique_ptr<GpuCanvas> gpuCanvas;
-  MainMenu menu;
+    MainMenu menu;
+  LevelEditorUi<Frontend> editor{*this};
+  bool editing{false}, playtest{false};
 #endif
   RRDisplay* display{}; RRWindow window{}; RRGC gc{}; int screen{}; Engine game;
   // The whole game window - HUD included - is rendered into this low-resolution
@@ -183,9 +187,9 @@ struct Frontend {
     for(int r=0;r<9;++r)loadArt("arclands/Icons/resources.png",("res_"+std::to_string(r)).c_str(),false,r*16,0,16,16);
     loadArt("menu/valley.png", "menu_valley", false);
     loadArt("menu/radiant_realms.png", "menu_title", false);
-    loadArt("menu/start_test_level.png", "menu_start", false);
-    loadArt("menu/level_editor.png", "menu_editor", false);
-    createPixelCanvas();
+    loadArt("menu/start_test_level.png", "menu_start", false);    loadArt("menu/level_editor.png","menu_editor",false);
+    editor.prepareArt();
+createPixelCanvas();
 #endif
     if(!game.load(savePath))game.restart();
     if (std::getenv("RR_SCREENSHOT")) {
@@ -432,10 +436,11 @@ struct Frontend {
   void rect(int x,int y,int w,int h,const char*fill,const char*outline=nullptr){const int x0=tx(x),y0=ty(y);rectPx(x0,y0,std::max(1,tx(x+w)-x0),std::max(1,ty(y+h)-y0),fill,outline);}
   void rectPx(int x,int y,int w,int h,const char*fill,const char*outline=nullptr){const std::uint32_t f=argb(fill);const int ww=std::max(1,w),hh=std::max(1,h);cFill(x,y,ww,hh,f);if(outline){const std::uint32_t o=argb(outline);cFill(x,y,ww,1,o);cFill(x,y+hh-1,ww,1,o);cFill(x,y,1,hh,o);cFill(x+ww-1,y,1,hh,o);}}
   void text(int x,int y,const std::string&s,const char*shade="#f2e5c5"){textPx(tx(x),ty(y),s,shade);}
-  void textPx(int x,int y,const std::string&s,const char*shade){cText(x,y,s,argb(shade),false,tw(1));}
-  void textShadowed(int x,int y,const std::string&s,const char*shade="#f2e5c5"){cText(x,y,s,argb(shade),true);}
-
-  // Scanline polygon fill (even-odd) plus an optional 1px outline, used by the
+  void textPx(int x,int y,const std::string&s,const char*shade){cText(x,y,s,argb(shade),false,tw(1));}  void textShadowed(int x,int y,const std::string&s,const char*shade="#f2e5c5"){cText(x,y,s,argb(shade),true);}
+  void editorClick(){uiAudio().playClick();}
+  void editorPlace(){uiAudio().playBuildPlace();}
+  void editorBack(){editor.back();}
+// Scanline polygon fill (even-odd) plus an optional 1px outline, used by the
   // tree / rock / gem vector fallbacks.
   void line(int x1,int y1,int x2,int y2,const char*shade,int thickness=1){cLine(tx(x1),ty(y1),tx(x2),ty(y2),argb(shade),tw(thickness));}
   void polygon(RRPoint*points,int count,const char*fill,const char*outline){
@@ -586,7 +591,7 @@ struct Frontend {
   // back to front; the frontier props keep their own coarse strip buckets
   // because they are static set dressing.
   // ---------------------------------------------------------------------
-  enum class SceneKind : unsigned char {Node, Building, Unit};
+    enum class SceneKind : unsigned char {Node, Prop, Building, Unit};
   struct SceneItem{double sortY;const void* item;SceneKind kind;};
   std::vector<SceneItem> sceneItems;
   void drawSortedScene(double z){
@@ -604,16 +609,19 @@ struct Frontend {
     }
     for(const auto&u:game.units()){
       if(u.y<top||u.y>bottom)continue;
-      if(u.faction==Faction::Enemy&&!visible(u.x,u.y))continue;
-      items.push_back({u.y,&u,SceneKind::Unit});
+      if(u.faction==Faction::Enemy&&!visible(u.x,u.y))continue;      items.push_back({u.y,&u,SceneKind::Unit});
+    }
+    for(const auto&p:game.props()){
+      if(p.y<top||p.y>bottom)continue;
+      items.push_back({p.y+12,&p,SceneKind::Prop});
     }
     std::sort(items.begin(),items.end(),[](const SceneItem&a,const SceneItem&b){return a.sortY<b.sortY;});
     int propLayer=propLayerFor(camY-propBucketHeight());
     for(const auto&item:items){
       while(propLayer<512&&propBucketY(propLayer)<item.sortY){drawFrontierProps(propBucketY(propLayer),propBucketY(propLayer+1));++propLayer;}
-      switch(item.kind){
-        case SceneKind::Node:drawNode(*static_cast<const Node*>(item.item));break;
-        case SceneKind::Building:drawBuilding(*static_cast<const Building*>(item.item));break;
+      switch(item.kind){        case SceneKind::Node:drawNode(*static_cast<const Node*>(item.item));break;
+        case SceneKind::Prop:editor.drawProp(*static_cast<const Prop*>(item.item));break;
+case SceneKind::Building:drawBuilding(*static_cast<const Building*>(item.item));break;
         case SceneKind::Unit:drawUnit(*static_cast<const Unit*>(item.item));break;
       }
     }
@@ -776,7 +784,8 @@ struct Frontend {
 #endif
         drawTreeSprite(x,y,s,inSight,n.oak,static_cast<int>(n.x/TileSize),static_cast<int>(n.y/TileSize));
       }else if(n.kind==NodeKind::Stone||n.kind==NodeKind::Gold){if(!drawRockSprite(x,y,inSight)){const char*rock=inSight?"#85898a":"#4b5050";const char*light=inSight?"#b7b7ad":"#62645e";rect(x-10*s,y-8*s,20*s,8*s,rock,"#3b4142");rect(x-8*s,y-14*s,16*s,8*s,light,"#3b4142");rect(x-3*s,y-19*s,9*s,7*s,rock,"#3b4142");}if(n.kind==NodeKind::Gold){rect(x-6*s,y-11*s,3*s,2*s,inSight?"#efc56d":"#77603b");rect(x+3*s,y-15*s,3*s,2*s,inSight?"#c18a48":"#665137");rect(x+5*s,y-7*s,3*s,2*s,inSight?"#efc56d":"#77603b");if(inSight&&static_cast<int>(game.elapsed()*4+n.x/TileSize)%5==0){const int glitter=std::max(2,static_cast<int>(2*z));rect(x-static_cast<int>(3*z),y-static_cast<int>(18*z),glitter,glitter,"#fff1be");}}}else{circle(x-5*s,y-6*s,7*s,inSight?"#476951":"#303d35","#28352c");circle(x+5*s,y-7*s,7*s,inSight?"#7e9d56":"#46533c","#28352c");circle(x,y-9*s,7*s,inSight?"#60814e":"#3c4b39","#28352c");const char*berry=inSight?"#bc635c":"#6c4849";circle(x-5*s,y-6*s,2*s,berry,"#533947");circle(x+5*s,y-7*s,2*s,berry,"#533947");circle(x+2*s,y-10*s,2*s,berry,"#533947");}if(game.selectedNode()==&n){rrSetLineStyle(display,gc,std::max(1u,static_cast<unsigned>(std::round(3*z))),LineSolid,CapButt,JoinMiter);cEllipse(x-static_cast<int>(22*z)+int(static_cast<unsigned>(44*z))/2, y-static_cast<int>(13*z)+int(static_cast<unsigned>(26*z))/2, int(static_cast<unsigned>(44*z))/2, int(static_cast<unsigned>(26*z))/2,argb("#f5da78"),false,std::max(1,int(3*z)));rrSetLineStyle(display,gc,1,LineSolid,CapButt,JoinMiter);}}}
-  void drawFrontierProps(double layerMin=-1e30,double layerMax=1e30){
+    void drawFrontierProps(double layerMin=-1e30,double layerMax=1e30){
+    if(game.authored())return;  // authored realms place their own decoration
     const auto keep=std::find_if(game.buildings().begin(),game.buildings().end(),[&](const Building&b){return b.id==game.keepId();});if(keep==game.buildings().end())return;
     const double z=viewZoom();const int s=std::max(1,static_cast<int>(std::round(2*z)));
     auto point=[&](double dx,double dy){return std::pair<int,int>{worldX(keep->x+dx*TileSize),worldY(keep->y+dy*TileSize)};};auto inLayer=[&](double dy){const double worldY=keep->y+dy*TileSize;return worldY>=layerMin&&worldY<layerMax;};
@@ -1208,7 +1217,7 @@ struct Frontend {
     uiW=DesignW;uiH=DesignH;
     uiOffX=(canvasW-static_cast<int>(std::lround(uiW*u)))/2;uiOffY=(canvasH-static_cast<int>(std::lround(uiH*u)))/2;
     HEADER=HeaderH;FOOTER=FooterH;
-    uiMode=true;drawHudPanels();uiMode=false;
+        uiMode=true;if(editing)editor.drawPanels();else drawHudPanels();uiMode=false;
   }
   void drawHudPanels(){
     drawArcLandsHud();drawModeHint();drawPauseWinOverlays();
@@ -1318,9 +1327,8 @@ struct Frontend {
       menu.button(event.type, event.xbutton.button, uiMouseX(), uiMouseY());
     } else if (event.type == KeyPress) {
       menu.keyDown(event.xkey.keycode);
-    }
-    if (!menu.active) {
-      centerOnKeep();
+    }    if (!menu.active) {
+      if (menu.editor) editor.enter(); else centerOnKeep();
       uiAudio().playClick();
     }
   }
@@ -1350,7 +1358,9 @@ struct Frontend {
       cFill(start.x, start.y - lift, start.w, start.h, 0xffffcd48);
       cText(start.x + 54, start.y + 34 - lift, "Start Test Level", 0xff431e18, false, 2);
     }
-    if (!drawArt("menu_editor", editor.x, editor.y, editor.w, editor.h)) {
+        const bool editorHover = MainMenu::overEditor(uiMouseX(), uiMouseY());
+    const int editorLift = editorHover ? (menu.pressedEditor ? -2 : 2) : 0;
+    if (!drawArt(editorHover ? "menu_editor_hot" : "menu_editor", editor.x, editor.y - editorLift, editor.w, editor.h)) {
       cFill(editor.x, editor.y, editor.w, editor.h, 0xff34405c);
       cText(editor.x + 74, editor.y + 34, "Level Editor", 0xffb1beda, false, 2);
     }
@@ -1361,10 +1371,10 @@ struct Frontend {
   long long stageNs[3]{}; long long benchFrames{};
   void render(){reactToOutcome();
     const auto worldStart=std::chrono::steady_clock::now();
-    drawWorld();
+        drawWorld();if(editing)editor.drawOverlay();
     const auto hudStart=std::chrono::steady_clock::now();
-    drawHud();
-    const auto presentStart=std::chrono::steady_clock::now();
+    drawHud();if(playtest)editor.drawPlaytestBar();
+const auto presentStart=std::chrono::steady_clock::now();
     presentPixelCanvas();
     const auto end=std::chrono::steady_clock::now();
     stageNs[0]+=std::chrono::duration_cast<std::chrono::nanoseconds>(hudStart-worldStart).count();
@@ -1380,7 +1390,8 @@ struct Frontend {
   void keyDown(RRKeyEvent&e){const RRKeySym k=rrKeySymbol(&e,0);const bool shift=(e.state&ShiftMask)!=0;
     if(k==RRKey_Tab){dockTab=(dockTab+1)%3;return;}
     if((e.state&ControlMask)&&(k=='m'||k=='M')){setAudioMuted(!audioMuted());if(!audioMuted())uiAudio().playClick();return;}
-    if(k==RRKey_w||k==RRKey_Up)panUp=true;if(k==RRKey_s||k==RRKey_Down)panDown=true;if(k==RRKey_a||k==RRKey_Left)panLeft=true;if(k==RRKey_d||k==RRKey_Right)panRight=true;if(e.keycode&&e.type==KeyPress&&e.state&ControlMask)return;
+    if(!(editing&&editor.naming)){if(k==RRKey_w||k==RRKey_Up)panUp=true;if(k==RRKey_s||k==RRKey_Down)panDown=true;if(k==RRKey_a||k==RRKey_Left)panLeft=true;if(k==RRKey_d||k==RRKey_Right)panRight=true;}if(e.keycode&&e.type==KeyPress&&e.state&ControlMask)return;
+        if(editing){editor.key(e);return;}if(playtest&&k==RRKey_F9){editorBack();return;}
     if(game.relicChoicePending()){if(k>=RRKey_1&&k<=RRKey_3){int i=static_cast<int>(k-RRKey_1);if(i<static_cast<int>(game.relicChoices().size()))game.chooseRelic(game.relicChoices()[i]);}return;}
     if(techMenu){if(k>=RRKey_1&&k<=RRKey_9)useTech(static_cast<int>(k-RRKey_1));else if(k==RRKey_Escape||k==RRKey_t)techMenu=false;return;}
 
@@ -1428,15 +1439,16 @@ int runFrontend() {
       else if(e.type==ConfigureNotify){if(e.xconfigure.width!=ViewW||e.xconfigure.height!=ViewH)ui.resizeView(e.xconfigure.width,e.xconfigure.height);}
       else if(ui.menu.active)ui.menuInput(e);
       else if(e.type==KeyPress)ui.keyDown(e.xkey);
-      else if(e.type==KeyRelease){RRUiEvent next{};if(rrPollEvents(display)&&rrPeekEvent(display,&next)&&next.type==KeyPress&&next.xkey.keycode==e.xkey.keycode&&next.xkey.time==e.xkey.time){rrNextEvent(display,&next);continue;}ui.keyUp(e.xkey);}
-      else if(e.type==ButtonPress){
+      else if(e.type==KeyRelease){RRUiEvent next{};if(rrPollEvents(display)&&rrPeekEvent(display,&next)&&next.type==KeyPress&&next.xkey.keycode==e.xkey.keycode&&next.xkey.time==e.xkey.time){rrNextEvent(display,&next);continue;}ui.keyUp(e.xkey);}      else if(e.type==ButtonPress){
+        if(ui.editing){ui.editor.press(e.xbutton);continue;}
+        if(ui.playtest&&ui.editor.overBar(e.xbutton.x,e.xbutton.y)){ui.editorBack();continue;}
         if(e.xbutton.button==Button4)ui.zoomAt(e.xbutton.x,e.xbutton.y,1.15);
         else if(e.xbutton.button==Button5)ui.zoomAt(e.xbutton.x,e.xbutton.y,1/1.15);
         else if(e.xbutton.button==Button3){const bool onMap=ui.onMinimap(ui.uiMouseX(),ui.uiMouseY());const bool inWorld=ui.inWorldScreen(e.xbutton.x,e.xbutton.y);if(inWorld&&!onMap&&!ui.techMenu&&!ui.helpMenu&&!ui.game.relicChoicePending()&&!ui.placing&&!ui.flareMode){ui.worldAt(e.xbutton.x,e.xbutton.y);if(ui.rallyMode){if(ui.game.setRallyPoint(ui.game.selectedBuildingId(),ui.mouseWX,ui.mouseWY))ui.rallyMode=false;}else ui.game.command(ui.mouseWX,ui.mouseWY,ui.attackMode,ui.moveMode);ui.attackMode=ui.moveMode=false;}}
         else if(e.xbutton.button==Button2||(e.xbutton.button==Button1&&(e.xbutton.state&Mod1Mask))){ui.dragging=true;ui.lastX=e.xbutton.x;ui.lastY=e.xbutton.y;}
         else if(e.xbutton.button==Button1){ui.worldAt(e.xbutton.x,e.xbutton.y);ui.selectDragging=true;ui.selectStartX=e.xbutton.x;ui.selectStartY=e.xbutton.y;ui.selectStartWX=ui.mouseWX;ui.selectStartWY=ui.mouseWY;}
-      }
-      else if(e.type==ButtonRelease){
+      }      else if(e.type==ButtonRelease){
+        if(ui.editing){ui.editor.release(e.xbutton);continue;}
         if(e.xbutton.button==Button2)ui.dragging=false;
         if(e.xbutton.button==Button1&&ui.minimapDragging)ui.minimapDragging=false;
         if(e.xbutton.button==Button1){
@@ -1456,8 +1468,8 @@ int runFrontend() {
       }
       else if(e.type==MotionNotify){
         if(ui.mouseX!=e.xmotion.x||ui.mouseY!=e.xmotion.y){ui.mouseX=e.xmotion.x;ui.mouseY=e.xmotion.y;}
-        if(ui.dragging){const double z=ui.viewZoom()*ui.blitScale();ui.camX-=(e.xmotion.x-ui.lastX)/z;ui.camY-=(e.xmotion.y-ui.lastY)/z;ui.lastX=e.xmotion.x;ui.lastY=e.xmotion.y;ui.camVX=0;ui.camVY=0;}
-        ui.worldAt(e.xmotion.x,e.xmotion.y);
+        if(ui.dragging){const double z=ui.viewZoom()*ui.blitScale();ui.camX-=(e.xmotion.x-ui.lastX)/z;ui.camY-=(e.xmotion.y-ui.lastY)/z;ui.lastX=e.xmotion.x;ui.lastY=e.xmotion.y;ui.camVX=0;ui.camVY=0;}        ui.worldAt(e.xmotion.x,e.xmotion.y);
+        if(ui.editing)ui.editor.motion(e.xmotion);
         if(ui.minimapDragging)ui.panFromMinimap(ui.uiMouseX(),ui.uiMouseY());
       }
     }
@@ -1482,9 +1494,9 @@ int runFrontend() {
       ui.camX+=ui.camVX*std::min(dt,.05);
       ui.camY+=ui.camVY*std::min(dt,.05);
       ui.clampCamera();
-      ui.game.update(std::min(dt,.05));
+            if(!ui.editing)ui.game.update(std::min(dt,.05));
       gameAudio.serviceStream();
-      if(std::chrono::duration<double>(now-lastSave).count()>8){ui.game.save(ui.savePath);lastSave=now;}
+      if(!ui.editing&&!ui.playtest&&std::chrono::duration<double>(now-lastSave).count()>8){ui.game.save(ui.savePath);lastSave=now;}
       ui.render();
     }
 #ifdef RR_HAS_SDL
@@ -1497,8 +1509,8 @@ int runFrontend() {
           ui.mouseY = static_cast<int>(cy * ui.blitScale() + ui.viewportOffsetY());
           if (ui.menu.active) {
             ui.menu.button(ButtonPress, Button1, cx, cy);
-            ui.menu.button(ButtonRelease, Button1, cx, cy);
-          } else ui.click(cx, cy, 0);
+            ui.menu.button(ButtonRelease, Button1, cx, cy);          } else ui.click(cx, cy, 0);
+          if(!ui.menu.active&&ui.menu.editor&&!ui.editing)ui.editor.enter();
         }
       }
       if (const char* key = std::getenv("RR_SCREENSHOT_KEY")) {
@@ -1525,7 +1537,8 @@ int runFrontend() {
   }
   // Preserve first-run save creation, but never rewrite a campaign from the menu.
   std::error_code error;
-  if (!ui.menu.active || (!std::getenv("RR_SCREENSHOT") && !std::filesystem::exists(ui.savePath, error) && !error))
+    if(ui.editing)ui.editor.autosave();
+  if (!ui.editing && !ui.playtest && (!ui.menu.active || (!std::getenv("RR_SCREENSHOT") && !std::filesystem::exists(ui.savePath, error) && !error)))
     ui.game.save(ui.savePath);
   gameAudio.close();ui.shutdownGraphics();rrFreeGC(display,gc);rrDestroyWindow(display,window);rrCloseDisplay(display);return 0;
 }
