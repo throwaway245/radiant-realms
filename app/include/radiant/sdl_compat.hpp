@@ -48,7 +48,7 @@ inline RRFixed rrDoubleToFixed(double v){return static_cast<RRFixed>(v*65536.0);
 inline RRDisplay* rrOpenDisplay(const char*){if(!SDL_Init(SDL_INIT_VIDEO|SDL_INIT_EVENTS))return nullptr;return new RRDisplay{};}
 inline void* rrDefaultVisual(RRDisplay*,int){return nullptr;} inline int rrDefaultScreen(RRDisplay*){return 0;} inline RRWindow rrRootWindow(RRDisplay*,int){return nullptr;} inline unsigned long rrBlack(RRDisplay*,int){return 0;}
 inline RRWindow rrCreateWindow(RRDisplay*d,RRWindow,int,int,unsigned w,unsigned h,unsigned long,unsigned long,unsigned long){
-  d->window=SDL_CreateWindow("Radiant Realms - Frontier Campaign",static_cast<int>(w),static_cast<int>(h),SDL_WINDOW_RESIZABLE|SDL_WINDOW_HIGH_PIXEL_DENSITY);
+  d->window=SDL_CreateWindow("Radiant Realms - Frontier Campaign",static_cast<int>(w),static_cast<int>(h),SDL_WINDOW_FULLSCREEN|SDL_WINDOW_HIGH_PIXEL_DENSITY);
   if(!d->window)return nullptr;
   // The native game owns its SDL_GPU device and draws the scene directly into
   // the swapchain. Renderer mode stays available for screenshots and headless
