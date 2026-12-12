@@ -153,7 +153,10 @@ void Engine::generateWorld(){
   nodes_.clear();
   const int cx=width_/2,cy=height_/2;
   for(int y=0;y<height_;++y)for(int x=0;x<width_;++x){
-    auto&t=tiles_[static_cast<size_t>(y*width_+x)];t.terrain=((x/11+y/9)%4==0)?Terrain::Meadow:Terrain::Grass;
+    auto&t=tiles_[static_cast<size_t>(y*width_+x)];
+    // Broad, overlapping clearings instead of a repeating grid of rectangles.
+    const double clearing=std::sin(x*.31+y*.13)+std::cos(y*.42-x*.08)+.5*std::sin(x*.52-y*.36);
+    t.terrain=clearing>.65?Terrain::Meadow:Terrain::Grass;
     if(x<2||y<2||x>=width_-2||y>=height_-2)t.terrain=Terrain::Cliff;
   }
   struct Oval{int x,y,rx,ry;};
@@ -173,6 +176,32 @@ void Engine::generateWorld(){
   for(const auto&r:roads)for(int y=std::max(2,r[1]);y<std::min(height_-2,r[1]+r[3]);++y)for(int x=std::max(2,r[0]);x<std::min(width_-2,r[0]+r[2]);++x)
     if(tiles_[static_cast<size_t>(y*width_+x)].terrain!=Terrain::Water)tiles_[static_cast<size_t>(y*width_+x)].terrain=Terrain::Dirt;
   for(int y=std::max(2,cy-3);y<std::min(height_-2,cy+4);++y)for(int x=std::max(2,cx-3);x<std::min(width_-2,cx+4);++x)tiles_[static_cast<size_t>(y*width_+x)].terrain=Terrain::Cobble;
+  // The last row is the south-facing rock wall. Leave a two-tile stair
+  // through it, so movement, placement and vision use the same height map.
+  auto terrace=[&](int dx,int dy,int w,int depth,int stairs){
+    const int left=cx+dx,top=cy+dy,bottom=top+depth;
+    if(left<3||top<3||left+w>width_-3||bottom>=height_-3)return;
+    // Never clip a terrace or overwrite a lake, field path or road.
+    for(int y=top;y<=bottom;++y)for(int x=left;x<left+w;++x){
+      const Terrain t=tile(x,y).terrain;
+      if(t!=Terrain::Grass&&t!=Terrain::Meadow)return;
+    }
+    for(int y=top;y<=bottom;++y)for(int x=left;x<left+w;++x){
+      const bool ramp=x>=left+stairs&&x<left+stairs+2;
+      tiles_[static_cast<size_t>(y*width_+x)].terrain=
+        y<bottom?Terrain::Hill:(ramp?Terrain::Ramp:Terrain::Cliff);
+    }
+  };
+  if(defaultWorld_){
+    terrace(-14,2,7,3,4);
+    terrace(3,-11,6,4,3);
+    terrace(-34,-12,11,7,3);
+    terrace(23,5,12,6,7);
+    terrace(7,-29,9,6,3);
+    terrace(-15,24,10,8,5);
+  }else if(width_>=28&&height_>=30){
+    terrace(-9,-12,7,5,3);
+  }
   // The Arc Lands atlas supplies every ground texture. This fixed grove plan
   // places its bundled oak and fir PNGs in broad woodland belts around town.
   const int groves[][2]={{-49,-39},{-34,-45},{-12,-44},{18,-46},{42,-42},{52,-20},
