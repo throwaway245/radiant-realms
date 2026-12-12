@@ -36,6 +36,8 @@ private:
 
   bool createPipeline(const char* shaderDirectory, SDL_Window* window);
   bool createAtlas(const std::unordered_map<std::string, ImageView>& images);
+  bool createCanvasTarget();
+  bool createPresentationBuffer();
   bool ensureVertexCapacity(std::size_t vertices);
   void appendQuad(float x0, float y0, float x1, float y1,
                   float u0, float v0, float u1, float v1,
@@ -45,8 +47,11 @@ private:
   SDL_GPUGraphicsPipeline* pipeline_{};
   SDL_GPUSampler* sampler_{};
   SDL_GPUTexture* atlas_{};
+  SDL_GPUTexture* canvasTexture_{};
   SDL_GPUBuffer* vertexBuffer_{};
   SDL_GPUTransferBuffer* vertexUpload_{};
+  SDL_GPUBuffer* presentationBuffer_{};
+  SDL_GPUTextureFormat targetFormat_{SDL_GPU_TEXTUREFORMAT_INVALID};
   Uint32 vertexCapacity_{65536};
   int width_{}, height_{};
   std::uint32_t clearColor_{0xff10151b};
