@@ -1,8 +1,9 @@
 #pragma once
 // Minimal SDL3-backed compatibility layer for the existing immediate-mode game UI.
 // All platforms share this window, input, primitive drawing, and image path.
-// The X11-flavoured names are retained to keep the game frontend compact; the
-// default window renderer is SDL_GPU-backed, with SDL_Render as its common API.
+// X11-flavoured names are retained to keep the game frontend compact. The game
+// owns a direct SDL_GPU device for native rendering and keeps SDL_Render as a
+// compatibility path for captures and machines without a supported GPU backend.
 #include <SDL3/SDL.h>
 #include <SDL3_image/SDL_image.h>
 #include <algorithm>
@@ -31,7 +32,7 @@ struct PixmapData { SDL_Texture* texture{}; int w{},h{}; }; using RRPixmap=Pixma
 struct PictureData { SDL_Texture* texture{}; bool window{}; bool flip{}; float alpha{1}; bool owns{}; }; using RRPicture=PictureData*;
 struct RRRenderFormat{}; struct RRRenderColor { unsigned short red{},green{},blue{},alpha{}; };
 using RRFixed=int; constexpr std::nullptr_t None=nullptr; struct RRTransform { RRFixed matrix[3][3]{}; };
-struct RRDisplay { SDL_Window* window{}; SDL_Renderer* renderer{}; std::deque<RRUiEvent> events; int width{1280},height{720}; bool vsync{}; };
+struct RRDisplay { SDL_Window* window{}; SDL_Renderer* renderer{}; SDL_GPUDevice* gpu{}; std::deque<RRUiEvent> events; int width{1280},height{720}; bool vsync{}; };
 constexpr int KeyPress=2,KeyRelease=3,ButtonPress=4,ButtonRelease=5,MotionNotify=6,ConfigureNotify=22,ClientMessage=33;
 constexpr long PMinSize=1L; constexpr int False=0,True=1,Button1=1,Button2=2,Button3=3,Button4=4,Button5=5;
 constexpr int LineSolid=0,LineOnOffDash=1,CapButt=0,JoinMiter=0; constexpr unsigned ShiftMask=1,ControlMask=2,Mod1Mask=4;
@@ -49,18 +50,25 @@ inline void* rrDefaultVisual(RRDisplay*,int){return nullptr;} inline int rrDefau
 inline RRWindow rrCreateWindow(RRDisplay*d,RRWindow,int,int,unsigned w,unsigned h,unsigned long,unsigned long,unsigned long){
   d->window=SDL_CreateWindow("Radiant Realms - Frontier Campaign",static_cast<int>(w),static_cast<int>(h),SDL_WINDOW_RESIZABLE|SDL_WINDOW_HIGH_PIXEL_DENSITY);
   if(!d->window)return nullptr;
-  // The frame is uploaded as a single nearest-neighbour canvas texture. Prefer
-  // SDL3's GPU renderer explicitly so upload, scaling and presentation stay on
-  // the GPU; retain SDL_Render's default driver for software/headless sessions.
-  d->renderer=SDL_CreateGPURenderer(nullptr,d->window);
-  if(d->renderer){SDL_GPUDevice*gpu=SDL_GetGPURendererDevice(d->renderer);const char*driver=gpu?SDL_GetGPUDeviceDriver(gpu):nullptr;SDL_Log("Radiant Realms renderer: SDL_GPU (%s)",driver?driver:"unknown backend");}
-  else {
-    SDL_Log("SDL_GPU renderer unavailable (%s); trying SDL_Render fallback",SDL_GetError());
-    d->renderer=SDL_CreateRenderer(d->window,nullptr);
-    if(d->renderer)SDL_Log("Radiant Realms renderer: %s",SDL_GetRendererName(d->renderer));
+  // The native game owns its SDL_GPU device and draws the scene directly into
+  // the swapchain. Renderer mode stays available for screenshots and headless
+  // UI checks, where SDL_RenderReadPixels provides a reliable capture target.
+  const bool forceRenderer=std::getenv("RR_FORCE_RENDERER")||std::getenv("RR_SCREENSHOT");
+  if(!forceRenderer){
+    d->gpu=SDL_CreateGPUDevice(SDL_GPU_SHADERFORMAT_SPIRV|SDL_GPU_SHADERFORMAT_DXIL|SDL_GPU_SHADERFORMAT_MSL,false,nullptr);
+    if(d->gpu&&SDL_ClaimWindowForGPUDevice(d->gpu,d->window)){
+      SDL_SetGPUSwapchainParameters(d->gpu,d->window,SDL_GPU_SWAPCHAINCOMPOSITION_SDR,SDL_GPU_PRESENTMODE_VSYNC);
+      SDL_SetGPUAllowedFramesInFlight(d->gpu,2);
+      d->vsync=true;const char*driver=SDL_GetGPUDeviceDriver(d->gpu);
+      SDL_Log("Radiant Realms renderer: SDL_GPU (%s)",driver?driver:"unknown backend");
+    }else if(d->gpu){SDL_DestroyGPUDevice(d->gpu);d->gpu=nullptr;}
   }
-  if(d->renderer){d->vsync=SDL_SetRenderVSync(d->renderer,1);if(!d->vsync)SDL_SetRenderVSync(d->renderer,0);}
-  if(!d->renderer){SDL_DestroyWindow(d->window);d->window=nullptr;return nullptr;}
+  if(!d->gpu){
+    SDL_Log("Direct SDL_GPU unavailable; using SDL_Render fallback (%s)",SDL_GetError());
+    d->renderer=SDL_CreateRenderer(d->window,nullptr);
+    if(d->renderer){SDL_Log("Radiant Realms renderer: %s",SDL_GetRendererName(d->renderer));d->vsync=SDL_SetRenderVSync(d->renderer,1);}
+  }
+  if(!d->gpu&&!d->renderer){SDL_DestroyWindow(d->window);d->window=nullptr;return nullptr;}
   SDL_GetWindowSize(d->window,&d->width,&d->height);
   return d->window;
 }
@@ -90,4 +98,5 @@ inline void rrRenderFreePicture(RRDisplay*,RRPicture p){if(!p)return;if(p->owns&
 inline void rrRenderComposite(RRDisplay*d,int,RRPicture src,RRPicture mask,RRPicture dst,int,int,int,int,int x,int y,unsigned w,unsigned h){if(!src||!src->texture)return;if(mask)SDL_SetTextureAlphaMod(src->texture,static_cast<Uint8>(mask->alpha*255));SDL_FRect r{static_cast<float>(x),static_cast<float>(y),static_cast<float>(w),static_cast<float>(h)};SDL_RenderTextureRotated(d->renderer,src->texture,nullptr,&r,0,nullptr,src->flip?SDL_FLIP_HORIZONTAL:SDL_FLIP_NONE);if(mask)SDL_SetTextureAlphaMod(src->texture,255);(void)dst;}
 inline RRPixmap rrCreatePixmap(RRDisplay*d,RRWindow,unsigned w,unsigned h,unsigned long){auto*p=new PixmapData{};p->w=w;p->h=h;p->texture=SDL_CreateTexture(d->renderer,SDL_PIXELFORMAT_ARGB8888,SDL_TEXTUREACCESS_STATIC,static_cast<int>(w),static_cast<int>(h));if(p->texture)SDL_SetTextureScaleMode(p->texture,SDL_SCALEMODE_NEAREST);SDL_SetTextureBlendMode(p->texture,SDL_BLENDMODE_BLEND);return p;} inline int rrFreePixmap(RRDisplay*,RRPixmap p){if(p){if(p->texture)SDL_DestroyTexture(p->texture);delete p;}return 0;}
 inline RRImage* rrCreateImage(RRDisplay*,void*,int,int,int,char*,int w,int h,int,int){auto*i=new RRImage{};i->width=w;i->height=h;i->data=(char*)std::calloc((size_t)w*h,4);return i;} inline int rrPutPixel(RRImage*i,int x,int y,unsigned long p){if(i&&x>=0&&y>=0&&x<i->width&&y<i->height)reinterpret_cast<std::uint32_t*>(i->data)[y*i->width+x]=p;return 0;} inline int rrUploadImage(RRDisplay*,RRPixmap p,RRGC,RRImage*i,int,int,int,int,int w,int h){if(p&&i)SDL_UpdateTexture(p->texture,nullptr,i->data,static_cast<int>(i->width*4));(void)w;(void)h;return 0;} inline int rrDestroyImage(RRImage*i){if(i){std::free(i->data);delete i;}return 0;}
-inline int rrPresent(RRDisplay*d){SDL_RenderPresent(d->renderer);return 0;} inline int rrFreeGC(RRDisplay*,RRGC g){delete g;return 0;} inline int rrDestroyWindow(RRDisplay*,RRWindow w){SDL_DestroyWindow(w);return 0;} inline int rrCloseDisplay(RRDisplay*d){if(d){if(d->renderer)SDL_DestroyRenderer(d->renderer);delete d;SDL_Quit();}return 0;}
+inline int rrPresent(RRDisplay*d){if(d->renderer)SDL_RenderPresent(d->renderer);return 0;} inline int rrFreeGC(RRDisplay*,RRGC g){delete g;return 0;} inline int rrDestroyWindow(RRDisplay*d,RRWindow w){if(d&&d->gpu&&w){SDL_ReleaseWindowFromGPUDevice(d->gpu,w);d->window=nullptr;}SDL_DestroyWindow(w);return 0;} inline int rrCloseDisplay(RRDisplay*d){if(d){if(d->renderer)SDL_DestroyRenderer(d->renderer);if(d->gpu)SDL_DestroyGPUDevice(d->gpu);delete d;SDL_Quit();}return 0;}
+inline bool rrUseRendererFallback(RRDisplay*d){if(!d||!d->window)return false;if(d->gpu){SDL_ReleaseWindowFromGPUDevice(d->gpu,d->window);SDL_DestroyGPUDevice(d->gpu);d->gpu=nullptr;}d->renderer=SDL_CreateRenderer(d->window,nullptr);if(d->renderer){d->vsync=SDL_SetRenderVSync(d->renderer,1);return true;}return false;}

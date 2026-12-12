@@ -6,9 +6,9 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 
 include(FetchContent)
 set(SKIP_INSTALL_ALL ON CACHE BOOL "" FORCE)
-# SDL3 is pinned to a release with its GPU-backed 2D renderer. The game selects
-# SDL_CreateGPURenderer for the streaming pixel canvas and keeps an SDL_Render
-# fallback for systems without GPU support.
+# SDL3 is pinned to the current GPU API used by the direct scene renderer. The
+# game batches atlas sprites and UI primitives into SDL_GPU swapchain passes,
+# with SDL_Render kept as a compatibility fallback.
 set(SDL_SHARED OFF CACHE BOOL "" FORCE)
 set(SDL_STATIC ON CACHE BOOL "" FORCE)
 set(SDL_TEST OFF CACHE BOOL "" FORCE)
@@ -71,7 +71,7 @@ if(MSVC)
 else()
   target_compile_options(radiant_engine PRIVATE -Wall -Wextra -Wpedantic)
 endif()
-add_executable(radiant-realms src/main.cpp src/frontend.cpp)
+add_executable(radiant-realms src/main.cpp src/frontend.cpp src/gpu_canvas.cpp)
 # SDL3 renamed the static/shared targets; SDL3::SDL3 is either one depending on config.
 target_link_libraries(radiant-realms PRIVATE radiant_engine SDL3::SDL3 SDL3_image::SDL3_image)
 # The engine's retro synthesizer mixes through SDL3's audio device when a window is present.
@@ -79,7 +79,7 @@ if(TARGET SDL3::SDL3)
   target_compile_definitions(radiant_engine PRIVATE RR_HAS_SDL=1)
   target_link_libraries(radiant_engine PUBLIC SDL3::SDL3)
 endif()
-target_compile_definitions(radiant-realms PRIVATE RR_HAS_SDL=1 RR_ART_DIR=\"${CMAKE_CURRENT_SOURCE_DIR}/assets\")
+target_compile_definitions(radiant-realms PRIVATE RR_HAS_SDL=1 RR_ART_DIR=\"${CMAKE_CURRENT_SOURCE_DIR}/assets\" RR_GPU_SHADER_DIR=\"${CMAKE_CURRENT_SOURCE_DIR}/assets/shaders\")
 if(WIN32)
   # SDL3 still pulls in the Windows platform libraries through its exported target.
   target_link_libraries(radiant-realms PRIVATE user32 gdi32 imm32 setupapi version winmm ole32 oleaut32 uuid)
@@ -98,4 +98,4 @@ target_include_directories(frontend-tests PRIVATE include)
 target_link_libraries(frontend-tests PRIVATE SDL3::SDL3 SDL3_image::SDL3_image)
 target_compile_definitions(frontend-tests PRIVATE RR_ART_DIR=\"${CMAKE_CURRENT_SOURCE_DIR}/assets\")
 add_test(NAME frontend-tests COMMAND frontend-tests)
-set_tests_properties(frontend-tests PROPERTIES ENVIRONMENT "SDL_VIDEODRIVER=dummy")
+set_tests_properties(frontend-tests PROPERTIES ENVIRONMENT "SDL_VIDEODRIVER=dummy;RR_FORCE_RENDERER=1")

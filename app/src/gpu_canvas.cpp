@@ -1,0 +1,257 @@
+#include "radiant/gpu_canvas.hpp"
+
+#ifdef RR_HAS_SDL
+#include <algorithm>
+#include <array>
+#include <cstring>
+#include <fstream>
+#include <iostream>
+#include <limits>
+
+namespace radiant {
+namespace {
+std::vector<Uint8> readBinary(const std::string& path) {
+  std::ifstream file(path, std::ios::binary | std::ios::ate);
+  if (!file) return {};
+  const auto size = file.tellg();
+  if (size <= 0) return {};
+  std::vector<Uint8> bytes(static_cast<std::size_t>(size));
+  file.seekg(0);
+  file.read(reinterpret_cast<char*>(bytes.data()), size);
+  return file ? bytes : std::vector<Uint8>{};
+}
+
+bool loadShaderPair(SDL_GPUDevice* device, const std::string& directory,
+                    const char* suffix, SDL_GPUShaderFormat format,
+                    SDL_GPUShader*& vertex, SDL_GPUShader*& fragment) {
+  auto vs = readBinary(directory + "/scene.vs." + suffix);
+  auto ps = readBinary(directory + "/scene.ps." + suffix);
+  if (vs.empty() || ps.empty()) return false;
+  SDL_GPUShaderCreateInfo info{};
+  info.code = vs.data(); info.code_size = vs.size(); info.entrypoint = "VSMain";
+  info.format = format; info.stage = SDL_GPU_SHADERSTAGE_VERTEX;
+  vertex = SDL_CreateGPUShader(device, &info);
+  if (!vertex) return false;
+  info.code = ps.data(); info.code_size = ps.size(); info.entrypoint = "PSMain";
+  info.stage = SDL_GPU_SHADERSTAGE_FRAGMENT; info.num_samplers = 1;
+  fragment = SDL_CreateGPUShader(device, &info);
+  if (!fragment) { SDL_ReleaseGPUShader(device, vertex); vertex = nullptr; return false; }
+  return true;
+}
+}
+
+GpuCanvas::GpuCanvas(SDL_GPUDevice* device) : device_(device) { vertices_.reserve(vertexCapacity_); }
+GpuCanvas::~GpuCanvas() { shutdown(); }
+
+bool GpuCanvas::initialize(const std::unordered_map<std::string, ImageView>& images,
+                           int width, int height, SDL_Window* window, const char* shaderDirectory) {
+  if (!device_ || !shaderDirectory) return false;
+  width_ = std::max(1, width); height_ = std::max(1, height);
+  if (!createPipeline(shaderDirectory, window) || !createAtlas(images) || !ensureVertexCapacity(vertexCapacity_)) {
+    shutdown();
+    return false;
+  }
+  ready_ = true;
+  return true;
+}
+
+bool GpuCanvas::createPipeline(const char* shaderDirectory, SDL_Window* window) {
+  SDL_GPUShader *vs = nullptr, *ps = nullptr;
+  const SDL_GPUShaderFormat supported = SDL_GetGPUShaderFormats(device_);
+  bool loaded = false;
+  if ((supported & SDL_GPU_SHADERFORMAT_MSL) &&
+      loadShaderPair(device_, shaderDirectory, "msl", SDL_GPU_SHADERFORMAT_MSL, vs, ps)) loaded = true;
+  if ((supported & SDL_GPU_SHADERFORMAT_SPIRV) &&
+      !loaded && loadShaderPair(device_, shaderDirectory, "spv", SDL_GPU_SHADERFORMAT_SPIRV, vs, ps)) loaded = true;
+  if (!loaded && (supported & SDL_GPU_SHADERFORMAT_DXIL) &&
+      loadShaderPair(device_, shaderDirectory, "dxil", SDL_GPU_SHADERFORMAT_DXIL, vs, ps)) loaded = true;
+  if (!loaded) { SDL_Log("No compatible Radiant Realms SDL_GPU shaders in %s", shaderDirectory); return false; }
+
+  const SDL_GPUVertexBufferDescription buffer{0, sizeof(Vertex), SDL_GPU_VERTEXINPUTRATE_VERTEX, 0};
+  const SDL_GPUVertexAttribute attributes[] = {
+    {0, 0, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT2, static_cast<Uint32>(offsetof(Vertex, x))},
+    {1, 0, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT2, static_cast<Uint32>(offsetof(Vertex, u))},
+    {2, 0, SDL_GPU_VERTEXELEMENTFORMAT_UBYTE4_NORM, static_cast<Uint32>(offsetof(Vertex, r))}
+  };
+  SDL_GPUColorTargetBlendState blend{};
+  blend.src_color_blendfactor = SDL_GPU_BLENDFACTOR_SRC_ALPHA;
+  blend.dst_color_blendfactor = SDL_GPU_BLENDFACTOR_ONE_MINUS_SRC_ALPHA;
+  blend.color_blend_op = SDL_GPU_BLENDOP_ADD;
+  blend.src_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ONE;
+  blend.dst_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ONE_MINUS_SRC_ALPHA;
+  blend.alpha_blend_op = SDL_GPU_BLENDOP_ADD;
+  blend.enable_blend = true;
+  SDL_GPUColorTargetDescription target{};
+  target.format = SDL_GetGPUSwapchainTextureFormat(device_, window);
+  if (target.format == SDL_GPU_TEXTUREFORMAT_INVALID) target.format = SDL_GPU_TEXTUREFORMAT_B8G8R8A8_UNORM;
+  target.blend_state = blend;
+  SDL_GPUGraphicsPipelineCreateInfo create{};
+  create.vertex_shader = vs; create.fragment_shader = ps;
+  create.vertex_input_state = {&buffer, 1, attributes, 3};
+  create.primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST;
+  create.rasterizer_state.fill_mode = SDL_GPU_FILLMODE_FILL;
+  create.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
+  create.rasterizer_state.front_face = SDL_GPU_FRONTFACE_COUNTER_CLOCKWISE;
+  create.multisample_state.sample_count = SDL_GPU_SAMPLECOUNT_1;
+  create.target_info.color_target_descriptions = &target;
+  create.target_info.num_color_targets = 1;
+  pipeline_ = SDL_CreateGPUGraphicsPipeline(device_, &create);
+  SDL_ReleaseGPUShader(device_, vs); SDL_ReleaseGPUShader(device_, ps);
+  if (!pipeline_) { SDL_Log("SDL_GPU pipeline creation failed: %s", SDL_GetError()); return false; }
+
+  SDL_GPUSamplerCreateInfo sampler{};
+  sampler.min_filter = SDL_GPU_FILTER_NEAREST; sampler.mag_filter = SDL_GPU_FILTER_NEAREST;
+  sampler.mipmap_mode = SDL_GPU_SAMPLERMIPMAPMODE_NEAREST;
+  sampler.address_mode_u = sampler.address_mode_v = sampler.address_mode_w = SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
+  sampler.max_anisotropy = 1.0f; sampler.compare_op = SDL_GPU_COMPAREOP_ALWAYS;
+  sampler_ = SDL_CreateGPUSampler(device_, &sampler);
+  return sampler_ != nullptr;
+}
+
+bool GpuCanvas::createAtlas(const std::unordered_map<std::string, ImageView>& images) {
+  constexpr Uint32 atlasSize = 2048;
+  constexpr Uint32 gutter = 1;
+  std::vector<Uint8> pixels(static_cast<std::size_t>(atlasSize) * atlasSize * 4, 0);
+  // A solid white texel lets rectangles and bitmap text share the sprite batch.
+  pixels[0] = pixels[1] = pixels[2] = pixels[3] = 255;
+  Uint32 x = 2, y = 1, rowHeight = 0;
+  for (const auto& item : images) {
+    const auto& image = item.second;
+    if (!image.pixels || image.width <= 0 || image.height <= 0 || image.width + 2 > static_cast<int>(atlasSize)) continue;
+    if (x + static_cast<Uint32>(image.width) + gutter > atlasSize) { x = 1; y += rowHeight + 2; rowHeight = 0; }
+    if (y + static_cast<Uint32>(image.height) + gutter > atlasSize) { SDL_Log("SDL_GPU atlas is full; omitted art '%s'", item.first.c_str()); continue; }
+    atlasRects_[item.first] = {static_cast<float>(x) / atlasSize, static_cast<float>(y) / atlasSize,
+      static_cast<float>(x + image.width) / atlasSize, static_cast<float>(y + image.height) / atlasSize};
+    for (int iy = 0; iy < image.height; ++iy) for (int ix = 0; ix < image.width; ++ix) {
+      const std::uint32_t p = image.pixels[static_cast<std::size_t>(iy) * image.width + ix];
+      const auto offset = (static_cast<std::size_t>(y + iy) * atlasSize + x + ix) * 4;
+      pixels[offset] = static_cast<Uint8>(p >> 16); pixels[offset + 1] = static_cast<Uint8>(p >> 8);
+      pixels[offset + 2] = static_cast<Uint8>(p); pixels[offset + 3] = static_cast<Uint8>(p >> 24);
+    }
+    x += static_cast<Uint32>(image.width) + 2; rowHeight = std::max(rowHeight, static_cast<Uint32>(image.height));
+  }
+  SDL_GPUTextureCreateInfo textureInfo{};
+  textureInfo.type = SDL_GPU_TEXTURETYPE_2D; textureInfo.format = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
+  textureInfo.usage = SDL_GPU_TEXTUREUSAGE_SAMPLER; textureInfo.width = textureInfo.height = atlasSize;
+  textureInfo.layer_count_or_depth = textureInfo.num_levels = 1; textureInfo.sample_count = SDL_GPU_SAMPLECOUNT_1;
+  atlas_ = SDL_CreateGPUTexture(device_, &textureInfo);
+  SDL_GPUTransferBufferCreateInfo transferInfo{};
+  transferInfo.usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD; transferInfo.size = static_cast<Uint32>(pixels.size());
+  SDL_GPUTransferBuffer* transfer = SDL_CreateGPUTransferBuffer(device_, &transferInfo);
+  if (!atlas_ || !transfer) { if (transfer) SDL_ReleaseGPUTransferBuffer(device_, transfer); return false; }
+  auto* mapped = static_cast<Uint8*>(SDL_MapGPUTransferBuffer(device_, transfer, false));
+  if (!mapped) { SDL_ReleaseGPUTransferBuffer(device_, transfer); return false; }
+  std::memcpy(mapped, pixels.data(), pixels.size()); SDL_UnmapGPUTransferBuffer(device_, transfer);
+  SDL_GPUCommandBuffer* command = SDL_AcquireGPUCommandBuffer(device_);
+  if (!command) { SDL_ReleaseGPUTransferBuffer(device_, transfer); return false; }
+  SDL_GPUCopyPass* copy = SDL_BeginGPUCopyPass(command);
+  SDL_GPUTextureTransferInfo source{transfer, 0, atlasSize, atlasSize};
+  SDL_GPUTextureRegion destination{atlas_, 0, 0, 0, 0, 0, atlasSize, atlasSize, 1};
+  SDL_UploadToGPUTexture(copy, &source, &destination, false);
+  SDL_EndGPUCopyPass(copy);
+  const bool submitted = SDL_SubmitGPUCommandBuffer(command);
+  SDL_ReleaseGPUTransferBuffer(device_, transfer);
+  return submitted;
+}
+
+bool GpuCanvas::ensureVertexCapacity(std::size_t vertices) {
+  if (vertices > std::numeric_limits<Uint32>::max() / sizeof(Vertex)) return false;
+  Uint32 desired = vertexCapacity_;
+  while (desired < vertices) desired = std::min<Uint32>(std::numeric_limits<Uint32>::max() / sizeof(Vertex), desired * 2);
+  if (vertexBuffer_ && desired == vertexCapacity_) return true;
+  if (vertexBuffer_) SDL_ReleaseGPUBuffer(device_, vertexBuffer_);
+  if (vertexUpload_) SDL_ReleaseGPUTransferBuffer(device_, vertexUpload_);
+  vertexCapacity_ = desired;
+  SDL_GPUBufferCreateInfo bufferInfo{SDL_GPU_BUFFERUSAGE_VERTEX, vertexCapacity_ * static_cast<Uint32>(sizeof(Vertex)), 0};
+  SDL_GPUTransferBufferCreateInfo transferInfo{SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD, bufferInfo.size, 0};
+  vertexBuffer_ = SDL_CreateGPUBuffer(device_, &bufferInfo);
+  vertexUpload_ = SDL_CreateGPUTransferBuffer(device_, &transferInfo);
+  return vertexBuffer_ && vertexUpload_;
+}
+
+void GpuCanvas::resize(int width, int height) { width_ = std::max(1, width); height_ = std::max(1, height); }
+void GpuCanvas::beginFrame(std::uint32_t clearColor) {
+  vertices_.clear();
+  clearColor_ = clearColor;
+}
+void GpuCanvas::appendQuad(float x0, float y0, float x1, float y1,
+                           float u0, float v0, float u1, float v1,
+                           std::uint32_t argb, Uint8 opacity) {
+  if (!ready_ && !pipeline_) return;
+  const float nx0 = x0 * (2.0f / width_) - 1.0f, nx1 = x1 * (2.0f / width_) - 1.0f;
+  const float ny0 = 1.0f - y0 * (2.0f / height_), ny1 = 1.0f - y1 * (2.0f / height_);
+  const Uint8 a = static_cast<Uint8>(((argb >> 24) & 255) * opacity / 255);
+  const Uint8 r = static_cast<Uint8>(argb >> 16), g = static_cast<Uint8>(argb >> 8), b = static_cast<Uint8>(argb);
+  const Vertex q[] = {{nx0,ny0,u0,v0,r,g,b,a},{nx1,ny0,u1,v0,r,g,b,a},{nx1,ny1,u1,v1,r,g,b,a},
+                      {nx0,ny0,u0,v0,r,g,b,a},{nx1,ny1,u1,v1,r,g,b,a},{nx0,ny1,u0,v1,r,g,b,a}};
+  vertices_.insert(vertices_.end(), std::begin(q), std::end(q));
+}
+void GpuCanvas::fill(int x, int y, int width, int height, std::uint32_t color, Uint8 opacity) {
+  if (width <= 0 || height <= 0 || !pipeline_) return;
+  const float u = 0.5f / 2048.0f, v = 0.5f / 2048.0f;
+  appendQuad(static_cast<float>(x), static_cast<float>(y), static_cast<float>(x + width), static_cast<float>(y + height), u, v, u, v, color, opacity);
+}
+bool GpuCanvas::sprite(const std::string& key, int x, int y, int width, int height, bool flip, Uint8 opacity) {
+  const auto it = atlasRects_.find(key);
+  if (it == atlasRects_.end() || width <= 0 || height <= 0 || opacity == 0) return false;
+  const auto& r = it->second;
+  appendQuad(static_cast<float>(x), static_cast<float>(y), static_cast<float>(x + width), static_cast<float>(y + height),
+    flip ? r.u1 : r.u0, r.v0, flip ? r.u0 : r.u1, r.v1, 0xffffffffu, opacity);
+  return true;
+}
+
+bool GpuCanvas::present(SDL_Window* window) {
+  if (!ready_ || !window) return false;
+  SDL_GPUCommandBuffer* command = SDL_AcquireGPUCommandBuffer(device_);
+  if (!command) return false;
+  SDL_GPUTexture* swapchain = nullptr; Uint32 pixelWidth = 0, pixelHeight = 0;
+  if (!SDL_AcquireGPUSwapchainTexture(command, window, &swapchain, &pixelWidth, &pixelHeight)) {
+    SDL_CancelGPUCommandBuffer(command); return false;
+  }
+  if (!swapchain) return SDL_SubmitGPUCommandBuffer(command);
+  if (!vertices_.empty()) {
+    if (!ensureVertexCapacity(vertices_.size())) { SDL_CancelGPUCommandBuffer(command); return false; }
+    void* memory = SDL_MapGPUTransferBuffer(device_, vertexUpload_, true);
+    if (!memory) { SDL_CancelGPUCommandBuffer(command); return false; }
+    std::memcpy(memory, vertices_.data(), vertices_.size() * sizeof(Vertex));
+    SDL_UnmapGPUTransferBuffer(device_, vertexUpload_);
+    SDL_GPUCopyPass* copy = SDL_BeginGPUCopyPass(command);
+    SDL_GPUTransferBufferLocation source{vertexUpload_, 0};
+    SDL_GPUBufferRegion destination{vertexBuffer_, 0, static_cast<Uint32>(vertices_.size() * sizeof(Vertex))};
+    SDL_UploadToGPUBuffer(copy, &source, &destination, true);
+    SDL_EndGPUCopyPass(copy);
+  }
+  SDL_GPUColorTargetInfo target{};
+  target.texture = swapchain;
+  target.clear_color = {static_cast<float>((clearColor_ >> 16) & 255) / 255.0f,
+                        static_cast<float>((clearColor_ >> 8) & 255) / 255.0f,
+                        static_cast<float>(clearColor_ & 255) / 255.0f,
+                        static_cast<float>((clearColor_ >> 24) & 255) / 255.0f};
+  target.load_op = SDL_GPU_LOADOP_CLEAR; target.store_op = SDL_GPU_STOREOP_STORE;
+  SDL_GPURenderPass* pass = SDL_BeginGPURenderPass(command, &target, 1, nullptr);
+  if (!pass) { SDL_CancelGPUCommandBuffer(command); return false; }
+  if (!vertices_.empty()) {
+    SDL_BindGPUGraphicsPipeline(pass, pipeline_);
+    const SDL_GPUBufferBinding binding{vertexBuffer_, 0};
+    SDL_BindGPUVertexBuffers(pass, 0, &binding, 1);
+    const SDL_GPUTextureSamplerBinding sampler{atlas_, sampler_};
+    SDL_BindGPUFragmentSamplers(pass, 0, &sampler, 1);
+    SDL_DrawGPUPrimitives(pass, static_cast<Uint32>(vertices_.size()), 1, 0, 0);
+  }
+  SDL_EndGPURenderPass(pass);
+  return SDL_SubmitGPUCommandBuffer(command);
+}
+
+void GpuCanvas::shutdown() {
+  if (!device_) return;
+  if (vertexUpload_) SDL_ReleaseGPUTransferBuffer(device_, vertexUpload_);
+  if (vertexBuffer_) SDL_ReleaseGPUBuffer(device_, vertexBuffer_);
+  if (atlas_) SDL_ReleaseGPUTexture(device_, atlas_);
+  if (sampler_) SDL_ReleaseGPUSampler(device_, sampler_);
+  if (pipeline_) SDL_ReleaseGPUGraphicsPipeline(device_, pipeline_);
+  vertexUpload_ = nullptr; vertexBuffer_ = nullptr; atlas_ = nullptr; sampler_ = nullptr; pipeline_ = nullptr;
+  ready_ = false; atlasRects_.clear(); vertices_.clear();
+}
+
+} // namespace radiant
+#endif
