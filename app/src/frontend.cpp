@@ -101,7 +101,7 @@ struct Frontend {
   // pixel art) and the frame costs one texture upload instead of thousands of
   // immediate-mode draw calls.
   SDL_Texture* pixelCanvas{}; std::vector<std::uint32_t> pixelBuffer; int canvasW{DesignW}, canvasH{DesignH}; double uToCanvas{1.0}, vToCanvas{1.0};
-  int uiW{0}, uiH{0}; int u{1}; int uiOffX{0}, uiOffY{0}; bool uiMode{false};
+  int uiW{0}, uiH{0}; double u{1.0}; int uiOffX{0}, uiOffY{0}; bool uiMode{false};
   double viewZ{1}, viewOX{0}, viewOY{0};
   int worldX(double x)const{return static_cast<int>(std::lround(x*viewZ+viewOX));}
   int worldY(double y)const{return static_cast<int>(std::lround(y*viewZ+viewOY));}
@@ -414,9 +414,9 @@ struct Frontend {
   unsigned long color(const std::string&hex){auto it=colors.find(hex);if(it!=colors.end())return it->second;RRColor c{};auto cmap=rrDefaultPalette(display,screen);if(!rrParseColor(display,cmap,hex.c_str(),&c)||!rrAllocateColor(display,cmap,&c))return rrBlack(display,screen);colors[hex]=c.pixel;return c.pixel;}
   // Every wrapper funnels through these so that HUD drawing is anchored at the
   // canvas centre and scaled by the integer UI factor.
-  int tx(int x)const{return uiMode?uiOffX+x*u:x;}
-  int ty(int y)const{return uiMode?uiOffY+y*u:y;}
-  int tw(int w)const{return uiMode?w*u:w;}
+  int tx(int x)const{return uiMode?uiOffX+static_cast<int>(std::lround(x*u)):x;}
+  int ty(int y)const{return uiMode?uiOffY+static_cast<int>(std::lround(y*u)):y;}
+  int tw(int w)const{return uiMode?static_cast<int>(std::lround(w*u)):w;}
   void rect(int x,int y,int w,int h,const char*fill,const char*outline=nullptr){rectPx(tx(x),ty(y),tw(w),tw(h),fill,outline);}
   void rectPx(int x,int y,int w,int h,const char*fill,const char*outline=nullptr){const std::uint32_t f=argb(fill);const int ww=std::max(1,w),hh=std::max(1,h);cFill(x,y,ww,hh,f);if(outline){const std::uint32_t o=argb(outline);cFill(x,y,ww,1,o);cFill(x,y+hh-1,ww,1,o);cFill(x,y,1,hh,o);cFill(x+ww-1,y,1,hh,o);}}
   void text(int x,int y,const std::string&s,const char*shade="#f2e5c5"){textPx(tx(x),ty(y),s,shade);}
@@ -466,7 +466,20 @@ struct Frontend {
   void centerOnKeep(){for(const auto&b:game.buildings())if(b.id==game.keepId()){const double z=viewZoom();camX=b.x-canvasW*.5/z;camY=b.y-canvasH*.52/z;clampCamera();return;}}
   // Window-space input -> world position, honouring the canvas scale.
   void worldAt(int x,int y){const double z=viewZoom(),bs=blitScale();mouseWX=camX+x/(z*bs);mouseWY=camY+y/(z*bs);}
-  bool mouseInsideWorld()const{const double z=viewZoom(),bs=blitScale();const double x=(mouseWX-camX)*z*bs,y=(mouseWY-camY)*z*bs;return x>=0&&x<ViewW&&y>HEADER+24*blitScale()&&y<ViewH-FOOTER*blitScale();}
+  double hudTopPixels()const{return (uiOffY+static_cast<int>(std::lround(54*u)))*blitScale();}
+  double hudBottomPixels()const{return (uiOffY+static_cast<int>(std::lround((uiH-54)*u)))*blitScale();}
+  bool mouseInsideWorld()const{const double z=viewZoom(),bs=blitScale();const double x=(mouseWX-camX)*z*bs,y=(mouseWY-camY)*z*bs;return x>=0&&x<ViewW&&y>hudTopPixels()&&y<hudBottomPixels();}
+  bool worldClick(int x,int y,unsigned state){
+    worldAt(static_cast<int>(std::lround(x*blitScale())),static_cast<int>(std::lround(y*blitScale())));
+    if(y<=hudTopPixels()||y>=hudBottomPixels())return false;
+    rallyMode=false;
+    if(flareMode){game.solarFlare(mouseWX,mouseWY);flareMode=false;return true;}
+    if(placing){if(game.place(placement,mouseWX,mouseWY)&&(!(state&ShiftMask)||!game.canAfford(placement)))placing=false;return true;}
+    const Unit*hit=nullptr;double nearest=24;
+    for(const auto&u:game.units())if(u.faction==Faction::Player&&visible(u.x,u.y)){const double d=std::hypot(mouseWX-u.x,mouseWY-u.y);if(d<nearest){nearest=d;hit=&u;}}
+    bool sameKind=false;if(hit){const auto now=std::chrono::steady_clock::now();sameKind=hasLastUnitClick&&hit->kind==lastUnitKind&&std::chrono::duration_cast<std::chrono::milliseconds>(now-lastUnitClick).count()<320;lastUnitClick=now;lastUnitKind=hit->kind;hasLastUnitClick=true;}
+    game.selectAt(mouseWX,mouseWY,state&ShiftMask,sameKind);return true;
+  }
   std::uint32_t terrainHash(std::uint32_t x,std::uint32_t y)const{std::uint32_t h=(x+373u)*0x1f123bb5u^((y+419u)*0x5f356495u);h=(h^(h>>15))*0x85ebca6bu;return h^(h>>13);}
   // ---------------------------------------------------------------------
   // Arc Lands ground. `basic_nature.png` is a set of hand-authored 16x16 ground
@@ -566,7 +579,7 @@ struct Frontend {
   // HUD hit tests run in the same logical 1280x720 space the panels are laid out in.
   int uiMouseX()const{return static_cast<int>(std::lround(mouseX/blitScale()));}
   int uiMouseY()const{return static_cast<int>(std::lround(mouseY/blitScale()));}
-  bool hudHover(int x,int y,int w,int h)const{const int mx=(uiMouseX()-uiOffX)/std::max(1,u),my=(uiMouseY()-uiOffY)/std::max(1,u);return mx>=x&&my>=y&&mx<x+w&&my<y+h;}
+  bool hudHover(int x,int y,int w,int h)const{const int mx=static_cast<int>((uiMouseX()-uiOffX)/std::max(1.0,u)),my=static_cast<int>((uiMouseY()-uiOffY)/std::max(1.0,u));return mx>=x&&my>=y&&mx<x+w&&my<y+h;}
   bool onMinimap(int x,int y)const{const int mapW=196,mapH=104,px=uiW-mapW-24,py=HeaderH+118;return x>=px-2&&x<px+mapW+2&&y>=py-2&&y<py+mapH+2;}
   void panFromMinimap(int x,int y){const int mapW=196,mapH=104,px=uiW-mapW-24,py=HeaderH+118;const double wx=(x-px)*game.width()*TileSize/mapW,wy=(y-py)*game.height()*TileSize/mapH;const double z=viewZoom();camX=wx-ViewW/(2*z);camY=wy-ViewH/(2*z);clampCamera();}
   const Building* selectedBuilding()const{for(const auto&b:game.buildings())if(b.id==game.selectedBuildingId())return &b;return nullptr;}
@@ -708,7 +721,6 @@ struct Frontend {
       if(!t.visible)cBlend(sx,sy,sz,sz,argb("#131a2b"),118);
     }
     if(game.realmId()==1)drawAzureFordBridge(z);
-    drawDistanceHaze();
     drawBuildingRange();drawGroundEffects();
     drawSortedScene(z);
     drawBuildingSelection();drawProjectiles();drawEffects();
@@ -722,13 +734,7 @@ struct Frontend {
       const int x=std::min(static_cast<int>(std::lround(selectStartX/bs)),mx),y=std::min(static_cast<int>(std::lround(selectStartY/bs)),my);
       const int w=std::abs(static_cast<int>(std::lround(selectStartX/bs))-mx),h=std::abs(static_cast<int>(std::lround(selectStartY/bs))-my);
       if(w>0&&h>0){const std::uint32_t sel=argb("#f0d17b");cFill(x,y,w,1,sel);cFill(x,y+h-1,w,1,sel);cFill(x,y,1,h,sel);cFill(x+w-1,y,1,h,sel);}}
-    const double worldCx=game.width()*TileSize*.5,worldCy=game.height()*TileSize*.5,worldRadius=std::min(game.width(),game.height())*TileSize*.5;
-    const int radius=static_cast<int>(std::round(worldRadius*z)),cx=static_cast<int>(std::round((worldCx-camX)*z)),cy=static_cast<int>(std::round((worldCy-camY)*z));
-    rrSetLineStyle(display,gc,std::max(1u,static_cast<unsigned>(std::round(6*z))),LineSolid,CapButt,JoinMiter);
-    cEllipse(cx,cy,radius,radius,argb("#34312f"),false,std::max(1,static_cast<int>(std::round(6*z))));
-    rrSetLineStyle(display,gc,0,LineSolid,CapButt,JoinMiter);
     drawWeather();
-    drawVignette();
   }
   double trainingTime(UnitKind k)const{switch(k){case UnitKind::Villager:return 5;case UnitKind::Warden:return 12;case UnitKind::Spearman:return 6;case UnitKind::Swordsman:return 8;case UnitKind::Archer:return 6.5;case UnitKind::Sunweaver:return 9;case UnitKind::PrismPaladin:return 12;default:return 1;}}
   std::pair<int,int> specFootprint(BuildingKind b)const{switch(b){case BuildingKind::Keep:case BuildingKind::Stronghold:return {3,3};case BuildingKind::Barracks:case BuildingKind::ArcheryRange:case BuildingKind::SunSanctum:return {3,2};case BuildingKind::StoneWall:return {1,1};default:return {2,2};}}
@@ -1122,10 +1128,10 @@ struct Frontend {
   }
 
   void drawPauseWinOverlays(){
-    if(game.paused()&&!game.relicChoicePending()){rect(ViewW/2-78,ViewH/2-24,156,48,"#252a32","#f0d48a");centeredText(ViewW/2,ViewH/2+6,"PAUSED","#f0d48a");}
-    if(game.won()||game.defeated()){rect(ViewW/2-240,ViewH/2-70,480,140,"#252a32","#d1aa63");centeredText(ViewW/2,ViewH/2-30,game.won()?"REALM SECURED":"THE KEEP HAS FALLEN","#f0d48a");
-      centeredText(ViewW/2,ViewH/2,game.won()?"Press C for the next unlocked chapter":"Press Enter to retry this chapter","#e4dcc8");
-      centeredText(ViewW/2,ViewH/2+26,std::to_string(game.kills())+" enemies defeated  /  "+clockString(game.elapsed())+" elapsed","#bcb5a7");}
+    if(game.paused()&&!game.relicChoicePending()){rect(uiW/2-78,uiH/2-24,156,48,"#252a32","#f0d48a");centeredText(uiW/2,uiH/2+6,"PAUSED","#f0d48a");}
+    if(game.won()||game.defeated()){rect(uiW/2-240,uiH/2-70,480,140,"#252a32","#d1aa63");centeredText(uiW/2,uiH/2-30,game.won()?"REALM SECURED":"THE KEEP HAS FALLEN","#f0d48a");
+      centeredText(uiW/2,uiH/2,game.won()?"Press C for the next unlocked chapter":"Press Enter to retry this chapter","#e4dcc8");
+      centeredText(uiW/2,uiH/2+26,std::to_string(game.kills())+" enemies defeated  /  "+clockString(game.elapsed())+" elapsed","#bcb5a7");}
   }
 
   void drawSectionLabel(int x,int y,const std::string&label){
@@ -1204,7 +1210,7 @@ struct Frontend {
   }
   void edgePan(){
     if(dragging||mouseX<=0||mouseY<=0)return;
-    const double header=HeaderH*blitScale(),dockTop=ViewH-130*blitScale();
+    const double header=hudTopPixels(),dockTop=hudBottomPixels();
     const int margin=std::max(4,static_cast<int>(6*blitScale()));
     if(mouseY>=header&&mouseY<dockTop){if(mouseX<margin)panDirX-=1;else if(mouseX>ViewW-margin)panDirX+=1;}
     if(mouseX>=0&&mouseX<ViewW&&mouseY>=header&&mouseY<ViewH){if(mouseY<header+margin)panDirY-=1;else if(mouseY>ViewH-margin)panDirY+=1;}
@@ -1217,15 +1223,108 @@ struct Frontend {
   // HUD pixel is a whole number of canvas pixels too.
   // ---------------------------------------------------------------------
   void drawHud(){
-    u=std::max(1,std::min(canvasW/DesignW,canvasH/DesignH));
-    uiW=canvasW/u;uiH=canvasH/u;
-    uiOffX=(canvasW-uiW*u)/2;uiOffY=(canvasH-uiH*u)/2;
+    u=std::max(1.0,std::min(static_cast<double>(canvasW)/DesignW,static_cast<double>(canvasH)/DesignH));
+    uiW=DesignW;uiH=DesignH;
+    uiOffX=(canvasW-static_cast<int>(std::lround(uiW*u)))/2;uiOffY=(canvasH-static_cast<int>(std::lround(uiH*u)))/2;
     HEADER=HeaderH*u;FOOTER=FooterH*u;
     uiMode=true;drawHudPanels();uiMode=false;
   }
   void drawHudPanels(){
-    drawTopBar();drawObjectivesModern();drawAdvisor();drawRaidWatch();drawMinimapPanel();drawInspector();drawCommandDock();drawModeHint();drawPauseWinOverlays();
+    drawArcLandsHud();drawModeHint();drawPauseWinOverlays();
     if(techMenu)drawTechMenu();if(campaignMenu)drawCampaignMenu();if(helpMenu)drawHelp();if(game.relicChoicePending())drawRelicMenu();
+  }
+  void arcFrame(int x,int y,int w,int h){
+    rect(x,y,w,h,"#26385f","#a9b5c3");
+    frameRect(x+2,y+2,w-4,h-4,"#101a32",1);
+    line(x+4,y+3,x+w-5,y+3,"#627796");
+    line(x+4,y+h-4,x+w-5,y+h-4,"#465d83");
+  }
+  void arcTab(int x,int y,int w,int h,bool active,int index){
+    rect(x,y,w,h,active?"#aab8ca":"#344970",active?"#172544":"#152544");
+    rect(x+2,y+2,w-4,h-4,active?"#eee7cc":"#26395f");
+    const int cx=x+w/2,cy=y+h/2;
+    if(index==0){circle(cx,cy,5,"#627b9a","#162440");circle(cx,cy,2,"#aab5c2",nullptr);}
+    else if(index==1)iconWheat(cx,cy+3,1);
+    else if(index==2)iconSwords(cx,cy,1);
+    else if(index==3)iconShield(cx,cy,1);
+    else if(index==4)iconSun(cx,cy,1);
+  }
+  void drawArcLandsHud(){
+    const int x=8,top=6,h=48;
+    // Two compact upper-left trays: realm/resources, then worker and army tools.
+    arcFrame(x,top,302,h);
+    for(int i=0;i<3;++i)arcTab(x+8+i*34,top+8,28,30,dockTab==i,i);
+    line(x+113,top+7,x+113,top+h-7,"#a9b5c3");
+    const auto&r=game.resources();
+    struct Res{int value;const char*key;};
+    const Res resources[]={{r.wood,"res_0"},{r.stone,"res_1"},{r.food,"res_2"},{r.gold,"res_3"}};
+    for(int i=0;i<4;++i){const int bx=x+119+i*44;rect(bx,top+7,42,34,"#1b2b4d","#172440");
+      if(!drawArt(resources[i].key,bx+4,top+9,20,20)){if(i==0)iconWood(bx+11,top+20,1);else if(i==1)iconStone(bx+12,top+20,1);else if(i==2)iconFood(bx+12,top+20,1);else iconCoin(bx+12,top+20,1);}
+      pixelText(bx+3,top+37,std::to_string(resources[i].value),"#f0e7ce");}
+    arcFrame(316,top,292,h);
+    arcTab(324,top+8,28,30,false,1);arcTab(358,top+8,28,30,false,2);arcTab(392,top+8,28,30,false,3);
+    line(427,top+7,427,top+h-7,"#a9b5c3");
+    for(int i=0;i<4;++i){const int bx=435+i*39;rect(bx,top+8,36,30,"#1b2b4d","#172440");
+      if(i==0){iconPeople(bx+18,top+22,1);pixelText(bx+8,top+36,std::to_string(game.population()),"#f0e7ce");}
+      else if(i==1){iconShield(bx+18,top+22,1);pixelText(bx+12,top+36,std::to_string(game.selectedCount()),"#f0e7ce");}
+      else if(i==2){iconSun(bx+18,top+22,1);pixelText(bx+12,top+36,std::to_string(game.kills()),"#f0e7ce");}
+      else {pixelText(bx+6,top+26,game.paused()?">":"||","#f0e7ce");pixelText(bx+8,top+37,"SPACE","#c0c9d6");}}
+
+    const int y=uiH-54;
+    arcFrame(8,y,310,48);
+    arcTab(16,y+8,28,30,false,0);arcTab(50,y+8,28,30,false,4);arcTab(84,y+8,28,30,false,2);
+    line(119,y+7,119,y+41,"#a9b5c3");
+    text(128,y+17,"HAPPINESS","#d8dfeb");pixelText(204,y+17,"75 / 99","#f0e7ce");
+    text(128,y+34,"POPULATION","#d8dfeb");pixelText(204,y+34,std::to_string(game.population())+" / "+std::to_string(game.populationCap()),"#f0e7ce");
+    text(269,y+17,"BEDS","#d8dfeb");pixelText(269,y+34,std::to_string(std::max(0,game.populationCap()-game.population())),"#f0e7ce");
+
+    const int dockX=324,dockW=std::min(uiW-dockX-8,518);
+    arcFrame(dockX,y,dockW,48);
+    for(int i=0;i<3;++i)arcTab(dockX+8+i*34,y+8,28,30,dockTab==i,i+1);
+    line(dockX+113,y+7,dockX+113,y+41,"#a9b5c3");
+    const int count=6,slotW=std::max(38,(dockW-126)/count);
+    for(int i=0;i<count;++i){const int bx=dockX+119+i*slotW;rect(bx,y+8,slotW-4,30,"#21365d","#172440");
+      if(dockTab==0){
+        if(i==0)drawArt("cottage",bx+5,y+9,24,24);
+        else if(i==1)iconWood(bx+17,y+22,1);
+        else if(i==2)iconStone(bx+17,y+22,1);
+        else if(i==3)iconWheat(bx+17,y+22,1);
+        else if(i==4)drawArt("barracks",bx+5,y+9,24,24);
+        else iconSwords(bx+17,y+22,1);
+        pixelText(bx+slotW-16,y+34,std::to_string(i+1),"#d7dbe0");
+      }else if(dockTab==1){iconPeople(bx+slotW/2-2,y+21,1);pixelText(bx+slotW/2-7,y+35,std::string(1,"VRKEMP"[i]),"#f0e7ce");}
+      else{iconSun(bx+slotW/2-2,y+21,1);pixelText(bx+slotW/2-7,y+35,std::to_string(i+1),"#f0e7ce");}
+    }
+    // Small fast controls live at the far edge and remain visible without covering the map.
+  }
+  bool compactHudClick(int x,int y,unsigned state){
+    const int cx=static_cast<int>(std::lround((x-uiOffX)/std::max(1.0,u)));
+    const int cy=static_cast<int>(std::lround((y-uiOffY)/std::max(1.0,u)));
+    if(cy>=6&&cy<54){
+      if(cx>=16&&cx<110){dockTab=std::clamp((cx-16)/34,0,2);uiAudio().playClick();return true;}
+      if(cx>=324&&cx<426){dockTab=std::clamp((cx-324)/34,0,2);uiAudio().playClick();return true;}
+      if(cx>=552&&cx<590){game.togglePause();return true;}
+      if(cx>=0&&cx<608)return true;
+      return false;
+    }
+    const int bottom=uiH-54;
+    if(cy>=bottom&&cy<uiH){
+      if(cx>=16&&cx<44){centerOnKeep();return true;}
+      if(cx>=50&&cx<78){techMenu=true;return true;}
+      if(cx>=84&&cx<112){campaignMenu=true;return true;}
+      const int dockX=324,dockW=std::min(uiW-dockX-8,518);
+      if(cx>=dockX&&cx<dockX+113){if(cx>=dockX+8&&cx<dockX+110)dockTab=std::clamp((cx-dockX-8)/34,0,2);return true;}
+      if(cx>=dockX+119&&cx<dockX+dockW){
+        const int slotW=std::max(38,(dockW-126)/6),i=(cx-dockX-119)/slotW;
+        if(i<0||i>=6)return true;
+        if(dockTab==0)togglePlacement(BuildKeys[i]);
+        else if(dockTab==1){placing=flareMode=attackMode=moveMode=rallyMode=false;game.recruit(TrainKeys[i]);}
+        else useTech(i);
+        (void)state;return true;
+      }
+      return cx>=8&&cx<318;
+    }
+    return false;
   }
   // Per-stage render timing, reported by RR_BENCH when a capture run exits.
   long long stageNs[3]{}; long long benchFrames{};
@@ -1241,11 +1340,11 @@ struct Frontend {
     stageNs[1]+=std::chrono::duration_cast<std::chrono::nanoseconds>(presentStart-hudStart).count();
     stageNs[2]+=std::chrono::duration_cast<std::chrono::nanoseconds>(end-presentStart).count();
     ++benchFrames;}
-  void overlayCard(const char*title,const char*subtitle){rect(ViewW/2-255,ViewH/2-250,510,500,"#282933","#b99a67");rect(ViewW/2-255,ViewH/2-250,510,58,"#37323b","#b99a67");text(ViewW/2-224,ViewH/2-214,title,"#f1d28c");text(ViewW/2-224,ViewH/2-195,subtitle,"#c2b9a8");}
-  void drawTechMenu(){overlayCard("ROYAL CODEX","Click a technology or press 1-9 | Escape closes");int y=ViewH/2-157;for(int i=0;i<9;++i){Technology t=TechList[i];const bool done=game.researched(t);const char*shade=done?"#84b57b":"#e8dcc4";text(ViewW/2-220,y,"["+std::to_string(i+1)+"]  "+std::string(TechNames[i])+(done?"  (DONE)":""),shade);y+=36;}text(ViewW/2-220,ViewH/2+186,"Sanctum and Prismatic Rites require Keep Tier II; troop recipes need their blueprint.","#aaa79d");}
-  void drawCampaignMenu(){overlayCard("FRONTIER CAMPAIGN","Click a realm or press 1-3 | locked chapters require victory");for(int i=0;i<3;++i){const bool open=i+1<=game.unlockedRealm();const int y=ViewH/2-155+i*72;text(ViewW/2-220,y,"["+std::to_string(i+1)+"]  "+std::string(RealmNames[i])+(open?"":"  (LOCKED)"),open?"#f0d48a":"#77777a");text(ViewW/2-185,y+23,i==0?"Meadow frontier | establish a first settlement":i==1?"Amber canyon | stronger enemy camps":"Obsidian border | final campaign realm","#b5b1a6");}text(ViewW/2-220,ViewH/2+105,"Your active realm will be replaced when you travel.","#aaa79d");}
-  void drawHelp(){overlayCard("FRONTIER FIELD GUIDE","Controls and strategy");const char*rows[]={"WASD / arrows     Pan camera; wheel zooms around the pointer.","Left-click           Select units, place buildings, or cast the Flare.","Right-click          Move selected troops; click enemies to engage.","1-0                   Select building placement; Escape cancels.","V / R / K / E       Train villagers, spearmen, knights, archers.","M / P                 Train Sunweavers and Prism Paladins.","F / Z / X / Q         Army select / move / attack / Solar Flare.","T / U / C / J       Research / upgrade / campaign / guide.","Space                  Pause. F1-F5 assign worker resource roles.","Explore outward: fog hides enemy camps until your scouts approach.","Villagers gather finite nearby deposits and return to settlement.","Winter freezes lakes; rain and snow reduce vision."};int y=ViewH/2-155;for(auto row:rows){text(ViewW/2-222,y,row,"#ded6c5");y+=27;}text(ViewW/2-220,ViewH/2+188,"Press Escape or J to close.","#e7c978");}
-  void drawRelicMenu(){overlayCard("CHOOSE A RELIC","Choose one permanent boon for this realm");const auto&choices=game.relicChoices();for(size_t i=0;i<choices.size();++i){const int y=ViewH/2-153+static_cast<int>(i)*84;text(ViewW/2-220,y,"["+std::to_string(i+1)+"]  "+relicName(choices[i]),"#f0d48a");text(ViewW/2-185,y+24,relicDescription(choices[i]),"#d5d0c5");}text(ViewW/2-220,ViewH/2+181,"Choice pauses the realm until selected.","#aaa79d");}
+  void overlayCard(const char*title,const char*subtitle){rect(uiW/2-255,uiH/2-250,510,500,"#282933","#b99a67");rect(uiW/2-255,uiH/2-250,510,58,"#37323b","#b99a67");text(uiW/2-224,uiH/2-214,title,"#f1d28c");text(uiW/2-224,uiH/2-195,subtitle,"#c2b9a8");}
+  void drawTechMenu(){overlayCard("ROYAL CODEX","Click a technology or press 1-9 | Escape closes");int y=uiH/2-157;for(int i=0;i<9;++i){Technology t=TechList[i];const bool done=game.researched(t);const char*shade=done?"#84b57b":"#e8dcc4";text(uiW/2-220,y,"["+std::to_string(i+1)+"]  "+std::string(TechNames[i])+(done?"  (DONE)":""),shade);y+=36;}text(uiW/2-220,uiH/2+186,"Sanctum and Prismatic Rites require Keep Tier II; troop recipes need their blueprint.","#aaa79d");}
+  void drawCampaignMenu(){overlayCard("FRONTIER CAMPAIGN","Click a realm or press 1-3 | locked chapters require victory");for(int i=0;i<3;++i){const bool open=i+1<=game.unlockedRealm();const int y=uiH/2-155+i*72;text(uiW/2-220,y,"["+std::to_string(i+1)+"]  "+std::string(RealmNames[i])+(open?"":"  (LOCKED)"),open?"#f0d48a":"#77777a");text(uiW/2-185,y+23,i==0?"Meadow frontier | establish a first settlement":i==1?"Amber canyon | stronger enemy camps":"Obsidian border | final campaign realm","#b5b1a6");}text(uiW/2-220,uiH/2+105,"Your active realm will be replaced when you travel.","#aaa79d");}
+  void drawHelp(){overlayCard("FRONTIER FIELD GUIDE","Controls and strategy");const char*rows[]={"WASD / arrows     Pan camera; wheel zooms around the pointer.","Left-click           Select units, place buildings, or cast the Flare.","Right-click          Move selected troops; click enemies to engage.","1-0                   Select building placement; Escape cancels.","V / R / K / E       Train villagers, spearmen, knights, archers.","M / P                 Train Sunweavers and Prism Paladins.","F / Z / X / Q         Army select / move / attack / Solar Flare.","T / U / C / J       Research / upgrade / campaign / guide.","Space                  Pause. F1-F5 assign worker resource roles.","Explore outward: fog hides enemy camps until your scouts approach.","Villagers gather finite nearby deposits and return to settlement.","Winter freezes lakes; rain and snow reduce vision."};int y=uiH/2-155;for(auto row:rows){text(uiW/2-222,y,row,"#ded6c5");y+=27;}text(uiW/2-220,uiH/2+188,"Press Escape or J to close.","#e7c978");}
+  void drawRelicMenu(){overlayCard("CHOOSE A RELIC","Choose one permanent boon for this realm");const auto&choices=game.relicChoices();for(size_t i=0;i<choices.size();++i){const int y=uiH/2-153+static_cast<int>(i)*84;text(uiW/2-220,y,"["+std::to_string(i+1)+"]  "+relicName(choices[i]),"#f0d48a");text(uiW/2-185,y+24,relicDescription(choices[i]),"#d5d0c5");}text(uiW/2-220,uiH/2+181,"Choice pauses the realm until selected.","#aaa79d");}
   std::string relicDescription(Relic r)const{switch(r){case Relic::VanguardBanner:return "Spearmen and Knights deal +5 damage.";case Relic::SunfeatherQuiver:return "Archers, Mages and towers attack faster.";case Relic::GoldenHarvest:return "Villagers carry more from each resource node.";case Relic::Hearthstone:return "+8 population capacity.";case Relic::LionheartCrest:return "Melee troops regenerate health over time.";case Relic::ArclandsConduit:return "Solar Flare recharges faster.";case Relic::RadiantPrism:return "Your troops and towers deal bonus damage.";}return "";}
   void keyDown(RRKeyEvent&e){const RRKeySym k=rrKeySymbol(&e,0);const bool shift=(e.state&ShiftMask)!=0;
     if(k==RRKey_Tab){dockTab=(dockTab+1)%3;return;}
@@ -1316,7 +1415,9 @@ int runFrontend() {
             const bool startInWorld=ui.selectStartY>ui.HEADER&&ui.selectStartY<ViewH-132*ui.blitScale()&&!ui.onMinimap(static_cast<int>(std::lround(ui.selectStartX/ui.blitScale())),static_cast<int>(std::lround(ui.selectStartY/ui.blitScale())));
             if((ui.moveMode||ui.attackMode)&&inWorld&&(!box||startInWorld)&&!ui.placing&&!ui.flareMode&&!ui.techMenu&&!ui.campaignMenu&&!ui.helpMenu&&!ui.game.relicChoicePending()){ui.worldAt(e.xbutton.x,e.xbutton.y);ui.game.command(ui.mouseWX,ui.mouseWY,ui.attackMode,ui.moveMode);ui.attackMode=ui.moveMode=false;}
             else if(box){if(startInWorld&&inWorld&&!ui.placing&&!ui.flareMode&&!ui.techMenu&&!ui.campaignMenu&&!ui.helpMenu&&!ui.game.relicChoicePending())ui.game.selectRectangle(ui.selectStartWX,ui.selectStartWY,ui.mouseWX,ui.mouseWY,(e.xbutton.state&ShiftMask)!=0);}
-            else ui.click(hx,hy,e.xbutton.state);
+            else if(ui.game.relicChoicePending()||ui.techMenu||ui.campaignMenu||ui.helpMenu)
+              ui.click(static_cast<int>((hx-ui.uiOffX)/ui.u),static_cast<int>((hy-ui.uiOffY)/ui.u),e.xbutton.state);
+            else if(!ui.compactHudClick(hx,hy,e.xbutton.state))ui.worldClick(hx,hy,e.xbutton.state);
           }
           ui.selectDragging=false;
         }
