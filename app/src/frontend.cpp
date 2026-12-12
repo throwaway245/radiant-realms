@@ -299,7 +299,7 @@ struct Frontend {
 #endif
   }
   static std::uint32_t argb(const char*hex){if(!hex||hex[0]!='#')return 0xff000000u;unsigned r=0,g=0,b=0;std::sscanf(hex,"#%2x%2x%2x",&r,&g,&b);return 0xff000000u|(r<<16)|(g<<8)|b;}
-  void clearPixelCanvas(std::uint32_t colour){const size_t span=pixelBuffer.size();for(size_t i=0;i<span;++i)pixelBuffer[i]=colour;}
+  void clearPixelCanvas(std::uint32_t colour){std::fill(pixelBuffer.begin(),pixelBuffer.end(),colour);}
   // Opaque axis-aligned fill in canvas space.
   void cFill(int x,int y,int w,int h,std::uint32_t colour){
     int x0=std::max(0,x),y0=std::max(0,y),x1=std::min(canvasW,x+w),y1=std::min(canvasH,y+h);
@@ -541,7 +541,7 @@ struct Frontend {
   void drawBuildingRange(){const auto*b=selectedBuilding();if(!b||!visible(*b))return;double range=b->kind==BuildingKind::Watchtower?275:b->kind==BuildingKind::Stronghold?255:b->kind==BuildingKind::EnemyTower?250:0;if(range<=0)return;
     if(game.tile(static_cast<int>(b->x/TileSize),static_cast<int>(b->y/TileSize)).terrain==Terrain::Hill)range+=48;const double z=viewZoom();const int r=static_cast<int>(range*z);
     cDashedEllipse(worldX(b->x),worldY(b->y),r,r,argb("#d9c86b"),std::max(1,static_cast<int>(std::round(2*z))));}
-  void drawBuildingSelection(){const auto*b=selectedBuilding();if(!b||!visible(*b))return;const double z=viewZoom();const int cx=static_cast<int>((b->x-camX)*z),cy=static_cast<int>((b->y-camY)*z),hx=static_cast<int>(b->width*TileSize*z/2),hy=static_cast<int>(b->height*TileSize*z/2);const char*shade=b->faction==Faction::Player?"#f8e5a9":"#d86b6a";for(int dx:{-1,1})for(int dy:{-1,1}){const int x=cx+dx*hx,y=cy+dy*hy;line(x+(dx>0?-15:0),y,x+(dx>0?1:16),y,shade);line(x,y+(dy>0?-11:0),x,y+(dy>0?1:12),shade);}}
+  void drawBuildingSelection(){const auto*b=selectedBuilding();if(!b||!visible(*b))return;const double z=viewZoom();const int cx=static_cast<int>((b->x-camX)*z),cy=static_cast<int>((b->y-camY)*z),hx=static_cast<int>(b->width*TileSize*z/2),hy=static_cast<int>(b->height*TileSize*z/2);const char*shade=b->faction==Faction::Player?"#f8e5a9":"#d86b6a";for(int dx:{-1,1})for(int dy:{-1,1}){const int x=cx+dx*hx,y=cy+dy*hy;line(x+(dx>0?-15:0),y,x+(dx>0?1:16),y,shade);line(x,y+(dy>0?-11:0),x,y+(dy>0?1:12),shade);}if(b->rallySet&&game.canSetRallyPoint(b->id)){const int startX=worldX(b->x),startY=worldY(b->y+b->height*TileSize*.5+8),targetX=worldX(b->rallyX),targetY=worldY(b->rallyY);cLine(startX,startY,targetX,targetY,argb("#d9b976"),std::max(1,static_cast<int>(z)));const int radius=std::max(5,static_cast<int>(11*z));cEllipse(targetX,targetY,radius,radius/2+2,argb("#f0d48a"),false,std::max(1,static_cast<int>(z)));cEllipse(targetX,targetY,std::max(2,radius/3),std::max(2,radius/6),argb("#f0d48a"),true);}}
   void drawGroundEffects(){const double z=viewZoom();for(const auto&e:game.groundEffects())if(visible(e.x,e.y)){const double progress=1.0-e.life/std::max(.001,e.maxLife),scale=e.kind==GroundEffectKind::SolarFlare?.72+.28*progress:.4+.7*progress;
     const int rx=std::max(2,static_cast<int>(std::round(e.radius*scale*z))),ry=e.kind==GroundEffectKind::SolarFlare?rx:std::max(2,static_cast<int>(std::round(e.radius*.65*scale*z)));
     cEllipse(worldX(e.x),worldY(e.y),rx,ry,argb(e.color.c_str()),false,std::max(1,static_cast<int>(std::round((e.kind==GroundEffectKind::SolarFlare?4:3)*z))));

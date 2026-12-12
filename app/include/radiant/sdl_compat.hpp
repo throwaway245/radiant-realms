@@ -1,8 +1,8 @@
 #pragma once
 // Minimal SDL3-backed compatibility layer for the existing immediate-mode game UI.
 // All platforms share this window, input, primitive drawing, and image path.
-// The X11-flavoured names are retained so the game code stays untouched; every
-// call below is a thin wrapper over SDL3's SDL_Render API.
+// The X11-flavoured names are retained to keep the game frontend compact; the
+// default window renderer is SDL_GPU-backed, with SDL_Render as its common API.
 #include <SDL3/SDL.h>
 #include <SDL3_image/SDL_image.h>
 #include <algorithm>
