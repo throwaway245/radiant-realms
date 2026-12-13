@@ -68,7 +68,13 @@ void incrementalElevation() {
 void hillsAndFootprints() {
   LevelEditor editor(Level(48));
   editor.begin(Tool::Raise, 1);
-  assert(editor.paint(21, 23) && editor.paint(26, 23) && editor.paint(26, 26));
+  assert(editor.paint(21, 23));  // 3x3 over x20..22, y22..24
+  editor.interrupt();  // no stroke interpolation between separate passes
+  assert(editor.paint(24, 23));  // 3x3 over x23..25, y22..24
+  editor.interrupt();
+  assert(editor.paint(27, 23));  // 3x3 over x26..28, y22..24
+  editor.interrupt();
+  assert(editor.paint(26, 26));  // 3x3 over x25..27, y25..27
   editor.finish();
   assert(editor.level().cell(24, 23).elevated());
   assert(!editor.level().cell(24, 25).elevated());
