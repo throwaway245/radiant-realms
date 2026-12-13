@@ -41,9 +41,17 @@ int main() {
   assert(game.tile(-1, 0).terrain == Terrain::Void);
   assert(game.tile(0, 0).terrain == Terrain::Cliff);
   assert(game.tile(homeX, homeY).terrain == Terrain::Cobble); // The Keep stands on the market plaza.
-  bool testedSheerHillEdge=false,testedHillRamp=false;
-  for(int y=1;y<game.height()-1;++y)for(int x=1;x<game.width()-1;++x){const auto t=game.tile(x,y).terrain;if(t==Terrain::Ramp&&game.walkable((x+.5)*TileSize,(y+.5)*TileSize))testedHillRamp=true;const auto east=game.tile(x+1,y).terrain;const auto plain=[](Terrain q){return q!=Terrain::Water&&q!=Terrain::Cliff&&q!=Terrain::Void&&q!=Terrain::Ramp;};if((t==Terrain::Hill&&plain(east)&&east!=Terrain::Hill)||(east==Terrain::Hill&&plain(t)&&t!=Terrain::Hill)){const double edge=(x+1)*TileSize,cy=(y+.5)*TileSize;assert(!game.walkable(edge-5,cy)&&!game.walkable(edge+5,cy));testedSheerHillEdge=true;break;}}
-  assert(testedSheerHillEdge&&testedHillRamp);
+  bool testedSheerHillEdge = false, testedSlope = false;
+  for (int y = 1; y < game.height() - 1; ++y) for (int x = 1; x < game.width() - 1; ++x) {
+    const auto& t = game.tile(x, y);
+    if (t.slope() && game.walkable((x + .5) * TileSize, (y + .5) * TileSize)) testedSlope = true;
+    if (t.cliffTo(game.tile(x + 1, y))) {
+      const double edge = (x + 1) * TileSize, cy = (y + .5) * TileSize;
+      assert(!game.walkable(edge - 5, cy) && !game.walkable(edge + 5, cy));
+      testedSheerHillEdge = true;
+    }
+  }
+  assert(testedSheerHillEdge && testedSlope);
   assert(game.resources().wood == 240);
   assert(!game.canPlace(BuildingKind::Cottage, game.width() * TileSize / 2.0, game.height() * TileSize / 2.0));
 

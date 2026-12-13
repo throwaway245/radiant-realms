@@ -44,32 +44,51 @@ void circleAndBrushes() {
 }
 
 void hillsAndFootprints() {
-  Level level(48);
-  assert(!level.apply(Tool::Mesa, 3, 3));
-  assert(level.apply(Terrain::Dirt, 22, 26));
-  assert(level.apply(Tool::Plateau, 24, 24));
-  assert(!level.apply(Tool::Knoll, 26, 26));
-  assert(level.terrain(24, 24) == Terrain::Hill);
-  assert(level.terrain(22, 26) == Terrain::Cliff);
-  assert(!level.apply(Terrain::Water, 24, 29));
-  assert(!level.apply(Terrain::Water, 22, 26));
-  assert(!level.apply(PropKind{UnitKind::Raider}, 24, 28));
-  assert(!level.apply(PropKind{BuildingKind::Cottage}, 21, 23));
-  assert(level.apply(PropKind{BuildingKind::Cottage}, 22, 23));
-  assert(!level.apply(PropKind{Deposit::Stone}, 21, 22));
-  assert(level.apply(Tool::Stairs, 25, 22));
-  for (int y = 25; y < 29; ++y) {
-    assert(level.terrain(24, y) == Terrain::Cliff);
-    assert(level.terrain(25, y) == Terrain::Ramp);
+  LevelEditor editor(Level(48));
+  editor.begin(Tool::Raise, 1);
+  assert(editor.paint(21, 23) && editor.paint(26, 23) && editor.paint(26, 26));
+  editor.finish();
+  assert(editor.level().cell(24, 23).elevated());
+  assert(!editor.level().cell(24, 25).elevated());
+  editor.begin(Tool::Slope, 0);
+  assert(editor.paint(22, 22) && editor.paint(25, 22));
+  editor.finish();
+  for (int x = 22; x <= 25; ++x) assert(editor.level().cell(x, 22).slope());
+  assert(editor.undo() && !editor.level().cell(23, 22).slope());
+  assert(editor.undo() && !editor.level().cell(23, 22).elevated());
+  assert(editor.redo() && editor.redo());
+  editor.begin(Tool::Lower, 0);
+  assert(editor.paint(26, 24) && editor.paint(26, 26));
+  editor.finish();
+  assert(!editor.level().cell(26, 25).elevated());
+  assert(editor.level().cell(25, 25).elevated());
+
+  Level level = editor.level();
+  assert(!level.apply(Tool::Raise, 3, 3));
+  assert(!level.apply(Tool::Slope, 18, 23));  // plain
+  assert(!level.apply(Tool::Slope, 22, 23));  // interior
+  assert(!level.apply(Terrain::Water, 22, 22));
+  assert(!level.apply(PropKind{UnitKind::Raider}, 22, 22));
+  assert(!level.apply(PropKind{BuildingKind::Cottage}, 20, 24));
+  assert(!level.apply(PropKind{BuildingKind::Cottage}, 22, 23));
+  assert(level.apply(PropKind{BuildingKind::Cottage}, 22, 24));
+  assert(!level.apply(PropKind{Deposit::Stone}, 21, 23));
+  assert(!level.apply(Tool::Lower, 22, 23));
+  assert(!level.apply(Tool::Slope, 21, 24));
+  assert(level.apply(Tool::Erase, 21, 23) && level.props().empty());
+  assert(level.apply(Tool::Raise, 22, 21));  // the opening became interior
+  assert(!level.cell(22, 22).slope() && level.cell(22, 22).elevated());
+  assert(level.apply(Tool::Raise, 23, 22));  // close just one opening
+  assert(!level.cell(23, 22).slope() && level.cell(24, 22).slope());
+  for (const auto ground : {Terrain::Dirt, Terrain::Sand, Terrain::Corrupted, Terrain::Water}) {
+    assert(level.apply(ground, 24, 23));
+    assert(level.apply(Tool::Lower, 24, 23));
+    assert(level.terrain(24, 23) == ground && !level.cell(24, 23).elevated());
+    assert(level.apply(Tool::Raise, 24, 23));
+    assert(level.terrain(24, 23) == ground);
   }
-  assert(!level.apply(PropKind{DecorationKind::Rock}, 25, 24));
-  assert(level.apply(Tool::Lower, 25, 27));
-  assert(level.terrain(22, 26) == Terrain::Dirt);
-  assert(level.props().size() == 1);
-  assert(level.apply(Tool::Erase, 21, 22) && level.props().empty());
-  assert(level.apply(Terrain::Water, 24, 24));
-  assert(!level.apply(Tool::Plateau, 24, 24));
-  assert(!level.apply(PropKind{Deposit::Fir}, 24, 24));
+  assert(!level.apply(PropKind{Deposit::Fir}, 24, 23));
+  assert(!level.apply(Tool::Slope, 24, 23));
 }
 
 void persistenceAndPlay(const std::filesystem::path& folder) {
@@ -79,8 +98,11 @@ void persistenceAndPlay(const std::filesystem::path& folder) {
   assert(game.save(save.string()));
   Level level;
   assert(level.apply(Terrain::Corrupted, 54, 30));
-  assert(level.apply(Tool::Plateau, 36, 36));
-  assert(level.apply(Tool::Stairs, 37, 36));
+  for (int y = 34; y <= 38; ++y) for (int x = 34; x <= 38; ++x)
+    if (x != 38 || y != 38) assert(level.apply(Tool::Raise, x, y));
+  assert(level.apply(Terrain::Dirt, 37, 38));
+  assert(level.apply(Tool::Slope, 37, 38));
+  assert(level.apply(Tool::Slope, 34, 35));
   assert(level.apply(PropKind{Deposit::Gold}, 34, 34));
   assert(level.apply(PropKind{Deposit::Oak}, 28, 26));
   assert(!level.apply(Terrain::Water, 28, 26));
@@ -95,14 +117,17 @@ void persistenceAndPlay(const std::filesystem::path& folder) {
   assert(editor.open(file));
   const auto& copy = editor.level();
   assert(copy.diameter() == 72 && !editor.dirty());
-  for (int y = 0; y < 72; ++y) for (int x = 0; x < 72; ++x)
+  for (int y = 0; y < 72; ++y) for (int x = 0; x < 72; ++x) {
     assert(copy.terrain(x, y) == level.terrain(x, y));
+    assert(copy.cell(x, y).elevation == level.cell(x, y).elevation);
+  }
   game.startLevel(copy, LevelMode::Edit);
   assert(game.authored() && game.paused() && game.width() == game.height());
   assert(game.tile(1, 36).visible && !game.tile(0, 0).seen);
-  assert(game.tile(37, 38).terrain == Terrain::Ramp);
-  assert(game.walkable(37.5 * TileSize, 38.5 * TileSize));
-  assert(!game.walkable(36.5 * TileSize, 38.5 * TileSize));
+  assert(game.tile(37, 38).terrain == Terrain::Dirt && game.tile(37, 38).slope());
+  assert(game.walkable(37.5 * TileSize, 39 * TileSize));
+  assert(!game.walkable(36.5 * TileSize, 39 * TileSize));
+  assert(game.walkable(36.5 * TileSize, 39.5 * TileSize));
   assert(game.nodes().size() == 2 && game.nodes()[1].oak && game.nodes()[0].amount > 0);
   assert(game.decorations().size() == 1 && game.decorations()[0].kind == DecorationKind::Wagon);
   assert(game.units().size() == 2 && game.units()[1].faction == Faction::Enemy);
@@ -128,11 +153,23 @@ void persistenceAndPlay(const std::filesystem::path& folder) {
   badMask[badMask.find('.')] = 'g';
   auto badId = data;
   badId.replace(badId.find("b 0 "), 4, "b 99 ");
-  for (const auto& invalid : {badMask, badId, data.substr(0, data.size() - 8), data + "extra", std::string("RADIANT_LEVEL 1\n9999999")}) {
+  auto badHeight = data, interiorSlope = data;
+  const auto heights = data.find("\n00000") + 1;
+  badHeight[heights] = '1';  // outside the realm
+  interiorSlope[heights + 36 * 73 + 36] = 's';
+  for (const auto& invalid : {badMask, badId, badHeight, interiorSlope, data.substr(0, data.size() - 8), data + "extra", std::string("RADIANT_LEVEL 1\n9999999")}) {
     std::ofstream(broken) << invalid;
     assert(!editor.open(broken));
     assert(editor.level().props().size() == level.props().size());
   }
+
+  const auto legacy = folder / "legacy.rrlevel";
+  std::ofstream(legacy) << "RADIANT_LEVEL 1\n" << data.substr(data.find('\n') + 1, heights - data.find('\n') - 1)
+                        << "1\n34 34 5 9 37\n1\nn 4 34 34\n";
+  assert(editor.open(legacy));
+  assert(editor.level().cell(37, 38).slope() && editor.level().cell(34, 34).elevated());
+  assert(!editor.level().cell(36, 39).elevated() && editor.level().props().size() == 1);
+  assert(editor.save(legacy) && editor.open(legacy) && editor.level().cell(37, 38).slope());
 }
 
 void controls(const std::filesystem::path& folder) {
@@ -145,6 +182,11 @@ void controls(const std::filesystem::path& folder) {
   ui.act(A::New);
   assert(!ui.overWorld(480, 270));
   assert(ui.act(A::Create, 48) == R::Center);
+  ui.act(A::Tab, 1);
+  assert(ui.brush() == Brush{Tool::Raise} && ui.brush(true) == Brush{Tool::Lower});
+  ui.act(A::Larger);
+  ui.act(A::Pick, 1);
+  assert(ui.brushRadius() == 1 && ui.brush() == Brush{Tool::Slope});
   for (auto [tab, x] : {std::pair{4, 12}, std::pair{7, 34}}) {
     ui.act(A::Tab, tab);
     ui.document.begin(ui.brush(), ui.brushRadius());

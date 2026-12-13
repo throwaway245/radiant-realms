@@ -12,11 +12,10 @@ void LevelEditor::begin(Brush brush, int radius) {
   brush_ = brush;
   stroke_ = level();
   const auto* prop = std::get_if<PropKind>(&brush);
-  const bool terrain = std::holds_alternative<Terrain>(brush);
-  continuous_ = terrain || brush == Brush{Tool::Erase} ||
-                (prop && (std::holds_alternative<Deposit>(*prop) || std::holds_alternative<DecorationKind>(*prop) ||
-                          *prop == PropKind{BuildingKind::StoneWall}));
-  radius_ = terrain ? std::clamp(radius, 0, 3) : 0;
+  const bool paint = !prop && brush != Brush{Tool::Erase};
+  continuous_ = !prop || std::holds_alternative<Deposit>(*prop) || std::holds_alternative<DecorationKind>(*prop) ||
+                *prop == PropKind{BuildingKind::StoneWall};
+  radius_ = paint ? std::clamp(radius, 0, 3) : 0;
 }
 
 bool LevelEditor::paint(int x, int y) {
