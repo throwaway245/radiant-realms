@@ -61,7 +61,7 @@ void SoundEngine::mix(float* out, int frames) {
         case Wave::Sawtooth: sample = 2.0 * v.phase - 1.0; break;
         case Wave::Sine: sample = std::sin(2.0 * Pi * v.phase); break;
       }
-      // Match the WebAudio envelope: linear attack, exponential decay to silence.
+      // Linear attack with an exponential decay to silence.
       const double envelope = std::exp(-4.5 * t) * std::min(1.0, (v.duration - time) * 400.0);
       out[i] += static_cast<float>(sample * envelope * v.gain);
     }

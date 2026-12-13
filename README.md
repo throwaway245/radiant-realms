@@ -2,15 +2,9 @@
 
 Radiant Realms is a playable, real-time strategy prototype. Build a settlement, gather finite resources, and lead your company through three campaign realms.
 
-## Run the redesign
+## Native game
 
-From the repository root, run `npm install` and `npm run dev`. The game opens directly in Sunlit Meadowlands, with a Keep, villagers, and a small company ready to command. Run `npm run build` for a production build.
-
-The redesigned browser entry point is `src/App.tsx`. It uses the strategy engine in `prototype/src/game/`; the original prototype shell remains in `prototype/` for reference.
-
-## Native C++ port
-
-The native C++17 game lives in [`app/`](app/) alongside the browser prototype. Build and test it with CMake:
+The maintained C++17 game lives in [`app/`](app/). Build and test it with CMake:
 
 ```sh
 cmake -S app -B app/build -DCMAKE_BUILD_TYPE=Release
