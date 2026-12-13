@@ -8,10 +8,9 @@
 
 namespace radiant {
 
-// Small square/triangle/saw/sine synthesiser that mirrors the browser
-// prototype's RetroSoundEngine (see prototype/src/game/sound.ts). It is a pure
-// mixer: every requested tone is queued and rendered on the SDL audio thread,
-// so the game loop never blocks on audio.
+// Small square/triangle/saw/sine synthesiser. It is a pure mixer: every
+// requested tone is queued and rendered on the SDL audio thread, so the game
+// loop never blocks on audio.
 class SoundEngine {
  public:
   enum class Wave : std::uint8_t { Square, Triangle, Sawtooth, Sine };

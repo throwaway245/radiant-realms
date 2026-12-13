@@ -1,0 +1,9 @@
+# CMake build trees
+/build/
+/app/build/
+
+# Editor/OS metadata
+.vs/
+*.user
+*.suo
+.DS_Store

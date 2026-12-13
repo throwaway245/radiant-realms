@@ -4,6 +4,12 @@ set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
+# FetchContent's modern timestamp behavior avoids stale extracted sources when
+# a pinned archive URL changes. Keep compatibility with the minimum CMake 3.16.
+if(POLICY CMP0135)
+  cmake_policy(SET CMP0135 NEW)
+endif()
+
 include(FetchContent)
 set(SKIP_INSTALL_ALL ON CACHE BOOL "" FORCE)
 # SDL3 is pinned to the current GPU API used by the direct scene renderer. The
@@ -64,59 +70,58 @@ FetchContent_MakeAvailable(SDL3)
 FetchContent_Declare(SDL3_image URL https://codeload.github.com/libsdl-org/SDL_image/tar.gz/refs/tags/release-3.4.10)
 FetchContent_MakeAvailable(SDL3_image)
 
+# Shared settings for every first-party target. Keeping these on an interface
+# target prevents drift between the engine, frontend, and test executables.
+add_library(radiant_build_options INTERFACE)
+target_compile_features(radiant_build_options INTERFACE cxx_std_17)
+if(MSVC)
+  target_compile_options(radiant_build_options INTERFACE /W4)
+else()
+  target_compile_options(radiant_build_options INTERFACE -Wall -Wextra -Wpedantic)
+endif()
+
+# Release builds define NDEBUG, but the lightweight test executables use assert.
+add_library(radiant_test_options INTERFACE)
+if(MSVC)
+  target_compile_options(radiant_test_options INTERFACE /UNDEBUG)
+else()
+  target_compile_options(radiant_test_options INTERFACE -UNDEBUG)
+endif()
+
+function(radiant_add_test target)
+  add_executable(${target} ${ARGN})
+  target_link_libraries(${target} PRIVATE radiant_build_options radiant_test_options)
+  add_test(NAME ${target} COMMAND ${target})
+endfunction()
+
 add_library(radiant_engine src/engine.cpp src/level.cpp src/level_editor.cpp src/presentation.cpp src/save.cpp src/sound.cpp)
 target_include_directories(radiant_engine PUBLIC include)
-if(MSVC)
-  target_compile_options(radiant_engine PRIVATE /W4)
-else()
-  target_compile_options(radiant_engine PRIVATE -Wall -Wextra -Wpedantic)
-endif()
+target_link_libraries(radiant_engine PUBLIC radiant_build_options SDL3::SDL3)
+target_compile_definitions(radiant_engine PRIVATE RR_HAS_SDL=1)
+
 add_executable(radiant-realms src/main.cpp src/frontend.cpp src/editor_ui.cpp src/gpu_canvas.cpp)
-# SDL3 renamed the static/shared targets; SDL3::SDL3 is either one depending on config.
-target_link_libraries(radiant-realms PRIVATE radiant_engine SDL3::SDL3 SDL3_image::SDL3_image)
-# The engine's retro synthesizer mixes through SDL3's audio device when a window is present.
-if(TARGET SDL3::SDL3)
-  target_compile_definitions(radiant_engine PRIVATE RR_HAS_SDL=1)
-  target_link_libraries(radiant_engine PUBLIC SDL3::SDL3)
-endif()
-target_compile_definitions(radiant-realms PRIVATE RR_HAS_SDL=1 RR_ART_DIR=\"${CMAKE_CURRENT_SOURCE_DIR}/assets\" RR_GPU_SHADER_DIR=\"${CMAKE_CURRENT_SOURCE_DIR}/assets/shaders\")
+target_link_libraries(radiant-realms PRIVATE radiant_build_options radiant_engine SDL3_image::SDL3_image)
+target_compile_definitions(radiant-realms PRIVATE
+  RR_HAS_SDL=1
+  RR_ART_DIR="${CMAKE_CURRENT_SOURCE_DIR}/assets"
+  RR_GPU_SHADER_DIR="${CMAKE_CURRENT_SOURCE_DIR}/assets/shaders")
 if(WIN32)
   # SDL3 still pulls in the Windows platform libraries through its exported target.
   target_link_libraries(radiant-realms PRIVATE user32 gdi32 imm32 setupapi version winmm ole32 oleaut32 uuid)
 endif()
+
 enable_testing()
-add_executable(engine-tests tests/engine_tests.cpp)
+radiant_add_test(engine-tests tests/engine_tests.cpp)
 target_link_libraries(engine-tests PRIVATE radiant_engine)
-if(MSVC)
-  target_compile_options(engine-tests PRIVATE /UNDEBUG)
-else()
-  target_compile_options(engine-tests PRIVATE -UNDEBUG)
-endif()
-add_test(NAME engine-tests COMMAND engine-tests)
-add_executable(terrain-tests tests/terrain_tests.cpp)
+
+radiant_add_test(terrain-tests tests/terrain_tests.cpp)
 target_link_libraries(terrain-tests PRIVATE radiant_engine)
-if(MSVC)
-  target_compile_options(terrain-tests PRIVATE /UNDEBUG)
-else()
-  target_compile_options(terrain-tests PRIVATE -UNDEBUG)
-endif()
-add_test(NAME terrain-tests COMMAND terrain-tests)
-add_executable(level-tests tests/level_tests.cpp src/editor_ui.cpp)
+
+radiant_add_test(level-tests tests/level_tests.cpp src/editor_ui.cpp)
 target_link_libraries(level-tests PRIVATE radiant_engine SDL3_image::SDL3_image)
-if(MSVC)
-  target_compile_options(level-tests PRIVATE /UNDEBUG)
-else()
-  target_compile_options(level-tests PRIVATE -UNDEBUG)
-endif()
-add_test(NAME level-tests COMMAND level-tests)
-add_executable(frontend-tests tests/frontend_tests.cpp)
+
+radiant_add_test(frontend-tests tests/frontend_tests.cpp)
 target_include_directories(frontend-tests PRIVATE include)
 target_link_libraries(frontend-tests PRIVATE SDL3::SDL3 SDL3_image::SDL3_image)
-target_compile_definitions(frontend-tests PRIVATE RR_ART_DIR=\"${CMAKE_CURRENT_SOURCE_DIR}/assets\")
-if(MSVC)
-  target_compile_options(frontend-tests PRIVATE /UNDEBUG)
-else()
-  target_compile_options(frontend-tests PRIVATE -UNDEBUG)
-endif()
-add_test(NAME frontend-tests COMMAND frontend-tests)
+target_compile_definitions(frontend-tests PRIVATE RR_ART_DIR="${CMAKE_CURRENT_SOURCE_DIR}/assets")
 set_tests_properties(frontend-tests PROPERTIES ENVIRONMENT "SDL_VIDEODRIVER=dummy;RR_FORCE_RENDERER=1")
