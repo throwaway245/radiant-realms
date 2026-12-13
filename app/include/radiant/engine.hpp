@@ -59,6 +59,10 @@ struct Unit {
   double pathRetry{};
   WorkerRole role{WorkerRole::Auto}; ArmyStance stance{ArmyStance::Defend}; UnitOrder order{UnitOrder::Idle};
   bool selected{false}, ranged{false}, attackMove{false}, gatherTargetSet{false};
+  // Defenders guard their post: the spot they were last ordered to or settled
+  // on. Villagers run to shelter and keep away from work while fleeTimer runs.
+  double postX{}, postY{}, fleeTimer{};
+  bool fleeing() const { return fleeTimer > 0; }
 };
 struct TrainingOrder { UnitKind kind; double remaining; };
 struct Projectile { int targetId{-1}; int sourceId{-1}; Faction faction{Faction::Player}; UnitKind kind{UnitKind::Archer}; double x{}, y{}, targetX{}, targetY{}, speed{340}, damage{}, splash{}, heal{}; };
@@ -155,11 +159,15 @@ class Engine {
   bool hasRelic(Relic relic) const;
   const std::string& banner() const { return banner_; }
   bool canPlace(BuildingKind kind, double x, double y) const;
+  // A completed player building below full health that villagers may mend.
+  bool canRepair(int buildingId) const;
   bool isBuildingUnlocked(BuildingKind kind) const;
   bool canAfford(BuildingKind kind) const;
   bool walkable(double x, double y) const;
   bool canStep(int x, int y, int nx, int ny) const;
   void reveal(double x, double y, int radius);
+  // The closest free spot on the same level, used for orders and shelter.
+  std::pair<double, double> nearestOpenPoint(double x, double y) const;
 
  private:
   int width_, height_, nextId_{1}, keepId_{-1}, selectedBuildingId_{-1}, selectedNodeIndex_{-1}, keepTier_{1};
@@ -206,6 +214,7 @@ class Engine {
                                                          double halfW, double halfH) const;
   bool addUnit(UnitKind kind, Faction faction, double x, double y, const Building* source = nullptr);
   void updateUnits(double dt);
+  void updateVillagerSafety(Unit& villager, double dt);
   void updateBuildings(double dt);
   void updateEconomy(double dt);
   void updateProjectiles(double dt);

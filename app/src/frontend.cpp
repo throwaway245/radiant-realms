@@ -1096,7 +1096,7 @@ struct Frontend {
     else if(node){if(node->kind==NodeKind::Tree)iconWheat(x+34,y+36,2);else if(node->kind==NodeKind::Gold)iconCoin(x+34,y+38,2);else iconStone(x+34,y+38,2);}
     else iconSun(x+34,y+34,2);
     const std::string title=(b?name(b->kind):unit?name(unit->kind):node?(node->kind==NodeKind::Tree?(node->oak?"Oak Tree":"Fir Tree"):node->kind==NodeKind::Stone?"Stone Outcrop":node->kind==NodeKind::Gold?"Gold Vein":"Berry Bush"):"Settlement");
-    const std::string detail=b?(b->faction==Faction::Enemy?"Dread Horde":b->kind==BuildingKind::Keep?"Town center / Tier "+std::string(b->tier==1?"I":"II"):b->buildProgress<1?"Under construction":"Economy"):unit?(unit->kind==UnitKind::Villager?std::string("Worker / ")+workerRoleName(unit->role):unit->kind==UnitKind::Warden?"Radiant champion":"Royal army"):node?"Resource deposit":"No unit selected";
+    const std::string detail=b?(b->faction==Faction::Enemy?"Dread Horde":b->kind==BuildingKind::Keep?"Town center / Tier "+std::string(b->tier==1?"I":"II"):b->buildProgress<1?"Under construction":game.canRepair(b->id)?"Damaged":"Economy"):unit?(unit->kind==UnitKind::Villager?(unit->fleeing()?std::string("Worker / sheltering"):unit->order==UnitOrder::Build&&game.canRepair(unit->targetId)?std::string("Worker / repairing"):std::string("Worker / ")+workerRoleName(unit->role)):unit->kind==UnitKind::Warden?"Radiant champion":"Royal army"):node?"Resource deposit":"No unit selected";
     text(x+68,y+22,detail,"#c8a978");pixelText(x+68,y+38,title,"#f4e8cb",false);
     if(b||unit||node){
       const double hp=b?b->hp:unit?unit->hp:node?node->amount:0, maxHp=b?b->maxHp:unit?unit->maxHp:node?std::max(1,node->amount):1;
@@ -1104,7 +1104,7 @@ struct Frontend {
       rect(x+69,y+53,static_cast<int>(148*ratio),4,(b&&b->faction==Faction::Enemy)||(unit&&unit->faction==Faction::Enemy)?"#c45f57":"#92bd75");
       text(x+68,y+72,(b&&b->buildProgress<1)?(std::to_string(static_cast<int>(b->buildProgress*100))+"%"):(std::to_string(static_cast<int>(std::ceil(hp)))+" / "+std::to_string(static_cast<int>(maxHp))),"#9ba0a8");
       if(b&&!b->queue.empty()){const double progress=std::clamp(1.0-b->queue.front().remaining/trainingTime(b->queue.front().kind),0.0,1.0);rect(x+10,y+76,w-20,4,"#161a22","#3a3c46");rect(x+11,y+77,static_cast<int>((w-22)*progress),2,"#7dd0d8");text(x+10,y+90,name(b->queue.front().kind)+" in training"+(b->queue.size()>1?" +"+std::to_string(b->queue.size()-1):""),"#9ba0a8");}
-      const std::string hint=b?(b->faction==Faction::Enemy?"Order your army to attack.":b->buildProgress<1?"A villager will build this.":(b->kind==BuildingKind::Keep&&b->tier<2?"U - raise to Citadel II":"V R K E M P - queue units")):unit?(unit->kind==UnitKind::Villager?"F1-F5 - worker role":"Right-click - order"):"Order a villager here.";
+      const std::string hint=b?(b->faction==Faction::Enemy?"Order your army to attack.":b->buildProgress<1?"A villager will build this.":(b->kind==BuildingKind::Keep&&b->tier<2?"U - raise to Citadel II":game.canRepair(b->id)?"Send villagers to repair it.":"V R K E M P - queue units")):unit?(unit->kind==UnitKind::Villager?"F1-F5 - worker role":"Right-click - order"):"Order a villager here.";
       if(textWidth(hint)>w-20){const std::string first=hint.substr(0,hint.size()/2),second=hint.substr(hint.size()/2);text(x+10,y+panelH-24,first,"#8f9499");text(x+10,y+panelH-12,second,"#8f9499");}
       else text(x+10,y+panelH-12,hint,"#8f9499");
     } else {

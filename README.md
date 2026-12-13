@@ -48,6 +48,8 @@ Open `app/` in CLion with the Visual Studio toolchain, build the `radiant-realms
 2. Recruit two Spearmen from the starting Barracks. Press **F** to select your army and right-click to issue orders. Use **Q** to aim the Warden's Solar Flare.
 3. Research defenses or archery, survive raids, then scout northeast. Destroy the Dread Stronghold and the other enemy outposts to unlock the next realm.
 
+Villagers look after themselves: when a raider closes in they drop their work, shelter beside the Keep or the nearest Watchtower, and return to the same deposit once the danger has passed. Right-click a damaged building with villagers selected to repair it, or assign builders (**F5**) and they mend battle damage on their own once nothing is left to construct; repairs are free but take twice as long as construction. Soldiers in the Defend stance guard a post (where they were last ordered or came to rest), only engage threats near it, and walk back once the fight is over, so a garrison cannot be lured away one raider at a time. Aggressive troops still roam freely.
+
 Use WASD or the arrow keys to pan, scroll to zoom, **H** to return to the Keep, and **Space** to pause. On touchscreens, drag to pan and use the Army tab to issue orders. The Field Guide in the bottom bar lists more controls. Your active chapter is saved locally in the browser.
 
 Weather fronts periodically bring rain or snow and reduce unit and building vision. Summer and winter alternate every three minutes: winter freezes lakes and rivers into walkable ice, and summer thaws them. Current climate and weather timers are included in local saves.
