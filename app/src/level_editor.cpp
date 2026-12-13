@@ -16,6 +16,7 @@ void LevelEditor::begin(Brush brush, int radius) {
   continuous_ = !prop || std::holds_alternative<Deposit>(*prop) || std::holds_alternative<DecorationKind>(*prop) ||
                 *prop == PropKind{BuildingKind::StoneWall};
   radius_ = paint ? std::clamp(radius, 0, 3) : 0;
+  visited_.clear();
 }
 
 bool LevelEditor::paint(int x, int y) {
@@ -33,8 +34,10 @@ bool LevelEditor::paint(int x, int y) {
     const int cx = sx + static_cast<int>(std::lround((x - sx) * i / double(steps)));
     const int cy = sy + static_cast<int>(std::lround((y - sy) * i / double(steps)));
     for (int dy = -radius_; dy <= radius_; ++dy)
-      for (int dx = -radius_; dx <= radius_; ++dx)
-        painted |= stroke_->apply(brush_, cx + dx, cy + dy);
+      for (int dx = -radius_; dx <= radius_; ++dx) {
+        const std::pair tile{cx + dx, cy + dy};
+        if (visited_.insert(tile).second) painted |= stroke_->apply(brush_, tile.first, tile.second);
+      }
     if (!continuous_ && painted) break;
   }
   changed_ |= painted;
@@ -57,6 +60,7 @@ void LevelEditor::finish() {
   changed_ = false;
   stroke_.reset();
   last_.reset();
+  visited_.clear();
 }
 
 bool LevelEditor::undo() {

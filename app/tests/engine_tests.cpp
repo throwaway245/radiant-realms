@@ -1,4 +1,5 @@
 #include "radiant/engine.hpp"
+#include "radiant/level.hpp"
 
 #include <algorithm>
 #include <cassert>
@@ -72,7 +73,10 @@ int main() {
   }
   assert(found);
   const int beforeWood = game.resources().wood;
+  game.selectArmy();
+  assert(game.selectedCount()>0);
   assert(game.place(BuildingKind::Cottage, px, py));
+  assert(game.selectedCount()==0);
   assert(game.selectedBuildingId()==game.buildings().back().id);
   assert(game.resources().wood == beforeWood - 65);
   assert(!game.canPlace(BuildingKind::Cottage, px, py));
@@ -375,6 +379,57 @@ int main() {
   assert(!audio.available()); // headless CI has no audio device
   audio.serviceStream();      // streaming without a bound device must be a no-op
   for (float sample : buffer) assert(sample == 0.0f || true);
+
+  Engine queue(56, 40, 120);
+  const auto queueHost = std::find_if(queue.buildings().begin(), queue.buildings().end(), [](const Building& b) {
+    return b.kind == BuildingKind::Barracks && b.faction == Faction::Player;
+  });
+  assert(queueHost != queue.buildings().end());
+  const int queueId = queueHost->id;
+  const Resources initial = queue.resources();
+  assert(queue.queueTraining(queueId, UnitKind::Spearman));
+  assert(queue.queueTraining(queueId, UnitKind::Spearman));
+  assert(queue.resources().wood == initial.wood - 50 && queue.resources().food == initial.food - 90);
+  queue.update(.05);
+  assert(queueHost->queue.front().remaining < 6 && queueHost->queue.front().remaining > 5);
+  assert(!queue.cancelTraining(-1, 0) && !queue.cancelTraining(queueId, 2));
+  assert(queue.cancelTraining(queueId, 1));
+  assert(queue.resources().wood == initial.wood - 25 && queue.resources().food == initial.food - 45);
+  assert(queueHost->queue.size() == 1 && queueHost->queue.front().remaining < 6);
+  assert(queue.cancelTraining(queueId, 0));
+  assert(queueHost->queue.empty() && queue.resources().wood == initial.wood && queue.resources().food == initial.food);
+  assert(queue.banner().find("full refund") != std::string::npos);
+  assert(!queue.cancelTraining(queueId, 0));
+  assert(!queue.recruit(UnitKind::Archer));
+  assert(queue.banner().find("Archery Range") != std::string::npos);
+
+  Level trainingLevel(72);
+  assert(trainingLevel.apply(PropKind{BuildingKind::Keep}, 36, 36));
+  assert(trainingLevel.apply(PropKind{BuildingKind::Barracks}, 28, 36));
+  assert(trainingLevel.apply(PropKind{BuildingKind::Barracks}, 44, 36));
+  assert(trainingLevel.apply(PropKind{BuildingKind::Stronghold}, 60, 20));
+  for (int x = 20; x <= 48; x += 4) assert(trainingLevel.apply(PropKind{BuildingKind::Windmill}, x, 20));
+  Engine fallback;
+  fallback.startLevel(trainingLevel, LevelMode::Play);
+  std::vector<int> hosts;
+  for (const auto& b : fallback.buildings()) if (b.kind == BuildingKind::Barracks) hosts.push_back(b.id);
+  assert(hosts.size() == 2);
+  const int firstHost = hosts[0], secondHost = hosts[1];
+  const auto first = std::find_if(fallback.buildings().begin(), fallback.buildings().end(), [&](const Building& b) { return b.id == firstHost; });
+  fallback.selectAt(first->x, first->y);
+  assert(fallback.selectedBuildingId() == firstHost);
+  for (int i = 0; i < 4; ++i) assert(fallback.queueTraining(firstHost, UnitKind::Spearman));
+  for (int i = 0; i < 110; ++i) fallback.update(.05);
+  assert(fallback.queueTraining(firstHost, UnitKind::Spearman));
+  assert(fallback.recruit(UnitKind::Spearman));
+  const auto second = std::find_if(fallback.buildings().begin(), fallback.buildings().end(), [&](const Building& b) { return b.id == secondHost; });
+  assert(first->queue.size() == 5 && second != fallback.buildings().end() && second->queue.size() == 1);
+
+  Engine spriteSelection(56, 40, 121);
+  const auto spriteKeep = std::find_if(spriteSelection.buildings().begin(), spriteSelection.buildings().end(), [](const Building& b) { return b.kind == BuildingKind::Keep; });
+  assert(spriteKeep != spriteSelection.buildings().end());
+  spriteSelection.selectAt(spriteKeep->x, spriteKeep->y - spriteKeep->height * TileSize * .5 - 20);
+  assert(spriteSelection.selectedBuildingId() == spriteKeep->id);
 
   std::cout << "Engine smoke tests passed.\n";
 }
