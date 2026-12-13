@@ -692,11 +692,13 @@ struct Frontend {
       const auto row = hills::span(game, tx, ty);
       const int sx = worldX(tx * TileSize), sy = worldY(row.top), ey = worldY(row.bottom);
       const int sw = worldX((tx + 1) * TileSize) - sx, sh = ey - sy;
-      const int baseY = worldY((ty + 1) * TileSize);
+      const int groundY = worldY((ty + 1) * TileSize);
+      const auto& south = game.tile(tx, ty + 1);
+      const int baseY = worldY((ty + 1) * TileSize - hills::edgeLift(south, t));
       // Skip tiles that fall outside the canvas (the world is a big circle and
       // the camera can sit on its rim).
-      if(sx>=canvasW||sy>=canvasH||sx+sw<=0||baseY<=0)continue;
-      if(!t.seen||t.terrain==Terrain::Void){rectPx(sx,sy,sw,baseY-sy,"#080a10");continue;}
+      if(sx>=canvasW||sy>=canvasH||sx+sw<=0||groundY<=0)continue;
+      if(!t.seen||t.terrain==Terrain::Void){rectPx(sx,sy,sw,groundY-sy,"#080a10");continue;}
       const bool water=t.terrain==Terrain::Water;
       if(water){
         // Deep body plus a lighter shallow band on the land side, then a couple
@@ -730,13 +732,14 @@ struct Frontend {
         if (game.winter()) cBlend(sx, sy, sw, sh, argb("#dfe7ec"), 132);
       }
       const int rim = hills::rim(game, tx, ty);
+      const bool southFace = (rim & hills::South) && t.elevation > south.elevation;
       if (rim) drawArt("hill_rim_" + std::to_string(rim), sx, sy, sw, sh);
-      if (rim & hills::South) {
+      if (southFace) {
         const int ends = hills::faceEnds(game, tx, ty);
         rectPx(sx, ey, sw, baseY - ey, terrainShade(terrainAt(tx, ty + 1)));
         drawArt("hill_face_" + std::to_string(ends), sx, ey, sw, baseY - ey);
       }
-      if (!t.visible) cBlend(sx, sy, sw, (rim & hills::South) ? baseY - sy : sh, argb("#131a2b"), water ? 110 : 118);
+      if (!t.visible) cBlend(sx, sy, sw, southFace ? baseY - sy : sh, argb("#131a2b"), water ? 110 : 118);
     }
 
     if (editing() && editor->grid) {
@@ -1508,7 +1511,7 @@ struct Frontend {
       int y = 194;
       for (const char* line : {"WASD / arrows / middle drag    Pan", "Wheel   Zoom     H   Center     G   Grid",
            "Left click or drag   Apply the selected tool", "Right click / E   Erase in the current layer",
-           "Tab   Next group    1-7   Select    [ ]   Size", "Hills   Raise tiles, then paint slopes at edges",
+            "Tab   Next group    1-7   Select    [ ]   Size", "Hills   Raise 1-3 levels; slope terrace edges",
            "Ctrl Z / Y   Undo / redo    Ctrl S   Save", "Ctrl N / O   New / open    Ctrl Shift S   Save as",
            "Playtest needs a Keep and an enemy building.", "Esc   Return from playtest or exit the editor"}) {
         pixelText(324, y, line, "#eee7cc");
@@ -1561,7 +1564,7 @@ struct Frontend {
       text(594, 506, hint, "#e1e6eb");
     }
     std::string help = ed.tab == 0 ? "Drag to paint    Right: grass" : "Tab: group    1-7: tool";
-    if (ed.tab == 1) help = brush == Brush{Tool::Slope} ? "Paint openings along raised edges" : "Raise closes slopes   Right: lower";
+    if (ed.tab == 1) help = brush == Brush{Tool::Slope} ? "Ramp to dry ground one level below" : "Raise +1 (max 3)   Right: lower -1";
     const bool error = world && !target.valid() && !ed.document.painting();
     text(594, 523, !ed.message.empty() ? ed.message : error ? target.error : help,
          !ed.message.empty() ? "#ffda85" : error ? "#ffafa4" : "#b5cbe7");
