@@ -54,6 +54,7 @@ Most levels contain clans/factions that are not controlled by the player (i.e. n
 The art style is heavily inspired by Arc Lands (pixel art, small but prominent color palette, thick dark outlines).
 The game is viewed from the top down (viewed from the front; orthogonal projection, but its not true 3D anyways its 2D that fakes being 3D), at a 45 degree vertical angle.
 To make this clear: its not isometric, its top down, front facing, as can be seen in the game Arc Lands.
+The thick dark outlines are single color: very dark gray/black. They are usually 2 pixels thick and appear on all sides of a model (troop, building, nature prop) except for the side that is supposed to touch the ground.
 
 Slotbound has a similar and also quite charming art style, although there are differences, mainly that the Slotbound sprites do not have the thick outline.
 
