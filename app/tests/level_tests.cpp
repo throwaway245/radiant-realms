@@ -63,6 +63,21 @@ void incrementalElevation() {
     editor.finish();
     assert(editor.level().cell(24, 24).elevation == height);
   }
+  // Overlapping stamps within one drag step each tile only once.
+  editor.begin(Tool::Raise, 1);
+  assert(editor.paint(20, 20) && editor.paint(22, 20));
+  assert(!editor.paint(21, 20));
+  editor.finish();
+  assert(editor.level().cell(21, 20).elevation == 1);
+  editor.begin(Tool::Raise, 1);
+  assert(editor.paint(20, 20) && editor.paint(22, 20));
+  editor.finish();
+  assert(editor.level().cell(21, 20).elevation == 2);
+  editor.begin(Tool::Lower, 1);
+  assert(editor.paint(20, 20) && editor.paint(22, 20));
+  assert(!editor.paint(21, 20));
+  editor.finish();
+  assert(editor.level().cell(21, 20).elevation == 1);
 }
 
 void hillsAndFootprints() {

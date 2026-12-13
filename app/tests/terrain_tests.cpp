@@ -132,6 +132,7 @@ void persistedTerraces() {
 
   std::ifstream savedLevel(version3File);
   std::string savedData((std::istreambuf_iterator<char>(savedLevel)), {});
+  savedLevel.close();
   const auto terrainStart = savedData.find('\n', savedData.find('\n') + 1) + 1;
   const auto terrainBytes = static_cast<std::size_t>(level.diameter() * (level.diameter() + 1));
   assert(terrainStart > 1 && terrainStart + terrainBytes <= savedData.size());
