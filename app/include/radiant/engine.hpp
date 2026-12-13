@@ -12,8 +12,8 @@
 namespace radiant {
 
 constexpr int TileSize = 32;
+constexpr int MaxElevation = 3;
 enum class Terrain { Grass, Meadow, Dirt, Cobble, Water, Cliff, Sand, Corrupted, Void };
-enum class Elevation { Ground, Raised, Slope };
 enum class Weather { Clear, Rain, Snow };
 enum class NodeKind { Tree, Stone, Berry, Gold };
 enum class DecorationKind { Sapling, Mushroom, Rock, Crate, Jar, Wagon };
@@ -28,16 +28,20 @@ enum class UnitOrder { Idle, Move, Gather, Build, Attack };
 enum class Technology { Archery, WatchtowerBlueprint, BlacksmithBlueprint, KnightTraining, SanctumBlueprint, TemperedBlades, PlateArmor, ForesterAxes, PrismaticRites };
 enum class Relic { VanguardBanner, SunfeatherQuiver, GoldenHarvest, Hearthstone, LionheartCrest, ArclandsConduit, RadiantPrism };
 
-// A slope belongs to the upper footprint, but opens its exposed edges to the plain.
+// A ramp belongs to its upper level and opens only to the level immediately below.
 struct Cell {
   Terrain terrain{Terrain::Grass};
-  Elevation elevation{Elevation::Ground};
-  bool elevated() const { return elevation != Elevation::Ground; }
-  bool slope() const { return elevation == Elevation::Slope; }
+  int elevation{};
+  bool ramp{};
+  bool elevated() const { return elevation > 0; }
+  bool slope() const { return ramp; }
   bool dry() const { return terrain != Terrain::Void && terrain != Terrain::Cliff && terrain != Terrain::Water; }
   bool passable(bool winter) const { return dry() || (winter && terrain == Terrain::Water); }
   bool cliffTo(const Cell& other) const {
-    return elevated() != other.elevated() && !slope() && !other.slope();
+    if (elevation == other.elevation) return false;
+    if (slope() && elevation - 1 == other.elevation) return false;
+    if (other.slope() && other.elevation - 1 == elevation) return false;
+    return true;
   }
 };
 struct Tile : Cell { bool seen{false}; bool visible{false}; };

@@ -1,9 +1,13 @@
 #include "radiant/hill_tiles.hpp"
 #include "radiant/level.hpp"
 
+#include <algorithm>
 #include <cassert>
 #include <cmath>
+#include <fstream>
 #include <iostream>
+#include <iterator>
+#include <string>
 
 using namespace radiant;
 
@@ -63,6 +67,77 @@ void stitching() {
   assert(unprojectY(game, center(23), center(23) - Lift) == center(23));
   assert(unprojectY(game, center(23), 23 * TileSize - Lift) == 23 * TileSize);
   assert(unprojectY(game, center(22), center(23)) == center(23));
+}
+
+void steppedTerraces() {
+  Level level(48);
+  for (int y = 18; y <= 24; ++y) for (int x = 18; x <= 24; ++x)
+    assert(level.apply(Tool::Raise, x, y));
+  for (int y = 20; y <= 22; ++y) for (int x = 20; x <= 22; ++x)
+    assert(level.apply(Tool::Raise, x, y));
+  assert(level.apply(Tool::Raise, 21, 21));
+  assert(level.cell(19, 20).elevation == 1 && level.cell(20, 20).elevation == 2);
+  assert(level.cell(21, 21).elevation == 3 && !level.apply(Tool::Raise, 21, 21));
+
+  // The ramp's crest is level 2 and its lower edge joins the level-1 terrace.
+  assert(level.apply(Tool::Slope, 20, 20));
+  assert(level.cell(20, 20).slope() && level.cell(20, 20).elevation == 2);
+  Engine game;
+  game.startLevel(level, LevelMode::Edit);
+  const double y = center(20);
+  assert(hills::rim(game, 20, 20) == 0);
+  assert(std::abs(hills::surfaceY(game, 20 * TileSize + .01, y) - (y - hills::Lift)) < .05);
+  assert(std::abs(hills::surfaceY(game, 21 * TileSize - .01, y) - (y - 2 * hills::Lift)) < .05);
+  assert(game.canStep(19, 20, 20, 20) && game.canStep(20, 20, 21, 20));
+  assert(!game.canStep(19, 21, 20, 21));
+  assert(!game.canStep(21, 21, 21, 20));
+  assert(level.apply(Tool::Lower, 21, 21) && level.cell(21, 21).elevation == 2);
+}
+
+void persistedTerraces() {
+  const auto directory = std::filesystem::temp_directory_path();
+  const auto version3File = directory / "radiant-realms-terraces-v3.rrlevel";
+  const auto version2File = directory / "radiant-realms-terraces-v2.rrlevel";
+  const auto version1File = directory / "radiant-realms-terraces-v1.rrlevel";
+  Level level(48);
+  for (int y = 18; y <= 24; ++y) for (int x = 18; x <= 24; ++x)
+    assert(level.apply(Tool::Raise, x, y));
+  for (int y = 20; y <= 22; ++y) for (int x = 20; x <= 22; ++x)
+    assert(level.apply(Tool::Raise, x, y));
+  assert(level.apply(Tool::Slope, 20, 20));
+  assert(level.apply(Tool::Raise, 21, 21));
+  assert(level.save(version3File));
+  const auto restored = Level::load(version3File);
+  assert(restored && restored->cell(20, 20).elevation == 2 && restored->cell(20, 20).slope());
+  assert(restored->cell(21, 21).elevation == 3);
+
+  Level oldLevel(48);
+  assert(oldLevel.apply(Tool::Raise, 24, 24));
+  assert(oldLevel.apply(Tool::Slope, 24, 24));
+  assert(oldLevel.save(version2File));
+  std::ifstream saved(version2File);
+  std::string data((std::istreambuf_iterator<char>(saved)), {});
+  assert(data.rfind("RADIANT_LEVEL 3", 0) == 0);
+  data.replace(0, std::string("RADIANT_LEVEL 3").size(), "RADIANT_LEVEL 2");
+  std::replace(data.begin(), data.end(), 'a', 's');
+  saved.close();
+  std::ofstream(version2File, std::ios::trunc) << data;
+  const auto restoredVersion2 = Level::load(version2File);
+  assert(restoredVersion2 && restoredVersion2->cell(24, 24).elevation == 1 && restoredVersion2->cell(24, 24).slope());
+
+  std::ifstream savedLevel(version3File);
+  std::string savedData((std::istreambuf_iterator<char>(savedLevel)), {});
+  const auto terrainStart = savedData.find('\n', savedData.find('\n') + 1) + 1;
+  const auto terrainBytes = static_cast<std::size_t>(level.diameter() * (level.diameter() + 1));
+  assert(terrainStart > 1 && terrainStart + terrainBytes <= savedData.size());
+  std::ofstream(version1File) << "RADIANT_LEVEL 1\n48\n" << savedData.substr(terrainStart, terrainBytes)
+                              << "1\n20 20 5 9 22\n0\n";
+  const auto restoredVersion1 = Level::load(version1File);
+  assert(restoredVersion1 && restoredVersion1->cell(22, 24).elevation == 1 && restoredVersion1->cell(22, 24).slope());
+  assert(restoredVersion1->cell(20, 20).elevation == 1 && restoredVersion1->cell(22, 25).elevation == 0);
+  std::filesystem::remove(version3File);
+  std::filesystem::remove(version2File);
+  std::filesystem::remove(version1File);
 }
 
 Level settlement() {
@@ -151,6 +226,8 @@ void placement() {
 int main() {
   generatedMaps();
   stitching();
+  steppedTerraces();
+  persistedTerraces();
   climb(0, 1);
   climb(0, -1);
   climb(-1, 0);

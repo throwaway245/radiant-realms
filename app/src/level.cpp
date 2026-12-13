@@ -10,12 +10,31 @@ namespace {
 constexpr int MinDiameter = 32, MaxDiameter = 128;
 // The impassable campaign perimeter is not a paintable terrain.
 constexpr std::string_view GroundCodes = "gmdcw-sx.";
-constexpr std::string_view HeightCodes = "01s";
+constexpr std::string_view HeightCodes = "0123abc";
 constexpr std::pair<int, int> Neighbors[] = {{-1, 0}, {1, 0}, {0, -1}, {0, 1}};
 
 bool flat(Terrain t) {
   return t == Terrain::Grass || t == Terrain::Meadow || t == Terrain::Dirt ||
          t == Terrain::Cobble || t == Terrain::Water || t == Terrain::Sand || t == Terrain::Corrupted;
+}
+
+bool decodeHeight(char code, int version, int& elevation, bool& ramp) {
+  if (version == 2) {
+    if (code == '0') { elevation = 0; ramp = false; return true; }
+    if (code == '1') { elevation = 1; ramp = false; return true; }
+    if (code == 's') { elevation = 1; ramp = true; return true; }
+    return false;
+  }
+  const auto pos = HeightCodes.find(code);
+  if (pos == std::string_view::npos) return false;
+  ramp = pos > MaxElevation;
+  elevation = static_cast<int>(pos) - (ramp ? MaxElevation : 0);
+  return true;
+}
+
+char encodeHeight(const Cell& cell) {
+  const int code = cell.elevation + (cell.slope() ? MaxElevation : 0);
+  return HeightCodes[static_cast<size_t>(code)];
 }
 
 TileRect centered(int x, int y, int w, int h) { return {x - w / 2, y - h / 2, w, h}; }
@@ -54,10 +73,11 @@ const Cell& Level::cell(int x, int y) const {
 }
 
 bool Level::slopeEdge(int x, int y) const {
-  if (!cell(x, y).elevated() || !cell(x, y).dry()) return false;
+  const auto& here = cell(x, y);
+  if (!here.elevated() || !here.dry()) return false;
   for (auto [dx, dy] : Neighbors) {
     const auto& neighbor = cell(x + dx, y + dy);
-    if (!neighbor.elevated() && neighbor.dry()) return true;
+    if (neighbor.elevation == here.elevation - 1 && neighbor.dry()) return true;
   }
   return false;
 }
@@ -93,8 +113,10 @@ Target Level::preview(const Brush& brush, int x, int y) const {
   const auto tool = std::get<Tool>(brush);
   const auto* prop = propAt(x, y);
   if (tool == Tool::Erase) return prop ? Target{prop->bounds()} : Target{point, "Point at a prop"};
+  if (tool == Tool::Raise && here.elevation >= MaxElevation && !here.slope())
+    return {point, "Maximum hill height reached"};
   if (tool == Tool::Lower && !here.elevated()) return {point, "Point at a raised tile"};
-  if (tool == Tool::Slope && !slopeEdge(x, y)) return {point, "Choose a raised edge beside dry land"};
+  if (tool == Tool::Slope && !slopeEdge(x, y)) return {point, "Choose a dry edge one level above"};
   if (prop && (tool == Tool::Slope || prop->bounds().w > 1 || prop->bounds().h > 1))
     return {point, "Clear the footprint first"};
   return {point};
@@ -118,16 +140,25 @@ bool Level::apply(const Brush& brush, int x, int y) {
     tile.terrain = *paint;
   } else {
     const auto tool = std::get<Tool>(brush);
-    const auto height = tool == Tool::Raise ? Elevation::Raised :
-                        tool == Tool::Slope ? Elevation::Slope : Elevation::Ground;
-    if (tile.elevation == height) return false;
-    tile.elevation = height;
+    if (tool == Tool::Raise) {
+      if (tile.slope()) tile.ramp = false;
+      else ++tile.elevation;
+    } else if (tool == Tool::Slope) {
+      if (tile.slope()) return false;
+      tile.ramp = true;
+    } else {
+      --tile.elevation;
+      if (!tile.elevated()) tile.ramp = false;
+    }
   }
-  // Raising or flooding the last approach makes a slope ordinary high ground.
-  for (auto [dx, dy] : Neighbors) {
-    const int nx = x + dx, ny = y + dy;
-    if (cell(nx, ny).slope() && !slopeEdge(nx, ny)) cells_[ny * diameter_ + nx].elevation = Elevation::Raised;
-  }
+  // Keep ramps only while at least one dry tile remains exactly one level below.
+  const auto closeInvalidRamp = [&](int tx, int ty) {
+    if (tx < 0 || ty < 0 || tx >= diameter_ || ty >= diameter_) return;
+    auto& affected = cells_[ty * diameter_ + tx];
+    if (affected.slope() && !slopeEdge(tx, ty)) affected.ramp = false;
+  };
+  closeInvalidRamp(x, y);
+  for (auto [dx, dy] : Neighbors) closeInvalidRamp(x + dx, y + dy);
   return true;
 }
 
@@ -142,7 +173,7 @@ bool Level::save(const std::filesystem::path& path) const {
     out << '\n';
   }
   for (int y = 0; y < diameter_; ++y) {
-    for (int x = 0; x < diameter_; ++x) out << HeightCodes[static_cast<int>(cell(x, y).elevation)];
+    for (int x = 0; x < diameter_; ++x) out << encodeHeight(cell(x, y));
     out << '\n';
   }
   out << props_.size() << '\n';
@@ -178,9 +209,11 @@ bool Level::readLegacyHills(std::istream& in) {
       const int index = y * diameter_ + x;
       if (used[index] || !cells_[index].dry()) return false;
       used[index] = true;
-      if (y < foot - face) cells_[index].elevation = Elevation::Raised;
+      if (y < foot - face) cells_[index].elevation = 1;
     }
-    cells_[(foot - face - 1) * diameter_ + access].elevation = Elevation::Slope;
+    auto& ramp = cells_[(foot - face - 1) * diameter_ + access];
+    ramp.elevation = 1;
+    ramp.ramp = true;
   }
   return true;
 }
@@ -206,10 +239,12 @@ std::optional<Level> Level::load(const std::filesystem::path& path) {
     for (int y = 0; y < d; ++y) {
       if (!(in >> row) || row.size() != static_cast<size_t>(d)) return std::nullopt;
       for (int x = 0; x < d; ++x) {
-        const auto pos = HeightCodes.find(row[x]);
-        if (pos == std::string_view::npos) return std::nullopt;
+        int elevation{};
+        bool ramp{};
+        if (!decodeHeight(row[x], version, elevation, ramp)) return std::nullopt;
         auto& t = level.cells_[y * d + x];
-        t.elevation = static_cast<Elevation>(pos);
+        t.elevation = elevation;
+        t.ramp = ramp;
         if (t.elevated() && t.terrain == Terrain::Void) return std::nullopt;
       }
     }

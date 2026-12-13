@@ -1,9 +1,11 @@
 #include "radiant/editor_ui.hpp"
 
+#include <algorithm>
 #include <cassert>
 #include <chrono>
 #include <fstream>
 #include <iostream>
+#include <iterator>
 
 using namespace radiant;
 
@@ -41,6 +43,26 @@ void circleAndBrushes() {
   assert(editor.paint(20, 20));
   editor.finish();
   assert(!editor.canRedo());
+}
+
+void incrementalElevation() {
+  LevelEditor editor(Level(48));
+  for (int height = 1; height <= MaxElevation; ++height) {
+    editor.begin(Tool::Raise, 0);
+    assert(editor.paint(24, 24));
+    editor.finish();
+    assert(editor.level().cell(24, 24).elevation == height);
+  }
+  assert(!editor.level().preview(Tool::Raise, 24, 24).valid());
+  editor.begin(Tool::Raise, 0);
+  assert(!editor.paint(24, 24));
+  editor.finish();
+  for (int height = MaxElevation - 1; height >= 0; --height) {
+    editor.begin(Tool::Lower, 0);
+    assert(editor.paint(24, 24));
+    editor.finish();
+    assert(editor.level().cell(24, 24).elevation == height);
+  }
 }
 
 void hillsAndFootprints() {
@@ -100,6 +122,9 @@ void persistenceAndPlay(const std::filesystem::path& folder) {
   assert(level.apply(Terrain::Corrupted, 54, 30));
   for (int y = 34; y <= 38; ++y) for (int x = 34; x <= 38; ++x)
     if (x != 38 || y != 38) assert(level.apply(Tool::Raise, x, y));
+  assert(level.apply(Tool::Raise, 35, 35));
+  assert(level.apply(Tool::Raise, 35, 35));
+  assert(level.cell(35, 35).elevation == MaxElevation);
   assert(level.apply(Terrain::Dirt, 37, 38));
   assert(level.apply(Tool::Slope, 37, 38));
   assert(level.apply(Tool::Slope, 34, 35));
@@ -113,6 +138,21 @@ void persistenceAndPlay(const std::filesystem::path& folder) {
   assert(level.apply(PropKind{UnitKind::Villager}, 25, 32));
   assert(level.apply(PropKind{UnitKind::ShadowArcher}, 52, 30));
   assert(level.save(file));
+  const auto version2File = folder / "version2.rrlevel";
+  Level oldLevel(48);
+  assert(oldLevel.apply(Tool::Raise, 24, 24));
+  assert(oldLevel.apply(Tool::Slope, 24, 24));
+  const auto version2Source = folder / "version2-source.rrlevel";
+  assert(oldLevel.save(version2Source));
+  std::ifstream savedVersion3(version2Source);
+  std::string version2Data((std::istreambuf_iterator<char>(savedVersion3)), {});
+  const std::string version3Header = "RADIANT_LEVEL 3";
+  assert(!version2Data.empty() && version2Data.rfind(version3Header, 0) == 0);
+  version2Data.replace(0, version3Header.size(), "RADIANT_LEVEL 2");
+  std::replace(version2Data.begin(), version2Data.end(), 'a', 's');
+  std::ofstream(version2File) << version2Data;
+  const auto reopenedVersion2 = Level::load(version2File);
+  assert(reopenedVersion2 && reopenedVersion2->cell(24, 24).elevation == 1 && reopenedVersion2->cell(24, 24).slope());
   LevelEditor editor(Level(48));
   assert(editor.open(file));
   const auto& copy = editor.level();
@@ -120,7 +160,9 @@ void persistenceAndPlay(const std::filesystem::path& folder) {
   for (int y = 0; y < 72; ++y) for (int x = 0; x < 72; ++x) {
     assert(copy.terrain(x, y) == level.terrain(x, y));
     assert(copy.cell(x, y).elevation == level.cell(x, y).elevation);
+    assert(copy.cell(x, y).slope() == level.cell(x, y).slope());
   }
+  assert(copy.cell(35, 35).elevation == MaxElevation);
   game.startLevel(copy, LevelMode::Edit);
   assert(game.authored() && game.paused() && game.width() == game.height());
   assert(game.tile(1, 36).visible && !game.tile(0, 0).seen);
@@ -156,7 +198,7 @@ void persistenceAndPlay(const std::filesystem::path& folder) {
   auto badHeight = data, interiorSlope = data;
   const auto heights = data.find("\n00000") + 1;
   badHeight[heights] = '1';  // outside the realm
-  interiorSlope[heights + 36 * 73 + 36] = 's';
+  interiorSlope[heights + 36 * 73 + 36] = 'a';
   for (const auto& invalid : {badMask, badId, badHeight, interiorSlope, data.substr(0, data.size() - 8), data + "extra", std::string("RADIANT_LEVEL 1\n9999999")}) {
     std::ofstream(broken) << invalid;
     assert(!editor.open(broken));
@@ -220,6 +262,7 @@ int main() {
   const auto folder = std::filesystem::temp_directory_path() / ("rr-level-test-" + std::to_string(stamp));
   assert(std::filesystem::create_directory(folder));
   circleAndBrushes();
+  incrementalElevation();
   hillsAndFootprints();
   persistenceAndPlay(folder);
   controls(folder);

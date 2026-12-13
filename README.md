@@ -31,10 +31,10 @@ Native controls: WASD/arrows pan; mouse wheel zooms; left-click selects, box-sel
 
 The editor starts with an empty, fully visible grass circle. **New** offers diameters of 48, 72, 96 or 120 tiles. Pan with WASD, the arrow keys, middle drag or the small map. Zoom with the wheel and press **H** to recenter. **G** toggles the grid. Nothing gathers, fights, builds or changes season while editing.
 
-- Pick a group in the dock (Tab) and a tool (1-7). Left-click to stamp or drag to paint. Red footprints indicate blocked placement. Right-click or **E** erases on the selected layer: restore grass, lower a hill or remove a prop.
+- Pick a group in the dock (Tab) and a tool (1-7). Left-click to stamp or drag to paint. Red footprints indicate blocked placement. Right-click or **E** erases on the selected layer: restore grass, lower a hill by one level or remove a prop.
 - **Terrain** paints seven ground types, including on high ground. **[** and **]** resize both terrain and hill brushes from 1x1 to 7x7 tiles.
-- **Hills**: drag **Raise** to paint a hill of any shape. **Slope** opens raised edge tiles next to lower dry ground. Paint several for a wide approach. Use **Raise** on a slope to close it, or **Lower** (right-click) to return tiles to ground level without changing the terrain. Filling in the last approach closes the slope automatically.
-- **Nature** includes harvestable trees, berries, stone and gold. **Props** adds set dressing. Place completed buildings, villagers, troops and enemies on either level without paying costs or unlocking blueprints. Keep slopes clear and building footprints entirely on one level.
+- **Hills**: drag **Raise** to add one of three height levels; paint a second or third pass to build higher terraces. **Lower** removes one level at a time. **Slope** opens an edge tile to adjacent dry ground exactly one level below, so ramps connect both ground-to-hill and terrace-to-terrace. Paint several for a wide approach. Use **Raise** on a slope to close it. Filling in its last lower approach closes the slope automatically.
+- **Nature** includes harvestable trees, berries, stone and gold. **Props** adds set dressing. Place completed buildings, villagers, troops and enemies on any level without paying costs or unlocking blueprints. Keep slopes clear and building footprints entirely on one level.
 - **Ctrl+Z / Ctrl+Y** undo or redo a stroke. **Save** and **Open** use six slots in `levels/level-1.rrlevel` through `levels/level-6.rrlevel`, beside the native campaign save. **Ctrl+S** saves to the current slot; **Ctrl+Shift+S** picks another. An asterisk marks unsaved changes.
 - To try a level, place one player Keep and at least one enemy building, then choose **Playtest**. **Esc** returns to the unchanged design and camera. Playtests never write campaign saves. **Menu** or **Esc** in the editor returns to the title screen.
 
@@ -52,9 +52,9 @@ Use WASD or the arrow keys to pan, scroll to zoom, **H** to return to the Keep, 
 
 Weather fronts periodically bring rain or snow and reduce unit and building vision. Summer and winter alternate every three minutes: winter freezes lakes and rivers into walkable ice, and summer thaws them. Current climate and weather timers are included in local saves.
 
-Elevation is independent of terrain. The native game stitches cliff rims, inside corners and exposed south faces directly from neighboring tiles. Cliffs block movement in both directions without taking up extra map rows. Troops use openings of ordinary ground to climb or descend, even if that means going around the hill. High ground retains its vision and range bonuses.
+Elevation is independent of terrain and supports three tile-height levels. The native game stitches cliff rims, inside corners and exposed south faces directly from neighboring tiles. Cliffs block movement in both directions without taking up extra map rows. Troops use ramps to climb or descend one level, even if that means going around a hill. High ground retains its vision and range bonuses.
 
-The editor writes `RADIANT_LEVEL 2` files with one ground grid and one elevation grid (`0` ground, `1` raised, `s` slope). Opening a version 1 level preserves its summits and turns each former access point into an edge slope. The four rows previously reserved for the rock face become usable ground again.
+The editor writes `RADIANT_LEVEL 3` files with one ground grid and one elevation grid (`0` ground, `1`-`3` raised levels, `a`-`c` ramps at levels 1-3). Version 2 levels (`s` for a level-1 ramp) and version 1 levels still open; version 1 summits keep their height and former access points become edge ramps. The four rows previously reserved for the rock face become usable ground again.
 
 ## Art
 

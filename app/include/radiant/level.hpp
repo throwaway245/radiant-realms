@@ -41,7 +41,7 @@ struct Target {
 // Authored starting conditions only. No fog, clocks, ids, orders or campaign state.
 class Level {
  public:
-  static constexpr int FileVersion = 2;
+  static constexpr int FileVersion = 3;
   explicit Level(int diameter = 72);
   int diameter() const { return diameter_; }
   const Cell& cell(int x, int y) const;
