@@ -11,6 +11,7 @@ void LevelEditor::begin(Brush brush, int radius) {
   finish();
   brush_ = brush;
   stroke_ = level();
+  strokePainted_.clear();
   const auto* prop = std::get_if<PropKind>(&brush);
   const bool paint = !prop && brush != Brush{Tool::Erase};
   continuous_ = !prop || std::holds_alternative<Deposit>(*prop) || std::holds_alternative<DecorationKind>(*prop) ||
@@ -28,13 +29,19 @@ bool LevelEditor::paint(int x, int y) {
   const auto [sx, sy] = last_.value_or(std::make_pair(x, y));
   last_ = {x, y};
   const int steps = std::max({1, std::abs(sx - x), std::abs(sy - y)});
+  const bool stepped = brush_ == Brush{Tool::Raise} || brush_ == Brush{Tool::Lower};
   bool painted = false;
   for (int i = 1; i <= steps; ++i) {
     const int cx = sx + static_cast<int>(std::lround((x - sx) * i / double(steps)));
     const int cy = sy + static_cast<int>(std::lround((y - sy) * i / double(steps)));
     for (int dy = -radius_; dy <= radius_; ++dy)
-      for (int dx = -radius_; dx <= radius_; ++dx)
-        painted |= stroke_->apply(brush_, cx + dx, cy + dy);
+      for (int dx = -radius_; dx <= radius_; ++dx) {
+        const int tx = cx + dx, ty = cy + dy;
+        // Raise/Lower step exactly one terrace per stroke: overlapping brush
+        // footprints within the same drag must not stack twice.
+        if (stepped && !strokePainted_.insert({tx, ty}).second) continue;
+        painted |= stroke_->apply(brush_, tx, ty);
+      }
     if (!continuous_ && painted) break;
   }
   changed_ |= painted;
@@ -57,6 +64,7 @@ void LevelEditor::finish() {
   changed_ = false;
   stroke_.reset();
   last_.reset();
+  strokePainted_.clear();
 }
 
 bool LevelEditor::undo() {

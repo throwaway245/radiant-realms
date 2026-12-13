@@ -3,6 +3,7 @@
 #include "radiant/level.hpp"
 
 #include <deque>
+#include <set>
 
 namespace radiant {
 
@@ -34,6 +35,10 @@ class LevelEditor {
   bool changed_{}, continuous_{};
   Brush brush_;
   int radius_{};
+  // Tiles already touched by the current Raise/Lower stroke. Raise and Lower
+  // step the height by exactly one level per stroke, so overlapping brush
+  // footprints must not stack twice within a single drag.
+  std::set<std::pair<int, int>> strokePainted_;
 };
 
 }  // namespace radiant

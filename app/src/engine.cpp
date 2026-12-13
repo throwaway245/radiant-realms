@@ -22,7 +22,7 @@ struct UnitSpec { double hp, damage, armor, speed, range; bool ranged; Faction f
 struct BuildingSpec { int width, height; double hp, time; Resources cost; int pop; };
 double dist(double ax,double ay,double bx,double by){return std::hypot(ax-bx,ay-by);}
 bool withinReach(const Engine& map, const Unit& u, double x, double y, double radius) {
-  return dist(u.x, u.y, x, y) <= radius && map.tileAt(u.x, u.y).elevated() == map.tileAt(x, y).elevated();
+  return dist(u.x, u.y, x, y) <= radius && map.tileAt(u.x, u.y).height() == map.tileAt(x, y).height();
 }
 int index(WorkerRole r){return static_cast<int>(r);}
 bool footprintVisible(const Engine&engine,const Building&b){const double hx=b.width*TileSize*.5-3,hy=b.height*TileSize*.5-3;return engine.tile(static_cast<int>(b.x/TileSize),static_cast<int>(b.y/TileSize)).visible||engine.tile(static_cast<int>((b.x-hx)/TileSize),static_cast<int>((b.y-hy)/TileSize)).visible||engine.tile(static_cast<int>((b.x+hx)/TileSize),static_cast<int>((b.y-hy)/TileSize)).visible||engine.tile(static_cast<int>((b.x-hx)/TileSize),static_cast<int>((b.y+hy)/TileSize)).visible||engine.tile(static_cast<int>((b.x+hx)/TileSize),static_cast<int>((b.y+hy)/TileSize)).visible;}
@@ -305,7 +305,7 @@ std::optional<std::pair<double, double>> Engine::placementExit(const Unit& u, do
   const std::pair<double, double> exits[] = {{x - hx, u.y}, {x + hx, u.y}, {u.x, y - hy}, {u.x, y + hy}};
   std::optional<std::pair<double, double>> best;
   for (const auto& [px, py] : exits) {
-    if (tileAt(px, py).elevated() != tileAt(u.x, u.y).elevated() || !unitSpace(px, py)) continue;
+    if (tileAt(px, py).height() != tileAt(u.x, u.y).height() || !unitSpace(px, py)) continue;
     if (!best || dist(u.x, u.y, px, py) < dist(u.x, u.y, best->first, best->second)) best = {px, py};
   }
   return best;
@@ -316,9 +316,9 @@ bool Engine::addUnit(UnitKind k, Faction f, double x, double y, const Building* 
   const auto available = [&](double px, double py) {
     if (!unitSpace(px, py)) return false;
     if (!source) return true;
-    const bool high = tileAt(source->x, source->y).elevated();
-    if (tileAt(px, py).elevated() != high) return false;
-    return !high || (std::abs(px - source->x) <= (source->width * .5 + 1) * TileSize &&
+    const int high = tileAt(source->x, source->y).height();
+    if (tileAt(px, py).height() != high) return false;
+    return high == 0 || (std::abs(px - source->x) <= (source->width * .5 + 1) * TileSize &&
                      std::abs(py - source->y) <= (source->height * .5 + 1) * TileSize);
   };
   if (!available(x, y)) {
@@ -362,8 +362,8 @@ bool Engine::canStep(int x, int y, int nx, int ny) const {
   // Cross a change of level through a shared edge, never by cutting a corner.
   const auto& a = tile(nx, y);
   const auto& b = tile(x, ny);
-  return a.passable(winter_) && b.passable(winter_) && from.elevated() == to.elevated() &&
-         from.elevated() == a.elevated() && from.elevated() == b.elevated();
+  return a.passable(winter_) && b.passable(winter_) && from.height() == to.height() &&
+         from.height() == a.height() && from.height() == b.height();
 }
 
 bool Engine::researched(Technology t)const{return std::find(techs_.begin(),techs_.end(),t)!=techs_.end();}
@@ -372,12 +372,12 @@ bool Engine::canPlace(BuildingKind k,double x,double y)const{
   if(!isBuildingUnlocked(k)||defeated_||won_||(k==BuildingKind::SunSanctum&&keepTier_<2))return false;
   const auto s=spec(k);const double halfW=s.width*TileSize*.5,halfH=s.height*TileSize*.5,left=x-halfW,right=x+halfW,top=y-halfH,bottom=y+halfH;
   if(left<TileSize||top<TileSize||right>(width_-1)*TileSize||bottom>(height_-1)*TileSize)return false;
-  const auto height = tileAt(x, y).elevation;
+  const int height = tileAt(x, y).height();
   const int tx0=static_cast<int>(std::floor(left/TileSize)),tx1=static_cast<int>(std::floor((right-.01)/TileSize));
   const int ty0=static_cast<int>(std::floor(top/TileSize)),ty1=static_cast<int>(std::floor((bottom-.01)/TileSize));
   for(int ty=ty0;ty<=ty1;++ty)for(int tx=tx0;tx<=tx1;++tx){
     const auto& t = tile(tx, ty);
-    if (!t.seen || !t.dry() || t.terrain == Terrain::Corrupted || t.slope() || t.elevation != height) return false;
+    if (!t.seen || !t.dry() || t.terrain == Terrain::Corrupted || t.slope() || t.height() != height) return false;
   }
   for(const auto&b:buildings_)if(left<b.x+b.width*TileSize*.5&&right>b.x-b.width*TileSize*.5&&top<b.y+b.height*TileSize*.5&&bottom>b.y-b.height*TileSize*.5)return false;
   for(const auto&n:nodes_)if(n.amount>0){const double dx=std::max({left-n.x,0.0,n.x-right}),dy=std::max({top-n.y,0.0,n.y-bottom});if(std::hypot(dx,dy)<17)return false;}
@@ -458,7 +458,7 @@ void Engine::command(double x,double y,bool attack,bool forceMove){
     for (int r = 0; r < 8; ++r) for (int oy = -r; oy <= r; ++oy) for (int ox = -r; ox <= r; ++ox) {
       if (std::max(std::abs(ox), std::abs(oy)) != r) continue;
       const double nx = (tx + ox + .5) * TileSize, ny = (ty + oy + .5) * TileSize;
-      if (tile(tx + ox, ty + oy).elevated() == tile(tx, ty).elevated() && unitSpace(nx, ny)) return std::pair{nx, ny};
+      if (tile(tx + ox, ty + oy).height() == tile(tx, ty).height() && unitSpace(nx, ny)) return std::pair{nx, ny};
     }
     return std::pair{px, py};
   };
@@ -478,12 +478,12 @@ void Engine::updateFog(){
   const double vision=weather_==Weather::Rain?.72:weather_==Weather::Snow?.82:1.0;
   for(const auto&u:units_)if(u.faction==Faction::Player){
     int base=5;switch(u.kind){case UnitKind::Warden:base=8;break;case UnitKind::Spearman:case UnitKind::Swordsman:base=6;break;case UnitKind::Archer:case UnitKind::Sunweaver:case UnitKind::PrismPaladin:base=7;break;case UnitKind::ShadowArcher:case UnitKind::DreadWarlord:base=7;break;case UnitKind::Raider:case UnitKind::OrcBrute:base=6;break;case UnitKind::Villager:break;}
-    const int high = tileAt(u.x, u.y).elevation == Elevation::Raised ? 2 : 0;
+    const int high = tileAt(u.x, u.y).height() * 2;
     reveal(u.x,u.y,std::max(2,static_cast<int>(std::lround((base+high)*vision))));
   }
   for(const auto&b:buildings_)if(b.faction==Faction::Player){
     int base=4;switch(b.kind){case BuildingKind::Keep:base=18+(keepTier_>=2?2:0);break;case BuildingKind::Windmill:case BuildingKind::Barracks:case BuildingKind::ArcheryRange:base=5;break;case BuildingKind::Watchtower:base=10;break;case BuildingKind::SunSanctum:base=6;break;case BuildingKind::StoneWall:base=2;break;default:base=4;break;}
-    if(b.buildProgress<1)base=std::min(base,3);else if(tileAt(b.x, b.y).elevated())base+=2;
+    if(b.buildProgress<1)base=std::min(base,3);else base+=tileAt(b.x, b.y).height()*2;
     reveal(b.x,b.y,std::max(2,static_cast<int>(std::lround(base*vision))));
   }
 }
@@ -493,9 +493,9 @@ void Engine::updateBuildings(double dt){
     if(b.buildProgress<1){int builders=0;for(const auto&u:units_)if(u.kind==UnitKind::Villager&&u.faction==Faction::Player&&u.order==UnitOrder::Build&&u.targetId==b.id&&withinReach(*this,u,b.x,b.y,std::max(b.width,b.height)*TileSize*.62+22))++builders;if(builders){const double rate=dt*builders*(researched(Technology::ForesterAxes)?1.35:1.0)/spec(b.kind).time;b.buildProgress=std::min(1.0,b.buildProgress+rate);b.hp=std::min(b.maxHp,b.hp+b.maxHp*rate*.8);}if(b.buildProgress>=1){b.hp=b.maxHp;if(b.kind==BuildingKind::LumberCamp)builtLumberCamp_=true;showBanner(name(b.kind)+" complete");for(auto&u:units_)if(u.targetId==b.id&&u.order==UnitOrder::Build){u.targetId=-1;u.order=UnitOrder::Idle;}}continue;}
     b.attackTimer=std::max(0.0,b.attackTimer-dt);
     if(b.kind==BuildingKind::Keep||b.kind==BuildingKind::Watchtower||b.kind==BuildingKind::EnemyTower||b.kind==BuildingKind::Stronghold){
-      const bool high = tileAt(b.x, b.y).elevated();
+      const int high = tileAt(b.x, b.y).height();
       const double baseRange=b.kind==BuildingKind::Keep?250:b.kind==BuildingKind::Stronghold?255:b.kind==BuildingKind::Watchtower?275:250;
-      const double reach=baseRange+(high?48:0);Unit*target=nullptr;double d0=reach;
+      const double reach=baseRange+high*48;Unit*target=nullptr;double d0=reach;
       for(auto&u:units_)if(u.faction!=b.faction){const double d=dist(b.x,b.y,u.x,u.y);if(d<d0){d0=d;target=&u;}}
       if(target&&b.attackTimer<=0){double dmg=b.kind==BuildingKind::Keep?16:b.kind==BuildingKind::Watchtower?22:b.kind==BuildingKind::Stronghold?20:18;if(b.faction==Faction::Player){const double multiplier=(researched(Technology::TemperedBlades)?1.25:1.0)*(hasRelic(Relic::RadiantPrism)?1.15:1.0);dmg=std::round(dmg*multiplier);}projectiles_.push_back({target->id,b.id,b.faction,UnitKind::Archer,b.x,b.y,target->x,target->y,dist(b.x,b.y,target->x,target->y)/.28,dmg,0});const double cooldown=b.kind==BuildingKind::Keep?1.3:b.kind==BuildingKind::Watchtower?1.15:b.kind==BuildingKind::Stronghold?1.4:1.35;b.attackTimer=cooldown*(hasRelic(Relic::SunfeatherQuiver)&&b.faction==Faction::Player?.8:1.0);}
     }
@@ -509,7 +509,7 @@ void Engine::updateBuildings(double dt){
         b.queue.erase(b.queue.begin());
         if (kind != UnitKind::Villager) ++trainedSoldiers_;
         auto& recruit = units_.back();
-        if ((b.rallySet || tileAt(b.x, b.y).elevated() == tileAt(b.rallyX, b.rallyY).elevated()) &&
+        if ((b.rallySet || tileAt(b.x, b.y).height() == tileAt(b.rallyX, b.rallyY).height()) &&
             dist(recruit.x, recruit.y, b.rallyX, b.rallyY) > 30) {
           recruit.targetX = b.rallyX;
           recruit.targetY = b.rallyY;
@@ -604,9 +604,9 @@ void Engine::updateUnits(double dt){
       const double tx = targetUnit ? targetUnit->x : targetBuilding->x;
       const double ty = targetUnit ? targetUnit->y : targetBuilding->y;
       const double d = dist(u.x, u.y, tx, ty);
-      const bool crossLevel = !u.ranged && tileAt(u.x, u.y).elevated() != tileAt(tx, ty).elevated();
+      const bool crossLevel = !u.ranged && tileAt(u.x, u.y).height() != tileAt(tx, ty).height();
       const double reach = u.range + (targetBuilding ? std::max(targetBuilding->width, targetBuilding->height) * TileSize * .45 : 0)
-                           + (u.ranged && tileAt(u.x, u.y).elevation == Elevation::Raised ? 48 : 0);
+                           + (u.ranged ? tileAt(u.x, u.y).height() * 48 : 0);
       if (d > reach || crossLevel) {
         if (u.stance != ArmyStance::Hold || u.targetId >= 0) {
           const double stop = crossLevel ? 0 : reach / d;
@@ -661,7 +661,7 @@ bool Engine::findPath(Unit&u,double x,double y){
       int best=-1,bestDistance=std::numeric_limits<int>::max();
       for(int oy=-radius;oy<=radius;++oy)for(int ox=-radius;ox<=radius;++ox){
         if(std::max(std::abs(ox),std::abs(oy))!=radius||blocked(cx+ox,cy+oy))continue;
-        if (tile(cx + ox, cy + oy).elevated() != tile(cx, cy).elevated()) continue;
+        if (tile(cx + ox, cy + oy).height() != tile(cx, cy).height()) continue;
         const int distance=ox*ox+oy*oy;
         if(distance<bestDistance){bestDistance=distance;best=(cy+oy)*cols+cx+ox;}
       }
@@ -737,7 +737,7 @@ void Engine::move(Unit& u, double x, double y, double dt) {
     return true;
   };
   if (dist(u.pathGoalX, u.pathGoalY, x, y) > TileSize ||
-      tileAt(x, y).elevated() != tileAt(u.pathGoalX, u.pathGoalY).elevated()) {
+      tileAt(x, y).height() != tileAt(u.pathGoalX, u.pathGoalY).height()) {
     u.path.clear();
     u.pathRetry = 0;
   }

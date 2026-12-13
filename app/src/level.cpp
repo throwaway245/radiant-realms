@@ -10,7 +10,7 @@ namespace {
 constexpr int MinDiameter = 32, MaxDiameter = 128;
 // The impassable campaign perimeter is not a paintable terrain.
 constexpr std::string_view GroundCodes = "gmdcw-sx.";
-constexpr std::string_view HeightCodes = "01s";
+constexpr std::string_view HeightCodes = "01s2t3u";
 constexpr std::pair<int, int> Neighbors[] = {{-1, 0}, {1, 0}, {0, -1}, {0, 1}};
 
 bool flat(Terrain t) {
@@ -54,10 +54,12 @@ const Cell& Level::cell(int x, int y) const {
 }
 
 bool Level::slopeEdge(int x, int y) const {
-  if (!cell(x, y).elevated() || !cell(x, y).dry()) return false;
+  const auto& here = cell(x, y);
+  if (!here.elevated() || !here.dry()) return false;
+  const int lower = here.height() - 1;
   for (auto [dx, dy] : Neighbors) {
     const auto& neighbor = cell(x + dx, y + dy);
-    if (!neighbor.elevated() && neighbor.dry()) return true;
+    if (neighbor.height() == lower && neighbor.dry()) return true;
   }
   return false;
 }
@@ -81,7 +83,7 @@ Target Level::preview(const Brush& brush, int x, int y) const {
     for (int ty = area.y; ty < area.y + area.h; ++ty) {
       for (int tx = area.x; tx < area.x + area.w; ++tx) {
         const auto& t = cell(tx, ty);
-        if (!t.dry() || t.slope() || t.elevation != here.elevation) return {area, "Needs level, dry ground"};
+        if (!t.dry() || t.slope() || t.height() != here.height()) return {area, "Needs level, dry ground"};
       }
     }
     for (const auto& other : props_) {
@@ -94,6 +96,8 @@ Target Level::preview(const Brush& brush, int x, int y) const {
   const auto* prop = propAt(x, y);
   if (tool == Tool::Erase) return prop ? Target{prop->bounds()} : Target{point, "Point at a prop"};
   if (tool == Tool::Lower && !here.elevated()) return {point, "Point at a raised tile"};
+  if (tool == Tool::Raise && !here.slope() && here.height() >= MaxHillHeight)
+    return {point, "Already at the highest terrace"};
   if (tool == Tool::Slope && !slopeEdge(x, y)) return {point, "Choose a raised edge beside dry land"};
   if (prop && (tool == Tool::Slope || prop->bounds().w > 1 || prop->bounds().h > 1))
     return {point, "Clear the footprint first"};
@@ -118,16 +122,33 @@ bool Level::apply(const Brush& brush, int x, int y) {
     tile.terrain = *paint;
   } else {
     const auto tool = std::get<Tool>(brush);
-    const auto height = tool == Tool::Raise ? Elevation::Raised :
-                        tool == Tool::Slope ? Elevation::Slope : Elevation::Ground;
-    if (tile.elevation == height) return false;
-    tile.elevation = height;
+    Elevation next = tile.elevation;
+    if (tool == Tool::Raise) {
+      if (tile.slope()) {
+        // Close the opening at its own terrace.
+        next = makeElevation(tile.height(), false);
+      } else if (tile.height() < MaxHillHeight) {
+        next = makeElevation(tile.height() + 1, false);
+      }
+    } else if (tool == Tool::Slope) {
+      next = makeElevation(tile.height(), true);
+    } else {  // Tool::Lower steps one terrace down and clears any ramp.
+      next = makeElevation(tile.height() - 1, false);
+    }
+    if (tile.elevation == next) return false;
+    tile.elevation = next;
   }
   // Raising or flooding the last approach makes a slope ordinary high ground.
+  // The closed tile keeps its own terrace.
   for (auto [dx, dy] : Neighbors) {
     const int nx = x + dx, ny = y + dy;
-    if (cell(nx, ny).slope() && !slopeEdge(nx, ny)) cells_[ny * diameter_ + nx].elevation = Elevation::Raised;
+    if (nx < 0 || ny < 0 || nx >= diameter_ || ny >= diameter_) continue;
+    auto& side = cells_[ny * diameter_ + nx];
+    if (side.slope() && !slopeEdge(nx, ny)) side.elevation = makeElevation(side.height(), false);
   }
+  // Lowering or flooding a tile can also strand the tile itself if it is a
+  // ramp whose lower approach just vanished (e.g. painting water below).
+  if (tile.slope() && !slopeEdge(x, y)) tile.elevation = makeElevation(tile.height(), false);
   return true;
 }
 
