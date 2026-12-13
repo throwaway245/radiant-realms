@@ -4,6 +4,7 @@
 
 #include <array>
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -11,7 +12,8 @@
 namespace radiant {
 
 constexpr int TileSize = 32;
-enum class Terrain { Grass, Meadow, Dirt, Cobble, Water, Hill, Cliff, Ramp, Sand, Corrupted, Void };
+enum class Terrain { Grass, Meadow, Dirt, Cobble, Water, Cliff, Sand, Corrupted, Void };
+enum class Elevation { Ground, Raised, Slope };
 enum class Weather { Clear, Rain, Snow };
 enum class NodeKind { Tree, Stone, Berry, Gold };
 enum class DecorationKind { Sapling, Mushroom, Rock, Crate, Jar, Wagon };
@@ -26,7 +28,19 @@ enum class UnitOrder { Idle, Move, Gather, Build, Attack };
 enum class Technology { Archery, WatchtowerBlueprint, BlacksmithBlueprint, KnightTraining, SanctumBlueprint, TemperedBlades, PlateArmor, ForesterAxes, PrismaticRites };
 enum class Relic { VanguardBanner, SunfeatherQuiver, GoldenHarvest, Hearthstone, LionheartCrest, ArclandsConduit, RadiantPrism };
 
-struct Tile { Terrain terrain{Terrain::Grass}; bool seen{false}; bool visible{false}; };
+// A slope belongs to the upper footprint, but opens its exposed edges to the plain.
+struct Cell {
+  Terrain terrain{Terrain::Grass};
+  Elevation elevation{Elevation::Ground};
+  bool elevated() const { return elevation != Elevation::Ground; }
+  bool slope() const { return elevation == Elevation::Slope; }
+  bool dry() const { return terrain != Terrain::Void && terrain != Terrain::Cliff && terrain != Terrain::Water; }
+  bool passable(bool winter) const { return dry() || (winter && terrain == Terrain::Water); }
+  bool cliffTo(const Cell& other) const {
+    return elevated() != other.elevated() && !slope() && !other.slope();
+  }
+};
+struct Tile : Cell { bool seen{false}; bool visible{false}; };
 // Nodes carry a stable id so the renderer can depth-sort them alongside
 // buildings and units without rescanning the list.
 struct Node { int id{}; NodeKind kind; double x{}, y{}; int amount{}; bool oak{}; };
@@ -38,6 +52,7 @@ struct Unit {
   NodeKind carryKind{NodeKind::Tree};
   std::vector<std::pair<double,double>> path;
   size_t pathIndex{};
+  double pathRetry{};
   WorkerRole role{WorkerRole::Auto}; ArmyStance stance{ArmyStance::Defend}; UnitOrder order{UnitOrder::Idle};
   bool selected{false}, ranged{false}, attackMove{false}, gatherTargetSet{false};
 };
@@ -94,6 +109,7 @@ class Engine {
   int width() const { return width_; }
   int height() const { return height_; }
   const Tile& tile(int x, int y) const;
+  const Tile& tileAt(double x, double y) const;
   const std::vector<Node>& nodes() const { return nodes_; }
   const std::vector<Decoration>& decorations() const { return decorations_; }
   const std::vector<Unit>& units() const { return units_; }
@@ -138,6 +154,7 @@ class Engine {
   bool isBuildingUnlocked(BuildingKind kind) const;
   bool canAfford(BuildingKind kind) const;
   bool walkable(double x, double y) const;
+  bool canStep(int x, int y, int nx, int ny) const;
   void reveal(double x, double y, int radius);
 
  private:
@@ -148,14 +165,12 @@ class Engine {
   std::string banner_;
   std::uint32_t seed_, weatherSeed_{};
   std::vector<Tile> tiles_;
-  std::vector<unsigned char> navTerrain_;
   // Reused by the single-threaded A* search so path requests do not allocate
   // and initialize several map-sized buffers for every moving unit.
   std::vector<unsigned char> navBlocked_, pathClosed_;
   std::vector<double> pathCost_;
   std::vector<int> pathParent_, pathReverse_;
   std::vector<std::pair<double,int>> pathOpen_;
-  bool navTerrainDirty_{true};
   std::vector<Node> nodes_;
   std::vector<Decoration> decorations_;
   std::vector<Unit> units_;
@@ -182,7 +197,10 @@ class Engine {
   void resetState();
   void generateWorld();
   void addBuilding(BuildingKind kind, Faction faction, double x, double y, double progress = 1.0);
-  void addUnit(UnitKind kind, Faction faction, double x, double y);
+  bool unitSpace(double x, double y) const;
+  std::optional<std::pair<double, double>> placementExit(const Unit& unit, double x, double y,
+                                                         double halfW, double halfH) const;
+  bool addUnit(UnitKind kind, Faction faction, double x, double y, const Building* source = nullptr);
   void updateUnits(double dt);
   void updateBuildings(double dt);
   void updateEconomy(double dt);

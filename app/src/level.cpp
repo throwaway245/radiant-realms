@@ -8,8 +8,10 @@
 namespace radiant {
 namespace {
 constexpr int MinDiameter = 32, MaxDiameter = 128;
-// Indexed by Terrain. Hills, cliffs and ramps live in the separate hill layer.
-constexpr std::string_view GroundCodes = "gmdcw---sx.";
+// The impassable campaign perimeter is not a paintable terrain.
+constexpr std::string_view GroundCodes = "gmdcw-sx.";
+constexpr std::string_view HeightCodes = "01s";
+constexpr std::pair<int, int> Neighbors[] = {{-1, 0}, {1, 0}, {0, -1}, {0, 1}};
 
 bool flat(Terrain t) {
   return t == Terrain::Grass || t == Terrain::Meadow || t == Terrain::Dirt ||
@@ -36,23 +38,28 @@ TileRect LevelProp::bounds() const {
 
 Level::Level(int diameter) : diameter_(diameter) {
   if (diameter < MinDiameter || diameter > MaxDiameter) throw std::invalid_argument("Invalid level diameter");
-  ground_.assign(diameter * diameter, Terrain::Void);
+  cells_.assign(diameter * diameter, Cell{Terrain::Void});
   for (int y = 0; y < diameter; ++y) {
     for (int x = 0; x < diameter; ++x) {
       const int dx = 2 * x + 1 - diameter, dy = 2 * y + 1 - diameter;
-      if (dx * dx + dy * dy <= diameter * diameter) ground_[y * diameter + x] = Terrain::Grass;
+      if (dx * dx + dy * dy <= diameter * diameter) cells_[y * diameter + x].terrain = Terrain::Grass;
     }
   }
 }
 
-Terrain Level::ground(int x, int y) const {
-  if (x < 0 || y < 0 || x >= diameter_ || y >= diameter_) return Terrain::Void;
-  return ground_[y * diameter_ + x];
+const Cell& Level::cell(int x, int y) const {
+  static const Cell outside{Terrain::Void};
+  if (x < 0 || y < 0 || x >= diameter_ || y >= diameter_) return outside;
+  return cells_[y * diameter_ + x];
 }
 
-const Hill* Level::hillAt(int x, int y) const {
-  for (const auto& hill : hills_) if (hill.area.contains(x, y)) return &hill;
-  return nullptr;
+bool Level::slopeEdge(int x, int y) const {
+  if (!cell(x, y).elevated() || !cell(x, y).dry()) return false;
+  for (auto [dx, dy] : Neighbors) {
+    const auto& neighbor = cell(x + dx, y + dy);
+    if (!neighbor.elevated() && neighbor.dry()) return true;
+  }
+  return false;
 }
 
 const LevelProp* Level::propAt(int x, int y) const {
@@ -60,56 +67,21 @@ const LevelProp* Level::propAt(int x, int y) const {
   return nullptr;
 }
 
-Terrain Level::terrain(int x, int y) const {
-  const Hill* hill = hillAt(x, y);
-  if (!hill) return ground(x, y);
-  if (y < hill->foot() - Hill::Face) return Terrain::Hill;
-  return x == hill->stairX ? Terrain::Ramp : Terrain::Cliff;
-}
-
-const char* Level::checkHill(const Hill& hill) const {
-  const auto& a = hill.area;
-  if (a.x < 0 || a.y < 0 || a.w < 3 || a.h <= Hill::Face || a.w > diameter_ || a.h > diameter_ ||
-      a.x > diameter_ - a.w || a.y > diameter_ - a.h || hill.stairX <= a.x || hill.stairX >= a.x + a.w - 1)
-    return "Leave room for the hill and stairs";
-  for (const auto& other : hills_) {
-    if (a.overlaps(other.area) || a.contains(other.stairX, other.foot()) ||
-        other.area.contains(hill.stairX, hill.foot())) return "Hills cannot overlap";
-  }
-  for (const auto& prop : props_) {
-    if (a.overlaps(prop.bounds()) || prop.bounds().contains(hill.stairX, hill.foot())) return "Clear the footprint first";
-  }
-  for (int y = a.y; y <= hill.foot(); ++y) {
-    for (int x = a.x; x < a.x + a.w; ++x) {
-      if (y == hill.foot() && x != hill.stairX) continue;
-      if (ground(x, y) == Terrain::Void || ground(x, y) == Terrain::Water) return "Choose dry land inside the realm";
-    }
-  }
-  return nullptr;
-}
-
 Target Level::preview(const Brush& brush, int x, int y) const {
-  const TileRect cell{x, y};
-  if (ground(x, y) == Terrain::Void) return {cell, "Outside the realm"};
-  const auto* hill = hillAt(x, y);
+  const TileRect point{x, y};
+  const auto& here = cell(x, y);
+  if (here.terrain == Terrain::Void) return {point, "Outside the realm"};
   if (const auto* paint = std::get_if<Terrain>(&brush)) {
-    if (!flat(*paint)) return {cell, "Choose a terrain brush"};
-    if (hill) return {cell, "Lower this hill first"};
-    if (*paint == Terrain::Water) {
-      if (propAt(x, y)) return {cell, "Remove the prop first"};
-      for (const auto& h : hills_) if (h.landing(x, y)) return {cell, "Keep the stairs clear"};
-    }
-    return {cell};
+    if (!flat(*paint)) return {point, "Choose a terrain brush"};
+    if (*paint == Terrain::Water && (propAt(x, y) || here.slope())) return {point, "Keep props and slopes dry"};
+    return {point};
   }
   if (const auto* prop = std::get_if<PropKind>(&brush)) {
     const auto area = LevelProp{*prop, x, y}.bounds();
-    const bool high = terrain(x, y) == Terrain::Hill;
     for (int ty = area.y; ty < area.y + area.h; ++ty) {
       for (int tx = area.x; tx < area.x + area.w; ++tx) {
-        const auto t = terrain(tx, ty);
-        if (t == Terrain::Void || t == Terrain::Water || t == Terrain::Cliff || t == Terrain::Ramp ||
-            (t == Terrain::Hill) != high) return {area, "Needs level, dry ground"};
-        for (const auto& h : hills_) if (h.landing(tx, ty)) return {area, "Keep the stairs clear"};
+        const auto& t = cell(tx, ty);
+        if (!t.dry() || t.slope() || t.elevation != here.elevation) return {area, "Needs level, dry ground"};
       }
     }
     for (const auto& other : props_) {
@@ -119,53 +91,42 @@ Target Level::preview(const Brush& brush, int x, int y) const {
     return {area};
   }
   const auto tool = std::get<Tool>(brush);
-  if (tool == Tool::Erase) {
-    const auto* prop = propAt(x, y);
-    return prop ? Target{prop->bounds()} : Target{cell, "Point at a prop"};
-  }
-  if (tool == Tool::Lower || tool == Tool::Stairs) {
-    if (!hill) return {cell, "Point at a hill"};
-    if (tool == Tool::Lower) return {hill->area};
-    const TileRect stairs{x, hill->foot() - Hill::Face, 1, Hill::Face};
-    const int y0 = hill->foot();
-    if (x == hill->area.x || x == hill->area.x + hill->area.w - 1 || !flat(terrain(x, y0)) ||
-        ground(x, y0) == Terrain::Water || propAt(x, y0) || propAt(x, stairs.y - 1))
-      return {stairs, "Leave space at both ends"};
-    return {stairs};
-  }
-  const int w = tool == Tool::Knoll ? 5 : tool == Tool::Plateau ? 7 : 11;
-  const int h = tool == Tool::Knoll ? 3 : tool == Tool::Plateau ? 5 : 7;
-  const auto area = centered(x, y, w, h + Hill::Face);
-  return {area, checkHill({area, x}), x};
+  const auto* prop = propAt(x, y);
+  if (tool == Tool::Erase) return prop ? Target{prop->bounds()} : Target{point, "Point at a prop"};
+  if (tool == Tool::Lower && !here.elevated()) return {point, "Point at a raised tile"};
+  if (tool == Tool::Slope && !slopeEdge(x, y)) return {point, "Choose a raised edge beside dry land"};
+  if (prop && (tool == Tool::Slope || prop->bounds().w > 1 || prop->bounds().h > 1))
+    return {point, "Clear the footprint first"};
+  return {point};
 }
 
 bool Level::apply(const Brush& brush, int x, int y) {
-  const auto target = preview(brush, x, y);
-  if (!target.valid()) return false;
-  if (const auto* paint = std::get_if<Terrain>(&brush)) {
-    auto& tile = ground_[y * diameter_ + x];
-    if (tile == *paint) return false;
-    tile = *paint;
-  } else if (const auto* prop = std::get_if<PropKind>(&brush)) {
+  if (!preview(brush, x, y).valid()) return false;
+  if (const auto* prop = std::get_if<PropKind>(&brush)) {
     props_.push_back({*prop, x, y});
+    return true;
+  }
+  if (brush == Brush{Tool::Erase}) {
+    props_.erase(std::find_if(props_.begin(), props_.end(), [&](const LevelProp& p) {
+      return p.bounds().contains(x, y);
+    }));
+    return true;
+  }
+  auto& tile = cells_[y * diameter_ + x];
+  if (const auto* paint = std::get_if<Terrain>(&brush)) {
+    if (tile.terrain == *paint) return false;
+    tile.terrain = *paint;
   } else {
-    switch (std::get<Tool>(brush)) {
-      case Tool::Erase:
-        props_.erase(std::find_if(props_.begin(), props_.end(), [&](const LevelProp& p) {
-          return p.bounds().contains(x, y);
-        }));
-        break;
-      case Tool::Lower: case Tool::Stairs: {
-        auto hill = std::find_if(hills_.begin(), hills_.end(), [&](const Hill& h) { return h.area.contains(x, y); });
-        if (std::get<Tool>(brush) == Tool::Lower) hills_.erase(hill);
-        else {
-          if (hill->stairX == x) return false;
-          hill->stairX = x;
-        }
-        break;
-      }
-      default: hills_.push_back({target.area, target.stairX}); break;
-    }
+    const auto tool = std::get<Tool>(brush);
+    const auto height = tool == Tool::Raise ? Elevation::Raised :
+                        tool == Tool::Slope ? Elevation::Slope : Elevation::Ground;
+    if (tile.elevation == height) return false;
+    tile.elevation = height;
+  }
+  // Raising or flooding the last approach makes a slope ordinary high ground.
+  for (auto [dx, dy] : Neighbors) {
+    const int nx = x + dx, ny = y + dy;
+    if (cell(nx, ny).slope() && !slopeEdge(nx, ny)) cells_[ny * diameter_ + nx].elevation = Elevation::Raised;
   }
   return true;
 }
@@ -175,14 +136,15 @@ bool Level::save(const std::filesystem::path& path) const {
   temp += ".tmp";
   std::ofstream out(temp, std::ios::trunc);
   if (!out) return false;
-  out << "RADIANT_LEVEL 1\n" << diameter_ << '\n';
+  out << "RADIANT_LEVEL " << FileVersion << '\n' << diameter_ << '\n';
   for (int y = 0; y < diameter_; ++y) {
-    for (int x = 0; x < diameter_; ++x) out << GroundCodes[static_cast<int>(ground(x, y))];
+    for (int x = 0; x < diameter_; ++x) out << GroundCodes[static_cast<int>(terrain(x, y))];
     out << '\n';
   }
-  out << hills_.size() << '\n';
-  for (const auto& h : hills_)
-    out << h.area.x << ' ' << h.area.y << ' ' << h.area.w << ' ' << h.area.h << ' ' << h.stairX << '\n';
+  for (int y = 0; y < diameter_; ++y) {
+    for (int x = 0; x < diameter_; ++x) out << HeightCodes[static_cast<int>(cell(x, y).elevation)];
+    out << '\n';
+  }
   out << props_.size() << '\n';
   for (const auto& p : props_) {
     out << "ndbu"[p.kind.index()] << ' ' << std::visit([](auto k) { return static_cast<int>(k); }, p.kind)
@@ -198,27 +160,63 @@ bool Level::save(const std::filesystem::path& path) const {
   return false;
 }
 
+bool Level::readLegacyHills(std::istream& in) {
+  // Version 1 reserved four entire rows below each summit for its face. Free
+  // those cells and open the last summit tile directly above the old access.
+  constexpr int face = 4;
+  int count;
+  if (!(in >> count) || count < 0 || count > diameter_ * diameter_) return false;
+  std::vector<bool> used(cells_.size());
+  for (int i = 0; i < count; ++i) {
+    TileRect a{};
+    int access;
+    if (!(in >> a.x >> a.y >> a.w >> a.h >> access) || a.x < 0 || a.y < 0 || a.w < 3 || a.h <= face ||
+        a.x > diameter_ - a.w || a.y >= diameter_ - a.h || access <= a.x || access >= a.x + a.w - 1) return false;
+    const int foot = a.y + a.h;
+    for (int y = a.y; y <= foot; ++y) for (int x = a.x; x < a.x + a.w; ++x) {
+      if (y == foot && x != access) continue;
+      const int index = y * diameter_ + x;
+      if (used[index] || !cells_[index].dry()) return false;
+      used[index] = true;
+      if (y < foot - face) cells_[index].elevation = Elevation::Raised;
+    }
+    cells_[(foot - face - 1) * diameter_ + access].elevation = Elevation::Slope;
+  }
+  return true;
+}
+
 std::optional<Level> Level::load(const std::filesystem::path& path) {
   std::ifstream in(path);
   std::string magic;
   int version, d;
-  if (!(in >> magic >> version >> d) || magic != "RADIANT_LEVEL" || version != 1 ||
+  if (!(in >> magic >> version >> d) || magic != "RADIANT_LEVEL" || version < 1 || version > FileVersion ||
       d < MinDiameter || d > MaxDiameter) return std::nullopt;
   Level level(d);
-  for (auto& t : level.ground_) {
+  for (auto& t : level.cells_) {
     char code;
     if (!(in >> code)) return std::nullopt;
     auto pos = GroundCodes.find(code);
-    if (pos == std::string_view::npos || code == '-' || (code == '.') != (t == Terrain::Void)) return std::nullopt;
-    t = static_cast<Terrain>(pos);
+    if (pos == std::string_view::npos || code == '-' || (code == '.') != (t.terrain == Terrain::Void)) return std::nullopt;
+    t.terrain = static_cast<Terrain>(pos);
+  }
+  if (version == 1) {
+    if (!level.readLegacyHills(in)) return std::nullopt;
+  } else {
+    std::string row;
+    for (int y = 0; y < d; ++y) {
+      if (!(in >> row) || row.size() != static_cast<size_t>(d)) return std::nullopt;
+      for (int x = 0; x < d; ++x) {
+        const auto pos = HeightCodes.find(row[x]);
+        if (pos == std::string_view::npos) return std::nullopt;
+        auto& t = level.cells_[y * d + x];
+        t.elevation = static_cast<Elevation>(pos);
+        if (t.elevated() && t.terrain == Terrain::Void) return std::nullopt;
+      }
+    }
+    for (int y = 0; y < d; ++y) for (int x = 0; x < d; ++x)
+      if (level.cell(x, y).slope() && !level.slopeEdge(x, y)) return std::nullopt;
   }
   int count;
-  if (!(in >> count) || count < 0 || count > d * d) return std::nullopt;
-  for (int i = 0; i < count; ++i) {
-    Hill h{};
-    if (!(in >> h.area.x >> h.area.y >> h.area.w >> h.area.h >> h.stairX) || level.checkHill(h)) return std::nullopt;
-    level.hills_.push_back(h);
-  }
   if (!(in >> count) || count < 0 || count > d * d) return std::nullopt;
   for (int i = 0; i < count; ++i) {
     int id, x, y;
