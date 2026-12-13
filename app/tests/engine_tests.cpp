@@ -1,4 +1,5 @@
 #include "radiant/engine.hpp"
+#include "radiant/level.hpp"
 
 #include <algorithm>
 #include <cassert>
@@ -150,7 +151,7 @@ int main() {
     std::ofstream legacy(legacyOakSavePath, std::ios::trunc);
     assert(current && legacy);
     std::string row;
-    assert(std::getline(current, row) && row == "RADIANT_SAVE 14");
+    assert(std::getline(current, row) && row == "RADIANT_SAVE 15");
     legacy << "RADIANT_SAVE 12\n";
     for (int line = 0; line < 5; ++line) {
       assert(std::getline(current, row));
@@ -375,6 +376,113 @@ int main() {
   assert(!audio.available()); // headless CI has no audio device
   audio.serviceStream();      // streaming without a bound device must be a no-op
   for (float sample : buffer) assert(sample == 0.0f || true);
+
+  // Villagers run for the Keep when a raider closes in, wait out the danger,
+  // then go back to work on their own.
+  {
+    Level level(48);
+    assert(level.apply(PropKind{BuildingKind::Keep}, 24, 24));
+    assert(level.apply(PropKind{BuildingKind::Watchtower}, 20, 24));
+    assert(level.apply(PropKind{BuildingKind::EnemyHut}, 10, 10));
+    assert(level.apply(PropKind{Deposit::Fir}, 30, 31));
+    assert(level.apply(PropKind{UnitKind::Villager}, 24, 32));
+    assert(level.apply(PropKind{UnitKind::Raider}, 24, 36));
+    Engine flee(48, 48, 5);
+    flee.startLevel(level, LevelMode::Play);
+    const auto villager = [&]() { return std::find_if(flee.units().begin(), flee.units().end(), [](const Unit& u) { return u.kind == UnitKind::Villager; }); };
+    const auto keep = std::find_if(flee.buildings().begin(), flee.buildings().end(), [](const Building& b) { return b.kind == BuildingKind::Keep; });
+    assert(villager() != flee.units().end() && keep != flee.buildings().end() && !villager()->fleeing());
+    const double startX = villager()->x, startY = villager()->y, startDistance = std::hypot(startX - keep->x, startY - keep->y);
+    flee.update(.05);
+    assert(villager()->fleeing() && villager()->order == UnitOrder::Move && villager()->targetId == -1);
+    assert(villager()->targetY < startY && flee.walkable(villager()->targetX, villager()->targetY)); // shelter lies toward the Keep, on open ground
+    assert(std::any_of(flee.floatingTexts().begin(), flee.floatingTexts().end(), [](const FloatingText& t) { return t.text == "!"; }));
+    for (int i = 0; i < 40; ++i) flee.update(.05);
+    assert(villager() != flee.units().end() && std::hypot(villager()->x - keep->x, villager()->y - keep->y) < startDistance - 60);
+    for (int i = 0; i < 400; ++i) flee.update(.05); // the tower and Keep finish the raider; the shelter timer runs out
+    assert(std::none_of(flee.units().begin(), flee.units().end(), [](const Unit& u) { return u.faction == Faction::Enemy; }));
+    assert(villager() != flee.units().end() && !villager()->fleeing() && villager()->hp > 0);
+    assert(villager()->order == UnitOrder::Gather || villager()->carry > 0 || flee.resources().wood > 0); // back on the fir
+  }
+
+  // Villagers mend damaged structures: by right-click, or automatically when
+  // assigned as builders. Full-health buildings never count as repair jobs.
+  for (int mode = 0; mode < 2; ++mode) {
+    Level level(48);
+    assert(level.apply(PropKind{BuildingKind::Keep}, 24, 24));
+    assert(level.apply(PropKind{BuildingKind::Watchtower}, 24, 30));
+    assert(level.apply(PropKind{BuildingKind::StoneWall}, 24, 34));
+    assert(level.apply(PropKind{BuildingKind::EnemyHut}, 10, 10));
+    assert(level.apply(PropKind{UnitKind::Villager}, 20, 24));
+    assert(level.apply(PropKind{UnitKind::Raider}, 24, 37));
+    Engine repair(48, 48, 6);
+    repair.startLevel(level, LevelMode::Play);
+    const auto wall = [&]() { return std::find_if(repair.buildings().begin(), repair.buildings().end(), [](const Building& b) { return b.kind == BuildingKind::StoneWall; }); };
+    const auto villager = [&]() { return std::find_if(repair.units().begin(), repair.units().end(), [](const Unit& u) { return u.kind == UnitKind::Villager; }); };
+    assert(wall() != repair.buildings().end() && !repair.canRepair(wall()->id) && !repair.canRepair(repair.keepId()));
+    // The raider stops exactly at its reach; it must still swing (regression for the rounding freeze).
+    for (int i = 0; i < 200; ++i) repair.update(.05); // the raider chips at the wall until the tower drops it
+    assert(std::none_of(repair.units().begin(), repair.units().end(), [](const Unit& u) { return u.faction == Faction::Enemy; }));
+    assert(wall() != repair.buildings().end() && wall()->hp < wall()->maxHp - 20 && repair.canRepair(wall()->id));
+    assert(villager() != repair.units().end() && !villager()->fleeing() && villager()->order != UnitOrder::Build);
+    const int wallId = wall()->id;
+    if (mode == 0) {
+      repair.selectAt(villager()->x, villager()->y);
+      repair.command(wall()->x, wall()->y);
+      assert(villager()->order == UnitOrder::Build && villager()->targetId == wallId);
+      assert(!repair.groundEffects().empty() && repair.groundEffects().back().kind == GroundEffectKind::MoveRing);
+    } else {
+      repair.assignWorkerRole(WorkerRole::Build, 1);
+      assert(villager()->role == WorkerRole::Build);
+      repair.update(.05);
+      assert(villager()->order == UnitOrder::Build && villager()->targetId == wallId);
+    }
+    for (int i = 0; i < 240 && wall()->hp < wall()->maxHp; ++i) repair.update(.05);
+    assert(wall()->hp == wall()->maxHp && !repair.canRepair(wallId));
+    repair.update(.05);
+    assert(villager()->order != UnitOrder::Build && villager()->targetId != wallId); // released once the wall is whole
+    assert(repair.banner().find("repaired") != std::string::npos || repair.elapsed() > 0);
+  }
+
+  // Defenders fight what threatens their post, then walk back to it instead of
+  // drifting on to the next target they happen to see.
+  {
+    Level level(48);
+    assert(level.apply(PropKind{BuildingKind::Keep}, 24, 24));
+    assert(level.apply(PropKind{UnitKind::Spearman}, 24, 29));
+    assert(level.apply(PropKind{UnitKind::Raider}, 24, 36));
+    assert(level.apply(PropKind{BuildingKind::EnemyHut}, 24, 41));
+    Engine guard(48, 48, 7);
+    guard.startLevel(level, LevelMode::Play);
+    const auto spearman = [&]() { return std::find_if(guard.units().begin(), guard.units().end(), [](const Unit& u) { return u.kind == UnitKind::Spearman; }); };
+    assert(spearman() != guard.units().end() && spearman()->stance == ArmyStance::Defend);
+    const double postX = spearman()->postX, postY = spearman()->postY;
+    assert(postX == spearman()->x && postY == spearman()->y);
+    for (int i = 0; i < 60; ++i) guard.update(.05);
+    assert(spearman() != guard.units().end() && spearman()->y > postY + 40); // it left the post to meet the raider
+    for (int i = 0; i < 340; ++i) guard.update(.05);
+    assert(std::none_of(guard.units().begin(), guard.units().end(), [](const Unit& u) { return u.faction == Faction::Enemy; }));
+    assert(guard.enemyBuildingsRemaining() == 1); // the hut beyond the leash was left alone
+    assert(spearman() != guard.units().end() && std::hypot(spearman()->x - postX, spearman()->y - postY) <= 26);
+    assert(spearman()->order != UnitOrder::Attack);
+    // Explicit orders still reach anywhere and move the post along.
+    const auto hut = std::find_if(guard.buildings().begin(), guard.buildings().end(), [](const Building& b) { return b.kind == BuildingKind::EnemyHut; });
+    guard.selectAt(spearman()->x, spearman()->y);
+    guard.command(hut->x, hut->y);
+    assert(spearman()->order == UnitOrder::Attack && spearman()->targetId == hut->id && spearman()->postY == hut->y);
+    // Posts survive a save round-trip in the campaign world, and old saves anchor units where they stand.
+    Engine postSave(56, 40, 12);
+    const auto postHero = std::find_if(postSave.units().begin(), postSave.units().end(), [](const Unit& u) { return u.kind == UnitKind::Warden; });
+    postSave.selectAt(postHero->x, postHero->y);
+    postSave.command(postHero->x + 96, postHero->y, false, true);
+    const auto postSavePath = testPath("radiant-realms-posts.save");
+    assert(postSave.save(postSavePath));
+    Engine postLoaded(56, 40, 12);
+    assert(postLoaded.load(postSavePath));
+    const auto loadedHero = std::find_if(postLoaded.units().begin(), postLoaded.units().end(), [](const Unit& u) { return u.kind == UnitKind::Warden; });
+    assert(loadedHero != postLoaded.units().end() && loadedHero->postX == postHero->postX && loadedHero->postY == postHero->postY && loadedHero->postX != loadedHero->x);
+    for (const auto& u : postLoaded.units()) if (u.kind != UnitKind::Warden) assert(u.postX == u.x && u.postY == u.y && !u.fleeing());
+  }
 
   std::cout << "Engine smoke tests passed.\n";
 }

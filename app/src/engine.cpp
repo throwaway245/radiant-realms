@@ -81,6 +81,14 @@ TechSpec spec(Technology t) {
   return {{0,0,0,0},1,"Unknown"};
 }
 bool isMilitary(UnitKind k){return k!=UnitKind::Villager;}
+// Defenders never stray further than this from their post while picking
+// targets, so a garrison cannot be baited across the map one raider at a time.
+constexpr double DefendLeash = 320;
+// Villagers bolt for shelter when an enemy comes this close, and stay away from
+// work for a short while after the last threat was seen.
+constexpr double FleeRadius = 150, FleeDuration = 6.0;
+// Repairs are free but run at half construction speed per villager.
+constexpr double RepairRate = .5;
 double attackCooldown(UnitKind k){switch(k){case UnitKind::Villager:return 1.1;case UnitKind::Warden:return .95;case UnitKind::Spearman:return 1.0;case UnitKind::Swordsman:return 1.05;case UnitKind::Archer:return 1.15;case UnitKind::Sunweaver:return 1.35;case UnitKind::PrismPaladin:return .9;case UnitKind::Raider:return 1.05;case UnitKind::OrcBrute:return 1.2;case UnitKind::ShadowArcher:return 1.3;case UnitKind::DreadWarlord:return 1.1;}return 1.0;}
 }
 
@@ -341,6 +349,7 @@ bool Engine::addUnit(UnitKind k, Faction f, double x, double y, const Building* 
   }
   const auto s=spec(k);Unit u;u.id=nextId_++;u.kind=k;u.faction=f;u.x=x;u.y=y;u.hp=u.maxHp=s.hp;u.damage=s.damage;u.armor=s.armor;u.speed=s.speed;u.range=s.range;u.ranged=s.ranged;u.stance=stance_;if(f==Faction::Enemy)u.stance=ArmyStance::Aggressive;
   if(f==Faction::Player&&isMilitary(k)){if(researched(Technology::TemperedBlades))u.damage=std::round(u.damage*1.25);if(researched(Technology::PlateArmor)){u.maxHp+=std::round(u.maxHp*.25);u.hp=u.maxHp;u.armor+=3;}}if(f==Faction::Player&&k==UnitKind::Villager&&researched(Technology::ForesterAxes))u.speed*=1.15;
+  u.postX=x;u.postY=y;
   units_.push_back(u);
   return true;
 }
@@ -387,6 +396,7 @@ bool Engine::canPlace(BuildingKind k,double x,double y)const{
   for (const auto& u : units_) if (!placementExit(u, x, y, halfW, halfH)) return false;
   return true;
 }
+bool Engine::canRepair(int buildingId)const{const auto it=std::find_if(buildings_.begin(),buildings_.end(),[&](const Building&b){return b.id==buildingId;});return it!=buildings_.end()&&it->faction==Faction::Player&&it->buildProgress>=1&&it->hp<it->maxHp-.5;}
 bool Engine::canAfford(BuildingKind k)const{const auto s=spec(k);return resources_.wood>=s.cost.wood&&resources_.stone>=s.cost.stone&&resources_.food>=s.cost.food&&resources_.gold>=s.cost.gold;}
 bool Engine::place(BuildingKind k,double x,double y){if(!isBuildingUnlocked(k)){showBanner("Unlock this blueprint in the Royal Codex first.",3.0);return false;}if(!canAfford(k)){showBanner("Not enough resources to construct that building!",3.0);return false;}if(!canPlace(k,x,y)){showBanner("Cannot build here: blocked, out of bounds, or unexplored.",3.0);return false;}const auto s=spec(k);resources_.wood-=s.cost.wood;resources_.stone-=s.cost.stone;resources_.food-=s.cost.food;resources_.gold-=s.cost.gold;addBuilding(k,Faction::Player,x,y,0);selectedBuildingId_=buildings_.back().id;selectedNodeIndex_=-1;
   // Send the nearest available villager to start the new structure.
@@ -396,6 +406,8 @@ bool Engine::place(BuildingKind k,double x,double y){if(!isBuildingUnlocked(k)){
     const auto exit = placementExit(u, x, y, s.width * TileSize * .5, s.height * TileSize * .5);
     if (!exit || *exit == std::pair{u.x, u.y}) continue;
     std::tie(u.x, u.y) = *exit;
+    u.postX = u.x;  // The old post now lies under the footprint.
+    u.postY = u.y;
     u.path.clear();
     u.pathIndex = 0;
   }
@@ -422,7 +434,7 @@ bool Engine::research(Technology t){if(researched(t))return false;const auto s=s
 bool Engine::upgradeKeep(){if(keepTier_>=2)return false;if(resources_.wood<160||resources_.stone<140||resources_.gold<80){showBanner("Need 160 Wood, 140 Stone, 80 Gold for Citadel Tier II!",3.0);return false;}resources_.wood-=160;resources_.stone-=140;resources_.gold-=80;keepTier_=2;for(auto&b:buildings_)if(b.id==keepId_){b.tier=2;b.maxHp+=600;b.hp+=600;}sound_.playAscend();showBanner("Citadel Tier II: +6 population and expanded vision");return true;}
 void Engine::assignWorkerRole(WorkerRole role,int delta){if(role==WorkerRole::Auto)return;if(delta>0){auto candidate=std::find_if(units_.begin(),units_.end(),[](const Unit&u){return u.faction==Faction::Player&&u.kind==UnitKind::Villager&&u.role==WorkerRole::Auto;});if(candidate==units_.end())candidate=std::find_if(units_.begin(),units_.end(),[&](const Unit&u){return u.faction==Faction::Player&&u.kind==UnitKind::Villager&&u.role!=role;});if(candidate!=units_.end()){candidate->role=role;candidate->order=UnitOrder::Idle;candidate->targetId=-1;candidate->gatherTargetSet=false;sound_.playClick();}}else if(delta<0){auto candidate=std::find_if(units_.begin(),units_.end(),[&](const Unit&u){return u.faction==Faction::Player&&u.kind==UnitKind::Villager&&u.role==role;});if(candidate!=units_.end()){candidate->role=WorkerRole::Auto;candidate->order=UnitOrder::Idle;candidate->targetId=-1;candidate->gatherTargetSet=false;sound_.playClick();}}}
 void Engine::adjustWorkerRole(WorkerRole role,int delta){assignWorkerRole(role,delta);}
-void Engine::setArmyStance(ArmyStance stance){sound_.playCommand();stance_=stance;for(auto&u:units_)if(u.faction==Faction::Player&&isMilitary(u.kind))u.stance=stance;showBanner(stance==ArmyStance::Hold?"Army stance: Hold position":stance==ArmyStance::Aggressive?"Army stance: Aggressive":"Army stance: Defend settlement");}
+void Engine::setArmyStance(ArmyStance stance){sound_.playCommand();stance_=stance;for(auto&u:units_)if(u.faction==Faction::Player&&isMilitary(u.kind)){u.stance=stance;u.postX=u.x;u.postY=u.y;}showBanner(stance==ArmyStance::Hold?"Army stance: Hold position":stance==ArmyStance::Aggressive?"Army stance: Aggressive":"Army stance: Defend settlement");}
 
 bool Engine::solarFlare(double x,double y){Unit* hero=nullptr;for(auto&u:units_)if(u.kind==UnitKind::Warden&&u.faction==Faction::Player){hero=&u;break;}if(!hero||hero->abilityTimer>0)return false;hero->abilityTimer=hasRelic(Relic::ArclandsConduit)?14.0*.65:14.0;addGroundEffect(GroundEffectKind::SolarFlare,x,y,118,"#f5da78",.85);spawnBurst(x,y,"#ffe17a",24);
   for(auto&u:units_)if(dist(x,y,u.x,u.y)<=118){if(u.faction==Faction::Enemy)u.hp-=std::max(2.0,85.0-u.armor);else u.hp=std::min(u.maxHp,u.hp+55);}
@@ -449,25 +461,27 @@ void Engine::command(double x,double y,bool attack,bool forceMove){
   auto buildingVisible=[&](const Building&b){return footprintVisible(*this,b);};
   if(id<0&&!forceMove)for(const auto&b:buildings_)if(b.faction==Faction::Enemy&&buildingVisible(b)&&x>=b.x-b.width*TileSize*.5&&x<=b.x+b.width*TileSize*.5&&y>=b.y-b.height*TileSize*.5-36&&y<=b.y+b.height*TileSize*.5){id=b.id;break;}
   const Building*unfinished=nullptr;
-  if(id<0&&!forceMove)for(const auto&b:buildings_)if(b.faction==Faction::Player&&b.buildProgress<1&&x>=b.x-b.width*TileSize*.5-12&&x<=b.x+b.width*TileSize*.5+12&&y>=b.y-b.height*TileSize*.5-12&&y<=b.y+b.height*TileSize*.5+12){unfinished=&b;break;}
+  // Unfinished and damaged structures both take villagers: build or repair.
+  if(id<0&&!forceMove)for(const auto&b:buildings_)if(b.faction==Faction::Player&&(b.buildProgress<1||canRepair(b.id))&&x>=b.x-b.width*TileSize*.5-12&&x<=b.x+b.width*TileSize*.5+12&&y>=b.y-b.height*TileSize*.5-12&&y<=b.y+b.height*TileSize*.5+12){unfinished=&b;break;}
   const Node*node=nullptr;
   if(id<0&&!unfinished&&!forceMove){double nearNode=28;for(const auto&n:nodes_)if(n.amount>0&&tile(static_cast<int>(n.x/TileSize),static_cast<int>(n.y/TileSize)).seen){const double d=dist(x,y,n.x,n.y);if(d<nearNode){nearNode=d;node=&n;}}}
-  auto resolveDestination = [&](double px, double py) {
-    px = std::clamp(px, TileSize * .5, (width_ - .5) * TileSize);
-    py = std::clamp(py, TileSize * .5, (height_ - .5) * TileSize);
-    if (unitSpace(px, py)) return std::pair{px, py};
-    const int tx = int(px / TileSize), ty = int(py / TileSize);
-    // A click in the margin of a cliff still refers to that tile, not its neighbor.
-    for (int r = 0; r < 8; ++r) for (int oy = -r; oy <= r; ++oy) for (int ox = -r; ox <= r; ++ox) {
-      if (std::max(std::abs(ox), std::abs(oy)) != r) continue;
-      const double nx = (tx + ox + .5) * TileSize, ny = (ty + oy + .5) * TileSize;
-       if (tile(tx + ox, ty + oy).elevation == tile(tx, ty).elevation && unitSpace(nx, ny)) return std::pair{nx, ny};
-    }
-    return std::pair{px, py};
-  };
+  auto resolveDestination = [&](double px, double py) { return nearestOpenPoint(px, py); };
   int moverCount=0;for(const auto&u:units_)if(u.selected&&!(id<0&&((node||unfinished)&&u.kind==UnitKind::Villager)))++moverCount;const int cols=std::max(1,static_cast<int>(std::ceil(std::sqrt(static_cast<double>(moverCount)))));const int rows=std::max(1,(moverCount+cols-1)/cols);int moverIndex=0;
-  for(auto&u:units_)if(u.selected){u.gatherTargetSet=false;u.path.clear();u.pathIndex=0;u.pathRetry=0;if(id>=0){u.targetX=x;u.targetY=y;u.targetId=id;u.order=UnitOrder::Attack;u.attackMove=false;continue;}if(u.kind==UnitKind::Villager&&unfinished){u.targetX=unfinished->x;u.targetY=unfinished->y;u.targetId=unfinished->id;u.order=UnitOrder::Build;u.attackMove=false;continue;}if(u.kind==UnitKind::Villager&&node){u.role=node->kind==NodeKind::Tree?WorkerRole::Wood:node->kind==NodeKind::Stone?WorkerRole::Stone:node->kind==NodeKind::Gold?WorkerRole::Gold:WorkerRole::Food;u.carryKind=node->kind;u.gatherX=node->x;u.gatherY=node->y;u.gatherTargetSet=true;u.targetX=node->x;u.targetY=node->y;u.targetId=-1;u.order=UnitOrder::Gather;u.attackMove=false;continue;}const int col=moverIndex%cols,row=moverIndex/cols;++moverIndex;const double offsetX=(col-(cols-1)*.5)*28,offsetY=(row-(rows-1)*.5)*26;const auto destination=resolveDestination(x+offsetX,y+offsetY);u.targetX=destination.first;u.targetY=destination.second;u.targetId=-1;u.order=UnitOrder::Move;u.attackMove=attack;}
+  for(auto&u:units_)if(u.selected){u.gatherTargetSet=false;u.path.clear();u.pathIndex=0;u.pathRetry=0;u.fleeTimer=0;u.postX=x;u.postY=y;if(id>=0){u.targetX=x;u.targetY=y;u.targetId=id;u.order=UnitOrder::Attack;u.attackMove=false;continue;}if(u.kind==UnitKind::Villager&&unfinished){u.targetX=unfinished->x;u.targetY=unfinished->y;u.targetId=unfinished->id;u.order=UnitOrder::Build;u.attackMove=false;continue;}if(u.kind==UnitKind::Villager&&node){u.role=node->kind==NodeKind::Tree?WorkerRole::Wood:node->kind==NodeKind::Stone?WorkerRole::Stone:node->kind==NodeKind::Gold?WorkerRole::Gold:WorkerRole::Food;u.carryKind=node->kind;u.gatherX=node->x;u.gatherY=node->y;u.gatherTargetSet=true;u.targetX=node->x;u.targetY=node->y;u.targetId=-1;u.order=UnitOrder::Gather;u.attackMove=false;continue;}const int col=moverIndex%cols,row=moverIndex/cols;++moverIndex;const double offsetX=(col-(cols-1)*.5)*28,offsetY=(row-(rows-1)*.5)*26;const auto destination=resolveDestination(x+offsetX,y+offsetY);u.targetX=destination.first;u.targetY=destination.second;u.postX=destination.first;u.postY=destination.second;u.targetId=-1;u.order=UnitOrder::Move;u.attackMove=attack;}
   if(selectedCount()>0){const bool attackRing=id>=0||attack;const double fx=node?node->x:unfinished?unfinished->x:x,fy=node?node->y:unfinished?unfinished->y:y;addGroundEffect(attackRing?GroundEffectKind::AttackRing:GroundEffectKind::MoveRing,fx,fy,attackRing?24:20,attackRing?"#ed6b69":"#8dd778",attackRing?.45:.4);}
+}
+std::pair<double, double> Engine::nearestOpenPoint(double px, double py) const {
+  px = std::clamp(px, TileSize * .5, (width_ - .5) * TileSize);
+  py = std::clamp(py, TileSize * .5, (height_ - .5) * TileSize);
+  if (unitSpace(px, py)) return std::pair{px, py};
+  const int tx = int(px / TileSize), ty = int(py / TileSize);
+  // A click in the margin of a cliff still refers to that tile, not its neighbor.
+  for (int r = 0; r < 8; ++r) for (int oy = -r; oy <= r; ++oy) for (int ox = -r; ox <= r; ++ox) {
+    if (std::max(std::abs(ox), std::abs(oy)) != r) continue;
+    const double nx = (tx + ox + .5) * TileSize, ny = (ty + oy + .5) * TileSize;
+    if (tile(tx + ox, ty + oy).elevation == tile(tx, ty).elevation && unitSpace(nx, ny)) return std::pair{nx, ny};
+  }
+  return std::pair{px, py};
 }
 void Engine::selectArmy(){sound_.playClick();selectedBuildingId_=-1;selectedNodeIndex_=-1;for(auto&u:units_)u.selected=u.faction==Faction::Player&&isMilitary(u.kind);}
 void Engine::clearSelection(){for(auto&u:units_)u.selected=false;selectedBuildingId_=-1;selectedNodeIndex_=-1;}
@@ -495,6 +509,15 @@ void Engine::updateFog(){
 void Engine::updateBuildings(double dt){
   for(auto&b:buildings_){
     if(b.buildProgress<1){int builders=0;for(const auto&u:units_)if(u.kind==UnitKind::Villager&&u.faction==Faction::Player&&u.order==UnitOrder::Build&&u.targetId==b.id&&withinReach(*this,u,b.x,b.y,std::max(b.width,b.height)*TileSize*.62+22))++builders;if(builders){const double rate=dt*builders*(researched(Technology::ForesterAxes)?1.35:1.0)/spec(b.kind).time;b.buildProgress=std::min(1.0,b.buildProgress+rate);b.hp=std::min(b.maxHp,b.hp+b.maxHp*rate*.8);}if(b.buildProgress>=1){b.hp=b.maxHp;if(b.kind==BuildingKind::LumberCamp)builtLumberCamp_=true;showBanner(name(b.kind)+" complete");for(auto&u:units_)if(u.targetId==b.id&&u.order==UnitOrder::Build){u.targetId=-1;u.order=UnitOrder::Idle;}}continue;}
+    if(b.faction==Faction::Player){
+      // Villagers ordered onto a finished structure mend it, then stand down once it is whole.
+      int assigned=0,builders=0;
+      for(const auto&u:units_)if(u.kind==UnitKind::Villager&&u.faction==Faction::Player&&u.order==UnitOrder::Build&&u.targetId==b.id){++assigned;if(withinReach(*this,u,b.x,b.y,std::max(b.width,b.height)*TileSize*.62+22))++builders;}
+      if(assigned){
+        if(builders&&b.hp<b.maxHp){const double rate=dt*builders*RepairRate*(researched(Technology::ForesterAxes)?1.35:1.0)/spec(b.kind).time;b.hp=std::min(b.maxHp,b.hp+b.maxHp*rate);if(b.hp>=b.maxHp)showBanner(name(b.kind)+" repaired");}
+        if(b.hp>=b.maxHp-.5){b.hp=b.maxHp;for(auto&u:units_)if(u.order==UnitOrder::Build&&u.targetId==b.id){u.targetId=-1;u.order=UnitOrder::Idle;}}
+      }
+    }
     b.attackTimer=std::max(0.0,b.attackTimer-dt);
     if(b.kind==BuildingKind::Keep||b.kind==BuildingKind::Watchtower||b.kind==BuildingKind::EnemyTower||b.kind==BuildingKind::Stronghold){
       const bool high = tileAt(b.x, b.y).elevated();
@@ -527,7 +550,11 @@ void Engine::updateBuildings(double dt){
 
 void Engine::updateEconomy(double dt){
   for(auto&u:units_)if(u.faction==Faction::Player&&u.kind==UnitKind::Villager&&u.order!=UnitOrder::Build){
-    if((u.role==WorkerRole::Build||u.role==WorkerRole::Auto)&&u.order==UnitOrder::Idle){Building*job=nullptr;double best=1e9;for(auto&b:buildings_)if(b.faction==Faction::Player&&b.buildProgress<1){double d=dist(u.x,u.y,b.x,b.y);if(d<best){best=d;job=&b;}}if(job){u.order=UnitOrder::Build;u.attackMove=false;u.targetId=job->id;u.targetX=job->x;u.targetY=job->y;continue;}if(u.role==WorkerRole::Build)u.role=WorkerRole::Auto;}
+    if(u.fleeing())continue;  // Sheltering villagers wait until the raid has passed.
+    if((u.role==WorkerRole::Build||u.role==WorkerRole::Auto)&&u.order==UnitOrder::Idle){Building*job=nullptr;double best=1e9;for(auto&b:buildings_)if(b.faction==Faction::Player&&b.buildProgress<1){double d=dist(u.x,u.y,b.x,b.y);if(d<best){best=d;job=&b;}}
+      // Dedicated builders mend battle damage once nothing is left to construct.
+      if(!job&&u.role==WorkerRole::Build)for(auto&b:buildings_)if(b.faction==Faction::Player&&b.buildProgress>=1&&b.hp<b.maxHp-.5){double d=dist(u.x,u.y,b.x,b.y);if(d<best){best=d;job=&b;}}
+      if(job){u.order=UnitOrder::Build;u.attackMove=false;u.targetId=job->id;u.targetX=job->x;u.targetY=job->y;continue;}if(u.role==WorkerRole::Build)u.role=WorkerRole::Auto;}
     if(u.carry>0){
       Building*depot=nullptr;double nearest=1e9;
       for(auto&b:buildings_)if(b.faction==Faction::Player&&b.buildProgress>=1){const bool valid=b.kind==BuildingKind::Keep||(u.carryKind==NodeKind::Tree&&b.kind==BuildingKind::LumberCamp)||((u.carryKind==NodeKind::Stone||u.carryKind==NodeKind::Gold)&&b.kind==BuildingKind::Quarry)||(u.carryKind==NodeKind::Berry&&b.kind==BuildingKind::Windmill);const double d=dist(u.x,u.y,b.x,b.y);if(valid&&d<nearest){nearest=d;depot=&b;}}
@@ -593,13 +620,17 @@ void Engine::updateProjectiles(double dt){
 
 void Engine::updateUnits(double dt){
   for(auto&u:units_){if(u.hp<=0)continue;u.attackTimer=std::max(0.0,u.attackTimer-dt);u.abilityTimer=std::max(0.0,u.abilityTimer-dt);if(u.faction==Faction::Player&&hasRelic(Relic::LionheartCrest)&&u.kind!=UnitKind::Villager&&!u.ranged)u.hp=std::min(u.maxHp,u.hp+3*dt);
+    if(u.kind==UnitKind::Villager&&u.faction==Faction::Player)updateVillagerSafety(u,dt);
     Unit*targetUnit=nullptr;Building*targetBuilding=nullptr;if(u.targetId>=0){for(auto&v:units_)if(v.id==u.targetId&&v.hp>0&&v.faction!=u.faction)targetUnit=&v;for(auto&b:buildings_)if(b.id==u.targetId&&b.hp>0&&b.faction!=u.faction)targetBuilding=&b;if(!targetUnit&&!targetBuilding&&u.order!=UnitOrder::Build){u.targetId=-1;u.order=UnitOrder::Idle;}}
     if(!targetUnit&&!targetBuilding&&isMilitary(u.kind)&&(u.order!=UnitOrder::Move||u.attackMove)){
       double radius=u.faction==Faction::Enemy?270:u.stance==ArmyStance::Aggressive?360:u.stance==ArmyStance::Hold?u.range+40:260;
-      for(auto&v:units_)if(v.faction!=u.faction&&(u.faction!=Faction::Player||tile(static_cast<int>(v.x/TileSize),static_cast<int>(v.y/TileSize)).visible)){const double d=dist(u.x,u.y,v.x,v.y);if(d<radius){radius=d;targetUnit=&v;}}
+      // Defenders only engage what threatens their post, so a garrison is never lured away piecemeal.
+      const bool leashed=u.faction==Faction::Player&&u.stance==ArmyStance::Defend;
+      for(auto&v:units_)if(v.faction!=u.faction&&(u.faction!=Faction::Player||tile(static_cast<int>(v.x/TileSize),static_cast<int>(v.y/TileSize)).visible)&&(!leashed||dist(u.postX,u.postY,v.x,v.y)<=DefendLeash)){const double d=dist(u.x,u.y,v.x,v.y);if(d<radius){radius=d;targetUnit=&v;}}
       if(targetUnit)u.order=UnitOrder::Attack;
-      else for(auto&b:buildings_)if(b.faction!=u.faction&&(u.faction!=Faction::Player||footprintVisible(*this,b))){const double d=dist(u.x,u.y,b.x,b.y)-std::max(b.width,b.height)*TileSize*.5;if(d<radius){radius=d;targetBuilding=&b;}}
+      else for(auto&b:buildings_)if(b.faction!=u.faction&&(u.faction!=Faction::Player||footprintVisible(*this,b))&&(!leashed||dist(u.postX,u.postY,b.x,b.y)<=DefendLeash)){const double d=dist(u.x,u.y,b.x,b.y)-std::max(b.width,b.height)*TileSize*.5;if(d<radius){radius=d;targetBuilding=&b;}}
       if(targetBuilding)u.order=UnitOrder::Attack;
+      if(!targetUnit&&!targetBuilding&&u.order==UnitOrder::Attack&&u.targetId<0)u.order=UnitOrder::Idle;  // The quarry left; stand down instead of freezing mid-swing.
     }
     if(u.faction==Faction::Enemy&&u.order!=UnitOrder::Attack){double nearest=270;for(auto&v:units_)if(v.faction==Faction::Player){double d=dist(u.x,u.y,v.x,v.y);if(d<nearest){nearest=d;targetUnit=&v;}}if(!targetUnit)for(auto&b:buildings_)if(b.faction==Faction::Player){double d=dist(u.x,u.y,b.x,b.y);if(d<nearest){nearest=d;targetBuilding=&b;}}if(targetUnit||targetBuilding){u.targetId=targetUnit?targetUnit->id:targetBuilding->id;u.order=UnitOrder::Attack;}}
     if(!targetUnit&&!targetBuilding&&u.attackMove){if(dist(u.x,u.y,u.targetX,u.targetY)>16)u.order=UnitOrder::Move;else{u.order=UnitOrder::Idle;u.attackMove=false;}}
@@ -611,13 +642,21 @@ void Engine::updateUnits(double dt){
       const bool crossLevel = !u.ranged && tileAt(u.x, u.y).elevation != tileAt(tx, ty).elevation;
       const double reach = u.range + (targetBuilding ? std::max(targetBuilding->width, targetBuilding->height) * TileSize * .45 : 0)
                             + (u.ranged && tileAt(u.x, u.y).elevated() && !tileAt(u.x, u.y).slope() ? 48 : 0);
-      if (d > reach || crossLevel) {
+      // Closing in lands a unit at exactly its reach; without a little slack a
+      // rounding error can leave it standing there forever instead of attacking.
+      if (d > reach + .5 || crossLevel) {
         if (u.stance != ArmyStance::Hold || u.targetId >= 0) {
           const double stop = crossLevel ? 0 : reach / d;
           move(u, tx + (u.x - tx) * stop, ty + (u.y - ty) * stop, dt);
         }
       }
       else if(u.attackTimer<=0){double damage=u.faction==Faction::Player?spec(u.kind).damage:u.damage;if(hasRelic(Relic::VanguardBanner)&&(u.kind==UnitKind::Spearman||u.kind==UnitKind::Swordsman)&&u.faction==Faction::Player)damage+=5;if(u.faction==Faction::Player&&researched(Technology::TemperedBlades))damage=std::round(damage*1.25);if(hasRelic(Relic::RadiantPrism)&&u.faction==Faction::Player)damage=std::round(damage*1.15);if(u.ranged){sound_.playBow();projectiles_.push_back({targetUnit?targetUnit->id:targetBuilding->id,u.id,u.faction,u.kind,u.x,u.y,tx,ty,dist(u.x,u.y,tx,ty)/.3,damage,u.kind==UnitKind::Sunweaver?48.0:0.0,u.kind==UnitKind::Sunweaver&&u.faction==Faction::Player?14.0:0.0});}else if(targetUnit){sound_.playHit();targetUnit->hp-=std::max(2.0,damage-targetUnit->armor);if(u.kind==UnitKind::PrismPaladin)for(auto&extra:units_)if(extra.id!=targetUnit->id&&extra.faction!=u.faction&&dist(extra.x,extra.y,targetUnit->x,targetUnit->y)<46)extra.hp-=std::max(2.0,std::round(damage*.5)-extra.armor);spawnBurst(targetUnit->x,targetUnit->y-10,targetUnit->faction==Faction::Enemy?"#d86b6a":"#f0d476",3);}else{sound_.playHit();targetBuilding->hp-=damage;spawnBurst(targetBuilding->x,targetBuilding->y-12,"#b7b7ad",4);}u.attackTimer=attackCooldown(u.kind)*(hasRelic(Relic::SunfeatherQuiver)&&u.faction==Faction::Player&&u.ranged?.8:1.0);}
+      continue;
+    }
+    if(u.faction==Faction::Player&&isMilitary(u.kind)&&u.stance==ArmyStance::Defend&&u.order==UnitOrder::Idle&&dist(u.x,u.y,u.postX,u.postY)>24){
+      // Nothing left to fight: walk back to the post rather than drifting wherever the last chase ended.
+      const auto [px,py]=nearestOpenPoint(u.postX,u.postY);
+      if(dist(u.x,u.y,px,py)>24)move(u,px,py,dt);
       continue;
     }
     if(u.faction==Faction::Player&&isMilitary(u.kind)&&u.stance==ArmyStance::Aggressive&&u.order==UnitOrder::Idle){const Building*enemy=nullptr;double nearest=1e30;for(const auto&b:buildings_)if(b.faction==Faction::Enemy&&footprintSeen(*this,b)){const double d=dist(u.x,u.y,b.x,b.y)-std::max(b.width,b.height)*TileSize*.5;if(d<nearest){nearest=d;enemy=&b;}}if(enemy){move(u,enemy->x,enemy->y,dt);continue;}}
@@ -632,12 +671,42 @@ void Engine::updateUnits(double dt){
     } else if (u.order == UnitOrder::Move) {
       const double arrival = u.kind == UnitKind::Villager ? 10.0 : 12.0;
       if (!withinReach(*this, u, u.targetX, u.targetY, arrival)) move(u, u.targetX, u.targetY, dt);
-      else { u.order = UnitOrder::Idle; u.attackMove = false; }
+      else { u.order = UnitOrder::Idle; u.attackMove = false; u.postX = u.x; u.postY = u.y; }
     }
   }
   // Resolve casualties, town-defense bounties and tutorial progress.
   for(auto it=units_.begin();it!=units_.end();){if(it->hp>0){++it;continue;}spawnBurst(it->x,it->y-8,it->faction==Faction::Enemy?"#d86b6a":"#f0d476",12);if(it->faction==Faction::Enemy){++kills_;const int bounty=it->kind==UnitKind::DreadWarlord?90:it->kind==UnitKind::OrcBrute?14:7;resources_.gold+=bounty;addFloatingText(it->x,it->y-20,"+"+std::to_string(bounty)+"g","#f0d476");if(it->kind==UnitKind::DreadWarlord&&!relicChoicePending_){offerRelics();showBanner("Dread Warlord defeated! +90 Gold and a relic.",8);}}it=units_.erase(it);}
   for(auto it=buildings_.begin();it!=buildings_.end();){if(it->hp>0){++it;continue;}spawnBurst(it->x,it->y-12,it->faction==Faction::Enemy?"#d86b6a":"#b7b7ad",24);if(it->faction==Faction::Enemy){const int bounty=it->kind==BuildingKind::Stronghold?150:it->kind==BuildingKind::EnemyHut?50:25;resources_.gold+=bounty;sound_.playAscend();addFloatingText(it->x,it->y-34,"+"+std::to_string(bounty)+"g","#f0d476");if(it->kind==BuildingKind::EnemyHut||it->kind==BuildingKind::Stronghold){++campsRazed_;if(enemyBuildingsRemaining()>1&&!relicChoicePending_){offerRelics();showBanner((it->kind==BuildingKind::EnemyHut?"Raider War-Hut razed! +50 Gold":"Dread Stronghold razed! +150 Gold")+std::string(" and a relic."));}}}else if(it->id==keepId_)defeated_=true;it=buildings_.erase(it);}
+}
+
+void Engine::updateVillagerSafety(Unit& u, double dt) {
+  u.fleeTimer = std::max(0.0, u.fleeTimer - dt);
+  const Unit* threat = nullptr;
+  double nearest = FleeRadius;
+  for (const auto& v : units_) if (v.faction == Faction::Enemy && v.hp > 0) {
+    const double d = dist(u.x, u.y, v.x, v.y);
+    if (d < nearest) { nearest = d; threat = &v; }
+  }
+  if (!threat) return;
+  if (u.fleeing()) { u.fleeTimer = FleeDuration; return; }  // Keep sheltering while the raider lingers.
+  // Shelter beside the nearest Keep or Watchtower, whose arrows cover the
+  // approach. One that is itself under threat only serves as a last resort.
+  const Building* refuge = nullptr;
+  double best = 1e30;
+  for (const auto& b : buildings_) if (b.faction == Faction::Player && b.buildProgress >= 1 && (b.kind == BuildingKind::Keep || b.kind == BuildingKind::Watchtower)) {
+    const double d = dist(u.x, u.y, b.x, b.y) + (dist(threat->x, threat->y, b.x, b.y) < FleeRadius ? 1e6 : 0);
+    if (d < best) { best = d; refuge = &b; }
+  }
+  if (!refuge) return;
+  // An interrupted builder returns to the site afterwards instead of leaving it half-raised.
+  if (u.order == UnitOrder::Build) u.role = WorkerRole::Build;
+  const double spread = ((u.id % 7) - 3) * 14.0;
+  const auto [sx, sy] = nearestOpenPoint(refuge->x + spread, refuge->y + refuge->height * TileSize * .5 + 26);
+  u.fleeTimer = FleeDuration;
+  u.order = UnitOrder::Move; u.attackMove = false; u.targetId = -1;
+  u.targetX = sx; u.targetY = sy;
+  u.path.clear(); u.pathIndex = 0; u.pathRetry = 0; u.gatherTimer = 0;
+  addFloatingText(u.x, u.y - 22, "!", "#ed6b69");
 }
 
 bool Engine::findPath(Unit&u,double x,double y){
