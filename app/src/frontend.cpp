@@ -2,6 +2,7 @@
 #include "radiant/frontend.hpp"
 #include "radiant/hill_tiles.hpp"
 #include "radiant/user_paths.hpp"
+#include "frontier_layout.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -846,45 +847,126 @@ struct Frontend {
     drawArt(key, x - w / 2, foot - h, w, h);
   }
   void drawFrontierProps(double layerMin=-1e30,double layerMax=1e30){
-    const auto keep=std::find_if(game.buildings().begin(),game.buildings().end(),[&](const Building&b){return b.id==game.keepId();});if(keep==game.buildings().end())return;
-    const double z=viewZoom();const int s=std::max(1,static_cast<int>(std::round(2*z)));
-    auto point=[&](double dx,double dy){return std::pair<int,int>{worldX(keep->x+dx*TileSize),surfaceY(keep->x+dx*TileSize,keep->y+dy*TileSize)};};auto inLayer=[&](double dy){const double worldY=keep->y+dy*TileSize;return worldY>=layerMin&&worldY<layerMax;};
-    auto barrel=[&](int x,int y){
-      // Supply barrels are the Arc Lands crate sprite whenever it is bundled,
-      // with the vector barrel kept as a fallback.
-      const double z=viewZoom();auto crate=artImages.find("crate");
-      if(crate!=artImages.end()){const int cw=std::max(6,static_cast<int>(crate->second.width*1.5*z)),ch=std::max(6,static_cast<int>(crate->second.height*1.5*z));drawArt("crate",x-cw/2,y-ch+static_cast<int>(2*z),cw,ch);return;}
-      rect(x-5*s,y-8*s,10*s,14*s,"#80533f","#362d32");rect(x-4*s,y-7*s,8*s,3*s,"#bd8d59");rect(x-4*s,y+3*s,8*s,2*s,"#4a3b38");rect(x-3*s,y-5*s,2*s,8*s,"#a8754b");};
-    auto fence=[&](double dx,double dy){if(!inLayer(dy))return;auto [x,y]=point(dx,dy);rect(x-9*s,y-7*s,3*s,13*s,"#77523e","#382f32");rect(x+6*s,y-7*s,3*s,13*s,"#77523e","#382f32");rect(x-7*s,y-5*s,14*s,3*s,"#b18252","#443337");rect(x-7*s,y+1*s,14*s,3*s,"#946747","#443337");};
-    if(inLayer(2.75)){auto [wx,wy]=point(-2.65,2.75);
-#ifdef RR_HAS_SDL
-      const auto wagon=artImages.find("wagon");if(wagon!=artImages.end()){const int ww=static_cast<int>(wagon->second.width*.87*z),wh=static_cast<int>(wagon->second.height*.87*z);drawArt("wagon",wx-ww/2,wy-wh,ww,wh);}else
-#endif
-      {shadowEllipse(wx,wy-6*s,30*s,12*s,"#36343a");circle(wx,wy-4*s,9*s,"#777773","#38343a");circle(wx,wy-4*s,5*s,"#397e8f","#36343a");rect(wx-10*s,wy-20*s,3*s,16*s,"#8a6548","#3c3033");rect(wx+7*s,wy-20*s,3*s,16*s,"#8a6548","#3c3033");RRPoint roof[]={{static_cast<short>(wx-14*s),static_cast<short>(wy-18*s)},{static_cast<short>(wx),static_cast<short>(wy-29*s)},{static_cast<short>(wx+14*s),static_cast<short>(wy-18*s)}};polygon(roof,3,"#a54d48","#372e34");}}
-    if(inLayer(3.04)){auto [cx,cy]=point(1.95,3.04);rect(cx-14*s,cy-14*s,26*s,12*s,"#9c7047","#40343a");rect(cx-13*s,cy-14*s,24*s,3*s,"#c3975c");line(cx+10*s,cy-9*s,cx+19*s,cy-3*s,"#8b6245");circle(cx-8*s,cy,4*s,"#49373a","#2e2c32");circle(cx+8*s,cy,4*s,"#49373a","#2e2c32");circle(cx-8*s,cy,2*s,"#bd9259","#3b3033");circle(cx+8*s,cy,2*s,"#bd9259","#3b3033");}
-    for(const auto&at:std::initializer_list<std::pair<double,double>>{{2.62,3.30},{-5.08,.04},{5.55,.55},{-3.74,3.74}}){if(!inLayer(at.second))continue;auto [x,y]=point(at.first,at.second);barrel(x,y);if(at.first==2.62)barrel(x+8*s,y-3*s);}
-    for(const auto&at:std::initializer_list<std::pair<double,double>>{{-6.13,3.45},{-7.02,3.45},{5.96,-3.75},{6.91,-3.75},{7.86,-3.75},{8.81,-3.75},{-3.04,-2.27},{-2.16,-2.27},{.89,-2.27},{1.77,-2.27}})fence(at.first,at.second);
-    for(const auto&at:std::initializer_list<std::pair<double,double>>{{-.94,1.51},{.97,1.51},{5.42,3.43},{6.64,3.43}}){if(!inLayer(at.second))continue;auto [x,y]=point(at.first,at.second);rect(x-2*s,y-13*s,4*s,13*s,"#80563f","#342c32");rect(x-4*s,y-16*s,8*s,4*s,"#d66b47","#49343a");rect(x-2*s,y-20*s,4*s,5*s,"#ffe182");}
-    for(const auto&at:std::initializer_list<std::pair<double,double>>{{6.52,-1.46},{8.11,-1.46},{7.39,-2.78}}){if(!inLayer(at.second))continue;auto [x,y]=point(at.first,at.second);rect(x-14*s,y-10*s,28*s,19*s,"#754d43","#3e3337");for(int row=0;row<3;++row){const int ry=y-7*s+row*6*s;line(x-11*s,ry,x+11*s,ry,"#d0ae60");for(int col=-2;col<=2;++col)rect(x+col*4*s,ry-3*s,2*s,3*s,"#eed58a");}}
-    for(const auto&at:std::initializer_list<std::pair<double,double>>{{-9.5,2.07},{-7.07,3.78},{-6.12,5.94},{2.56,4.2},{7.86,5.75},{9.14,2.72},{13.7,4.0},{-11.96,-3.91}}){if(!inLayer(at.second))continue;auto [x,y]=point(at.first,at.second);for(int i=0;i<6;++i){const int rx=x+(i-3)*3*s,top=y-(4+(i*7)%7)*s;line(rx,y,rx-((i%3)-1)*2*s,top,i%2?"#58815f":"#80a058");if(i%2==0)rect(rx-2*s,top,4*s,3*s,"#a28657");}
-#ifdef RR_HAS_SDL
-      if(at.first==-7.07||at.first==7.86){const auto mushroom=artImages.find("mushroom");if(mushroom!=artImages.end()){const int mw=static_cast<int>(mushroom->second.width*1.1*z),mh=static_cast<int>(mushroom->second.height*1.1*z);drawArt("mushroom",x+3*s,y-mh,mw,mh);}}
-#endif
+    const double z=viewZoom();
+    const int s=std::max(1,static_cast<int>(std::round(2*z)));
+    const double originX=game.width()*TileSize*0.5,originY=game.height()*TileSize*0.5;
+    const double minX=camX-64.0,maxX=camX+canvasW/z+64.0;
+    const double minDy=(layerMin-originY)/TileSize,maxDy=(layerMax-originY)/TileSize;
+    const auto&props=frontier::frontierProps();
+    auto it=std::lower_bound(props.begin(),props.end(),minDy,[](const frontier::FrontierProp&p,double v){return p.dy<v;});
+    const int flicker=static_cast<int>(game.elapsed()*7.0);
+    for(;it!=props.end()&&it->dy<maxDy;++it){
+      const double wx=originX+it->dx*TileSize,wy=originY+it->dy*TileSize;
+      if(wx<minX||wx>maxX)continue;
+      const auto&t=game.tileAt(wx,wy);
+      if(!t.seen)continue;
+      const bool inSight=t.visible;
+      const int x=worldX(wx),y=surfaceY(wx,wy);
+      switch(it->kind){
+        case frontier::PropKind::Fence:
+          rect(x-9*s,y-7*s,3*s,13*s,inSight?"#77523e":"#423634","#382f32");
+          rect(x+6*s,y-7*s,3*s,13*s,inSight?"#77523e":"#423634","#382f32");
+          rect(x-7*s,y-5*s,14*s,3*s,inSight?"#b18252":"#584a3d","#443337");
+          rect(x-7*s,y+1*s,14*s,3*s,inSight?"#946747":"#4c3f36","#443337");
+          break;
+        case frontier::PropKind::BridgePost:
+          rect(x-3*s,y-10*s,6*s,12*s,inSight?"#8b6245":"#493c36","#322a2e");
+          rect(x-4*s,y-11*s,8*s,3*s,inSight?"#c2955e":"#5d4f40","#322a2e");
+          break;
+        case frontier::PropKind::Brazier: {
+          rect(x-2*s,y-13*s,4*s,13*s,inSight?"#80563f":"#473936","#342c32");
+          rect(x-4*s,y-16*s,8*s,4*s,inSight?"#c46845":"#593f3b","#49343a");
+          if(inSight){
+            const int f=((flicker+static_cast<int>(it->dx*3))&1);
+            rect(x-2*s,y-(19+f)*s,4*s,(4+f)*s,"#ffe182");
+            rect(x-1*s,y-(21+f)*s,2*s,2*s,"#fff6c8");
+          }
+          break;
+        }
+        case frontier::PropKind::WarBrazier: {
+          rect(x-3*s,y-12*s,6*s,12*s,inSight?"#4b3b49":"#342c35","#241e27");
+          rect(x-5*s,y-15*s,10*s,4*s,inSight?"#7b4250":"#44323b","#241e27");
+          if(inSight){
+            const int f=((flicker+static_cast<int>(it->dy*5))&1);
+            rect(x-3*s,y-(18+f)*s,6*s,(4+f)*s,"#e3634b");
+            rect(x-1*s,y-(20+f)*s,2*s,3*s,"#f8c668");
+          }
+          break;
+        }
+        case frontier::PropKind::DarkBanner: {
+          if(!inSight)break;
+          rect(x-1*s,y-22*s,2*s,22*s,"#4b3d46","#262028");
+          rect(x-5*s,y-20*s,10*s,2*s,"#6f5a63","#262028");
+          rect(x-4*s,y-18*s,8*s,10*s,"#7d3448","#2c1e29");
+          rect(x-2*s,y-15*s,4*s,4*s,"#d9826c");
+          break;
+        }
+        case frontier::PropKind::WheatBed: {
+          rect(x-14*s,y-10*s,28*s,19*s,inSight?"#754d43":"#423537","#3e3337");
+          for(int row=0;row<3;++row){
+            const int ry=y-7*s+row*6*s;
+            line(x-11*s,ry,x+11*s,ry,inSight?(game.winter()?"#a7a189":"#d0ae60"):"#615946");
+            for(int col=-2;col<=2;++col)
+              rect(x+col*4*s,ry-3*s,2*s,3*s,inSight?(game.winter()?"#d3d7d6":"#eed58a"):"#716952");
+          }
+          break;
+        }
+        case frontier::PropKind::Handcart: {
+          if(!inSight)break;
+          rect(x-14*s,y-14*s,26*s,12*s,"#9c7047","#40343a");
+          rect(x-13*s,y-14*s,24*s,3*s,"#c3975c");
+          line(x+10*s,y-9*s,x+19*s,y-3*s,"#8b6245");
+          circle(x-8*s,y,4*s,"#49373a","#2e2c32");
+          circle(x+8*s,y,4*s,"#49373a","#2e2c32");
+          circle(x-8*s,y,2*s,"#bd9259","#3b3033");
+          circle(x+8*s,y,2*s,"#bd9259","#3b3033");
+          break;
+        }
+        case frontier::PropKind::Reed: {
+          for(int i=0;i<6;++i){
+            const int rx=x+(i-3)*3*s,top=y-(4+((i*7+it->variant*3)%7))*s;
+            line(rx,y,rx-((i%3)-1)*2*s,top,inSight?(i%2?"#58815f":"#80a058"):"#384840");
+            if(i%2==0)rect(rx-2*s,top,4*s,3*s,inSight?"#a28657":"#524a3e");
+          }
+          break;
+        }
+        case frontier::PropKind::LilyPad: {
+          if(game.winter())break;
+          circle(x,y,5*s,inSight?"#405c4d":"#2e3b3a","#2d3b38");
+          if((it->variant&1)==0)circle(x+2*s,y-1*s,2*s,inSight?"#e6d58b":"#6d6a54","#7e8c5b");
+          break;
+        }
+        case frontier::PropKind::Wildflower: {
+          if(game.winter()||!inSight)break;
+          const char*blossom=it->variant==0?"#f7edd0":it->variant==1?"#f2cf6c":"#9ed4e8";
+          for(int i=0;i<4;++i){
+            const int fx=x+((i*5+it->variant*3)%11-5)*s;
+            const int fy=y+((i*7+it->variant)%7-3)*s;
+            rect(fx,fy,2*s,2*s,blossom);
+          }
+          break;
+        }
+        case frontier::PropKind::StandingStone: {
+          shadowEllipse(x,y+2*s,16*s,6*s,"#34343a");
+          rect(x-5*s,y-18*s,10*s,19*s,inSight?"#7d8388":"#474b52","#2e3138");
+          rect(x-3*s,y-21*s,6*s,4*s,inSight?"#a7aca8":"#5a5e63","#2e3138");
+          if(inSight)rect(x-1*s,y-13*s,2*s,6*s,"#84c7c0");
+          break;
+        }
+        case frontier::PropKind::StoneWell: {
+          shadowEllipse(x,y+2*s,20*s,8*s,"#34343a");
+          circle(x,y-2*s,7*s,inSight?"#8b8f91":"#4b4f54","#2e3138");
+          circle(x,y-3*s,4*s,inSight?"#4c778c":"#324450","#2e3138");
+          rect(x-6*s,y-16*s,2*s,13*s,inSight?"#7b573f":"#443634","#2e272c");
+          rect(x+4*s,y-16*s,2*s,13*s,inSight?"#7b573f":"#443634","#2e272c");
+          RRPoint cap[]={{static_cast<short>(x-9*s),static_cast<short>(y-15*s)},{static_cast<short>(x),static_cast<short>(y-22*s)},{static_cast<short>(x+9*s),static_cast<short>(y-15*s)}};
+          polygon(cap,3,inSight?"#b46b54":"#59403e","#2e272c");
+          break;
+        }
+      }
     }
-    for(const auto&at:std::initializer_list<std::pair<double,double>>{{-8.2,-4.12},{-8.95,-3.98},{.55,-4.08},{1.75,-3.92},{10.24,-4.0},{10.86,-4.39},{-8.92,6.36},{11.42,4.66}}){if(!inLayer(at.second))continue;auto [x,y]=point(at.first,at.second);circle(x,y-3*s,8*s,"#64666a","#37343b");circle(x-3*s,y-7*s,4*s,"#888783","#37343b");rect(x-7*s,y,14*s,3*s,"#494b50");}
-    for(const auto&at:std::initializer_list<std::pair<double,double>>{{-9.34,3.64},{-10.98,-.5},{-4.48,5.41},{1.46,5.91},{10.7,3.63}}){if(!inLayer(at.second))continue;auto [x,y]=point(at.first,at.second);circle(x,y,5*s,"#405c4d","#2d3b38");circle(x+2*s,y-1*s,2*s,"#e6d58b","#7e8c5b");}
-    for(const auto&at:std::initializer_list<std::pair<double,double>>{{-7.31,-.54},{-8.31,2.17},{-12.26,-2.2},{8.08,1.3},{12.12,-1.11}}){if(!inLayer(at.second))continue;auto [x,y]=point(at.first,at.second);RRPoint rock[]={{static_cast<short>(x-6*s),static_cast<short>(y)},{static_cast<short>(x-4*s),static_cast<short>(y-5*s)},{static_cast<short>(x+2*s),static_cast<short>(y-7*s)},{static_cast<short>(x+7*s),static_cast<short>(y-3*s)},{static_cast<short>(x+6*s),static_cast<short>(y+2*s)},{static_cast<short>(x-5*s),static_cast<short>(y+2*s)}};polygon(rock,6,"#85898a","#3b4142");rect(x-3*s,y-4*s,3*s,2*s,"#b7b7ad");}
-    for(const auto&at:std::initializer_list<std::pair<double,double>>{{-6.96,-1.61},{-8.25,-2.14},{-1.15,-8.35},{2.46,-3.31},{10.68,-2.92},{13.54,.25}}){if(!inLayer(at.second))continue;auto [x,y]=point(at.first,at.second);rect(x-2*s,y-6*s,4*s,6*s,"#e2c9a2");RRPoint cap[]={{static_cast<short>(x-6*s),static_cast<short>(y-5*s)},{static_cast<short>(x-4*s),static_cast<short>(y-10*s)},{static_cast<short>(x+4*s),static_cast<short>(y-10*s)},{static_cast<short>(x+6*s),static_cast<short>(y-5*s)}};polygon(cap,4,"#b65e58","#49353a");rect(x-2*s,y-9*s,2*s,2*s,"#ead4bd");}
-    for(const auto&at:std::initializer_list<std::pair<double,double>>{{-5.38,3.22},{4.53,3.45},{6.42,-.74},{1.82,-.48}}){if(!inLayer(at.second))continue;auto [x,y]=point(at.first,at.second);const bool useJar=at.first==-5.38||at.first==6.42;bool usedSprite=false;
-#ifdef RR_HAS_SDL
-      const std::string key=useJar?"jar":"crate";const auto supply=artImages.find(key);if(supply!=artImages.end()){const double scale=useJar?1.12:1.3;const int sw=static_cast<int>(supply->second.width*scale*z),sh=static_cast<int>(supply->second.height*scale*z);usedSprite=drawArt(key,x-sw/2,y-sh,sw,sh);}
-#endif
-      if(!usedSprite){rect(x-7*s,y-8*s,14*s,12*s,"#986747","#3c3033");rect(x-6*s,y-7*s,12*s,3*s,"#c0945e");line(x-5*s,y-1*s,x+5*s,y-1*s,"#d5b170");rect(x-2*s,y-4*s,4*s,4*s,"#6a5040");}}
-    // Young Arc Lands saplings (teaser-pack sprite) dotted through the meadow.
-#ifdef RR_HAS_SDL
-    for(const auto&at:std::initializer_list<std::pair<double,double>>{{-4.2,1.2},{-1.0,-3.6},{3.7,-2.1},{8.4,2.9},{-9.1,-1.4},{11.0,3.4},{-12.4,0.4}}){if(!inLayer(at.second))continue;auto [x,y]=point(at.first,at.second);const auto sap=artImages.find("sapling");if(sap!=artImages.end()){const int sw=static_cast<int>(sap->second.width*0.9*z),sh=static_cast<int>(sap->second.height*0.9*z);drawArt("sapling",x-sw/2,y-sh,sw,sh);}}
-#endif
   }
+
   void drawPixelUnit(const Unit&u,int x,int ground,int cell){
 
     static const char*serf[]={"....gg.....","...ghhg....","...#hhh#...","....ttt....","...ttttt...","..#ttttt#..","...#ddd#...","....d.d....","...#d.d#...","...#####..."};

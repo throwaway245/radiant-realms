@@ -16,20 +16,24 @@ double center(int cell) { return (cell + .5) * TileSize; }
 
 void generatedMaps() {
   for (const auto& game : {Engine(), Engine(56, 40, 7)}) {
-    int summits = 0, faces = 0, openings = 0;
+    int summits = 0, faces = 0, openings = 0, highest = 0;
     for (int y = 3; y < game.height() - 3; ++y) for (int x = 3; x < game.width() - 3; ++x) {
       const auto& t = game.tile(x, y);
       if (!t.elevated()) continue;
+      highest = std::max(highest, t.elevation);
       assert(t.dry() && game.walkable(center(x), center(y)));
       const auto& south = game.tile(x, y + 1);
       if (t.slope()) {
         ++openings;
         assert(hills::rim(game, x, y) == 0);
-        assert(!south.elevated() || !game.tile(x, y - 1).elevated() ||
-               !game.tile(x - 1, y).elevated() || !game.tile(x + 1, y).elevated());
+        const auto lower = [&](int nx, int ny) {
+          const auto& n = game.tile(nx, ny);
+          return n.dry() && n.elevation == t.elevation - 1;
+        };
+        assert(lower(x, y + 1) || lower(x, y - 1) || lower(x - 1, y) || lower(x + 1, y));
       } else {
         ++summits;
-        if (!south.elevated()) {
+        if (t.elevation > south.elevation && t.cliffTo(south)) {
           ++faces;
           assert(hills::rim(game, x, y) & hills::South);
           assert(!game.canStep(x, y, x, y + 1));
@@ -38,6 +42,7 @@ void generatedMaps() {
       }
     }
     assert(summits > 20 && faces > 0 && openings > 0);
+    if (game.width() == 224) assert(highest == MaxElevation);
   }
 }
 
