@@ -28,13 +28,23 @@ bool LevelEditor::paint(int x, int y) {
   const auto [sx, sy] = last_.value_or(std::make_pair(x, y));
   last_ = {x, y};
   const int steps = std::max({1, std::abs(sx - x), std::abs(sy - y)});
+  const bool raise = brush_ == Brush{Tool::Raise};
+  const bool step = raise || brush_ == Brush{Tool::Lower};
   bool painted = false;
   for (int i = 1; i <= steps; ++i) {
     const int cx = sx + static_cast<int>(std::lround((x - sx) * i / double(steps)));
     const int cy = sy + static_cast<int>(std::lround((y - sy) * i / double(steps)));
     for (int dy = -radius_; dy <= radius_; ++dy)
-      for (int dx = -radius_; dx <= radius_; ++dx)
-        painted |= stroke_->apply(brush_, cx + dx, cy + dy);
+      for (int dx = -radius_; dx <= radius_; ++dx) {
+        const int tx = cx + dx, ty = cy + dy;
+        // Overlapping brush stamps in one drag must only step each tile once.
+        if (step) {
+          const auto& base = strokeBase().cell(tx, ty);
+          const auto& cur = stroke_->cell(tx, ty);
+          if (cur.elevation != base.elevation || (raise && cur.ramp != base.ramp)) continue;
+        }
+        painted |= stroke_->apply(brush_, tx, ty);
+      }
     if (!continuous_ && painted) break;
   }
   changed_ |= painted;
