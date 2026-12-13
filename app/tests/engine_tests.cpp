@@ -8,6 +8,7 @@
 #include <filesystem>
 #include <iostream>
 #include <iterator>
+#include <queue>
 #include <sstream>
 #include <vector>
 
@@ -181,26 +182,90 @@ int main() {
   game.restart();
   assert(game.elapsed() == 0);
   assert(game.resources().wood == 240);
-  // The default Arc Lands world has a central town and a northeastern stronghold.
+  // The redesigned Arc Lands test level is a sprawling valley with a fortified
+  // central town, multi-level terraced hills, a bridged river, corrupted camps,
+  // and a commanding northeastern stronghold.
   Engine world;
-  assert(world.width() == 128 && world.height() == 112);
+  assert(world.width() == 224 && world.height() == 192);
   assert(world.tile(0, 0).terrain == Terrain::Cliff);
   assert(world.tile(world.width(), world.height() / 2).terrain == Terrain::Void);
-  int water = 0, cobble = 0, sand = 0;
+  int water = 0, cobble = 0, sand = 0, corrupted = 0, maxElevation = 0;
   for (int y = 0; y < world.height(); ++y) for (int x = 0; x < world.width(); ++x) {
-    const auto terrain = world.tile(x, y).terrain;
-    water += terrain == Terrain::Water;
-    cobble += terrain == Terrain::Cobble;
-    sand += terrain == Terrain::Sand;
+    const auto& cell = world.tile(x, y);
+    water += cell.terrain == Terrain::Water;
+    cobble += cell.terrain == Terrain::Cobble;
+    sand += cell.terrain == Terrain::Sand;
+    corrupted += cell.terrain == Terrain::Corrupted;
+    maxElevation = std::max(maxElevation, cell.elevation);
   }
-  assert(water > 0 && cobble > 0 && sand > 0);
+  assert(water > 500 && cobble > 200 && sand > 200 && corrupted > 400);
+  assert(maxElevation == MaxElevation);
+  assert(world.decorations().size() >= 100);
   const auto keep = std::find_if(world.buildings().begin(), world.buildings().end(), [](const Building& b) { return b.kind == BuildingKind::Keep; });
   const auto stronghold = std::find_if(world.buildings().begin(), world.buildings().end(), [](const Building& b) { return b.kind == BuildingKind::Stronghold; });
   assert(keep != world.buildings().end() && stronghold != world.buildings().end());
-  assert(world.enemyBuildingsRemaining() == 4);
+  assert(world.enemyBuildingsRemaining() == 10);
+  assert(world.tileAt(stronghold->x, stronghold->y).elevation == 2);
   assert(keep->x == world.width() * TileSize / 2.0 && keep->y == world.height() * TileSize / 2.0);
   assert(stronghold->x > keep->x && stronghold->y < keep->y);
-  assert(std::hypot(stronghold->x - keep->x, stronghold->y - keep->y) > 30 * TileSize);
+  assert(std::hypot(stronghold->x - keep->x, stronghold->y - keep->y) > 70 * TileSize);
+  // Every building sits on uniform, flat, dry ground and every unit starts on walkable land.
+  for (const auto& b : world.buildings()) {
+    const int baseElev = world.tileAt(b.x, b.y).elevation;
+    const double hw = b.width * TileSize * .5 - 1, hh = b.height * TileSize * .5 - 1;
+    const int x0 = int(std::floor((b.x - hw) / TileSize)), x1 = int(std::floor((b.x + hw) / TileSize));
+    const int y0 = int(std::floor((b.y - hh) / TileSize)), y1 = int(std::floor((b.y + hh) / TileSize));
+    for (int ty = y0; ty <= y1; ++ty) for (int tx = x0; tx <= x1; ++tx) {
+      const auto& c = world.tile(tx, ty);
+      assert(c.dry() && !c.slope() && c.elevation == baseElev);
+    }
+  }
+  for (const auto& u : world.units()) assert(world.walkable(u.x, u.y));
+  // Every enemy camp and the Level-3 northern summit are reachable from Sunhaven.
+  {
+    const int W = world.width(), H = world.height();
+    std::vector<unsigned char> navBlocked(static_cast<size_t>(W * H), 0), visited(static_cast<size_t>(W * H), 0);
+    for (const auto& b : world.buildings()) {
+      const double hx = b.width * TileSize * .5 + 7, hy = b.height * TileSize * .5 + 7;
+      const int x0 = std::max(0, int(std::ceil((b.x - hx) / TileSize - .5)));
+      const int x1 = std::min(W - 1, int(std::floor((b.x + hx) / TileSize - .5)));
+      const int y0 = std::max(0, int(std::ceil((b.y - hy) / TileSize - .5)));
+      const int y1 = std::min(H - 1, int(std::floor((b.y + hy) / TileSize - .5)));
+      for (int ty = y0; ty <= y1; ++ty) for (int tx = x0; tx <= x1; ++tx) navBlocked[static_cast<size_t>(ty * W + tx)] = 1;
+    }
+    std::queue<std::pair<int, int>> open;
+    const int startX = W / 2, startY = H / 2 + 3;
+    visited[static_cast<size_t>(startY * W + startX)] = 1;
+    open.push({startX, startY});
+    constexpr int dxs[] = {1, -1, 0, 0}, dys[] = {0, 0, 1, -1};
+    while (!open.empty()) {
+      const auto [x, y] = open.front();
+      open.pop();
+      for (int d = 0; d < 4; ++d) {
+        const int nx = x + dxs[d], ny = y + dys[d];
+        if (nx < 0 || ny < 0 || nx >= W || ny >= H) continue;
+        const size_t idx = static_cast<size_t>(ny * W + nx);
+        if (visited[idx] || navBlocked[idx] || !world.canStep(x, y, nx, ny)) continue;
+        visited[idx] = 1;
+        open.push({nx, ny});
+      }
+    }
+    for (const auto& b : world.buildings()) if (b.faction == Faction::Enemy) {
+      const int bx = int(b.x / TileSize), by = int(b.y / TileSize);
+      bool reached = false;
+      for (int oy = -4; oy <= 4 && !reached; ++oy) for (int ox = -4; ox <= 4 && !reached; ++ox) {
+        const int tx = bx + ox, ty = by + oy;
+        if (tx >= 0 && ty >= 0 && tx < W && ty < H && visited[static_cast<size_t>(ty * W + tx)] &&
+            world.tile(tx, ty).elevation == world.tile(bx, by).elevation)
+          reached = true;
+      }
+      assert(reached);
+    }
+    bool reachedLevel3 = false;
+    for (int ty = 0; ty < H && !reachedLevel3; ++ty) for (int tx = 0; tx < W; ++tx)
+      if (visited[static_cast<size_t>(ty * W + tx)] && world.tile(tx, ty).elevation == MaxElevation) reachedLevel3 = true;
+    assert(reachedLevel3);
+  }
   assert(std::any_of(world.nodes().begin(), world.nodes().end(), [](const Node& node) { return node.amount >= 150; }));
   assert(world.save(testPath("radiant-realms-world.save")));
   Engine resumed;

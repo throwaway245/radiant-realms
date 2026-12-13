@@ -117,6 +117,7 @@ void persistenceAndPlay(const std::filesystem::path& folder) {
   const auto file = folder / "roundtrip.rrlevel";
   const auto save = folder / "save.dat";
   Engine game;
+  const auto defaultDecorations = game.decorations().size();
   assert(game.save(save.string()));
   Level level;
   assert(level.apply(Terrain::Corrupted, 54, 30));
@@ -185,7 +186,7 @@ void persistenceAndPlay(const std::filesystem::path& folder) {
   assert(game.elapsed() > 0 && !game.won() && !game.defeated());
   assert(!game.save(save.string()));
   game.restart();
-  assert(!game.authored() && game.decorations().empty() && game.load(save.string()));
+  assert(!game.authored() && game.decorations().size() == defaultDecorations && game.load(save.string()));
 
   // A damaged mask, invalid id or missing record cannot replace the open level.
   const auto broken = folder / "broken.rrlevel";
