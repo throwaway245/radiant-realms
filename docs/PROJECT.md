@@ -18,7 +18,8 @@ Slotbound was listed in the list of four games above mainly for the art style an
 
 However, neither a slot machine nor merging troops into one troop should be present in Radiant Realms.
 
-The world/map has fog of war of two types: terrain that has never been seen before by us is completely black and thus not visible. Terrain that we have seen before but that is currently not in view of any troop or any building of ours is dark/darkened out (reduced brightness or maybe overlaying a semi transparent black layer) (we cannot see troops or buildings or anything dynamic at this part of the world/map though!). The 2D camera is not allowed to move far beyond the visible or previously visible area of the level. This way you must first explore the level before knowing its true size and bounds.
+The world/map has fog of war of two types: terrain that has never been seen before by us is completely black and thus not visible. Terrain that we have seen before but that is currently not in view of any troop or any building of ours is dark/darkened out (reduced brightness or maybe overlaying a semi transparent black layer) (we cannot see troops or buildings or anything dynamic at this part of the world/map though!). The 2D camera is not allowed to move far beyond the visible or previously visible area of the level. This way, you must first explore the level before knowing its true size and bounds.
+In previously explored areas of the level, enemy troops and buildings are not visible. Thus the player does not see when the enemy repositions its troops or builds some new buildings.
 
 The world is made up of terrain tiles and there is this inherent notion of things in the world being a roughly some multiple of the tile size in size. E.g. a stone wall might be 1 tile thick.
 A troop might be 1 tile wide and 2 tiles high.
@@ -37,6 +38,16 @@ Many biomes have lakes and rivers as well that act as obstacles during play.
 There is both a weather cycle and a season cycle. Weather is mostly sunny but can also be rainy, reducing the view range of troops and buildings. The seasons cycle between summer (default) and winter (lakes are frozen; rain becomes snow instead).
 
 Most buildings and troops can be upgraded in exchange for resources. The upgraded versions of the buildings and troops are different in appearance and are better/more effective at their job.
+
+# Pathfinding
+
+When troops want to navigate or ar tasked to navigate to a certain position in the world they use pathfinding to compute the shortest route to their destination, taking into account terrain and buildings. The troops correctly use hill slopes to navigate across hills. Troops may only use information for their pathfinding from areas of the level that are either directly visible by a friendly troop or building or that was previously visible (i.e. explored already). For previously visible regions the position of buildings is not known and thus cannot be used for pathfinding. Thus, when the troop does move closer and the buildings become visible the path may need to be updated due to the new obstacles.
+
+The player can still ask troops to pathfind into previously explored or completely unexplored parts of the level. In these cases the troops pathfinding acts greedy: completely unexplored parts of the level are assumed to be completely walkable without obstacles, until they are explored and an obstacle suddenly reveals itself.
+
+# Enemy clans/factions
+
+Most levels contain clans/factions that are not controlled by the player (i.e. npcs). These are instead controlled by a heuristics and rules driven AI, offering multiple parameters to get different types of enemy play styles and personalities. The enemy AI does not cheat: it must gather and use the same limited resources just like the player must.
 
 # Art style
 
