@@ -1,6 +1,7 @@
 #include "radiant/engine.hpp"
 #include "radiant/hill_tiles.hpp"
 #include "radiant/level.hpp"
+#include "frontier_layout.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -81,6 +82,14 @@ TechSpec spec(Technology t) {
   return {{0,0,0,0},1,"Unknown"};
 }
 bool isMilitary(UnitKind k){return k!=UnitKind::Villager;}
+// Defenders never stray further than this from their post while picking
+// targets, so a garrison cannot be baited across the map one raider at a time.
+constexpr double DefendLeash = 320;
+// Villagers bolt for shelter when an enemy comes this close, and stay away from
+// work for a short while after the last threat was seen.
+constexpr double FleeRadius = 150, FleeDuration = 6.0;
+// Repairs are free but run at half construction speed per villager.
+constexpr double RepairRate = .5;
 double attackCooldown(UnitKind k){switch(k){case UnitKind::Villager:return 1.1;case UnitKind::Warden:return .95;case UnitKind::Spearman:return 1.0;case UnitKind::Swordsman:return 1.05;case UnitKind::Archer:return 1.15;case UnitKind::Sunweaver:return 1.35;case UnitKind::PrismPaladin:return .9;case UnitKind::Raider:return 1.05;case UnitKind::OrcBrute:return 1.2;case UnitKind::ShadowArcher:return 1.3;case UnitKind::DreadWarlord:return 1.1;}return 1.0;}
 }
 
@@ -90,7 +99,8 @@ std::pair<int, int> buildingFootprint(BuildingKind kind) {
 }
 
 Engine::Engine(int width,int height,std::uint32_t seed)
-    : width_(width==0?128:width), height_(height==0?112:height), originalWidth_(width_), originalHeight_(height_),
+    : width_(width==0?frontier::Width:width), height_(height==0?frontier::Height:height),
+      originalWidth_(width_), originalHeight_(height_),
       defaultWorld_(width==0&&height==0), seed_(seed) {
   if((width==0)!=(height==0)||width<0||height<0||(width>0&&(width<8||height<8)))
     throw std::invalid_argument("dimensions must both be zero or at least 8x8");
@@ -163,30 +173,74 @@ void Engine::restart(){
   const double cx=homeX_,cy=homeY_,t=TileSize;
   addBuilding(BuildingKind::Keep,Faction::Player,cx,cy);keepId_=buildings_.back().id;selectedBuildingId_=keepId_;
   if(defaultWorld_){
-    // A compact, fully built market town around the Keep. These structures use
-    // the bundled Arc Lands cottage, tent, sanctuary and wall artwork.
+    // Sunhaven: a fortified Arc Lands market town organized into four distinct
+    // quarters with open cardinal avenues, corner bastions, and outer watchtowers.
     const std::pair<BuildingKind,std::pair<double,double>> town[]={
-      {BuildingKind::Cottage,{-5,-5}},{BuildingKind::Cottage,{0,-6}},
-      {BuildingKind::Cottage,{5,-5}},{BuildingKind::Cottage,{-7,0}},
-      {BuildingKind::Cottage,{7,0}},{BuildingKind::Cottage,{-5,6}},
-      {BuildingKind::Cottage,{0,7}},{BuildingKind::Cottage,{5,6}},
-      {BuildingKind::Windmill,{-12,0}},{BuildingKind::Windmill,{12,0}},
-      {BuildingKind::LumberCamp,{-11,7}},{BuildingKind::Quarry,{11,7}},
-      {BuildingKind::Barracks,{-10,-7}},{BuildingKind::ArcheryRange,{10,-7}},
-      {BuildingKind::Blacksmith,{0,-11}},{BuildingKind::SunSanctum,{0,11}},
-      {BuildingKind::Watchtower,{-15,-10}},{BuildingKind::Watchtower,{15,10}}
+      // Northwest Quarter — Garrison & Forge
+      {BuildingKind::Barracks,{-10.5,-5.0}},
+      {BuildingKind::Blacksmith,{-5.5,-13.0}},
+      {BuildingKind::Cottage,{-6.0,-9.5}},
+      {BuildingKind::Cottage,{-12.5,-10.5}},
+      // Northeast Quarter — Residences, Mill & Quarry Yard
+      {BuildingKind::Cottage,{6.5,-6.0}},
+      {BuildingKind::Cottage,{11.5,-6.5}},
+      {BuildingKind::Cottage,{6.5,-12.0}},
+      {BuildingKind::Windmill,{15.5,-5.5}},
+      {BuildingKind::Quarry,{15.5,-12.0}},
+      // Southwest Quarter — Archery Grounds & Timber Yard
+      {BuildingKind::ArcheryRange,{-10.5,5.5}},
+      {BuildingKind::Cottage,{-6.0,10.0}},
+      {BuildingKind::Cottage,{-12.0,11.5}},
+      {BuildingKind::LumberCamp,{-16.5,10.5}},
+      // Southeast Quarter — Sanctuary Promenade & Granary
+      {BuildingKind::SunSanctum,{7.5,6.0}},
+      {BuildingKind::Windmill,{15.0,6.0}},
+      {BuildingKind::Cottage,{6.5,12.0}},
+      {BuildingKind::Cottage,{12.5,12.0}},
+      // Corner Bastion Watchtowers & Forward Road Outposts
+      {BuildingKind::Watchtower,{-21.0,-17.0}},
+      {BuildingKind::Watchtower,{21.0,-17.0}},
+      {BuildingKind::Watchtower,{-21.0,17.0}},
+      {BuildingKind::Watchtower,{21.0,17.0}},
+      {BuildingKind::Watchtower,{-5.0,23.0}},
+      {BuildingKind::Watchtower,{25.0,-21.0}},
     };
-    for(const auto&entry:town)addBuilding(entry.first,Faction::Player,cx+entry.second.first*t,cy+entry.second.second*t);
-    for(const auto&wall:std::array<std::pair<int,int>,24>{{
-      {-16,-7},{-16,-5},{-16,-3},{-16,-1},{-16,1},{-16,3},{-16,5},{-16,7},
-      {16,-7},{16,-5},{16,-3},{16,-1},{16,1},{16,3},{16,5},{16,7},
-      {-12,-12},{-9,-12},{-6,-12},{-3,-12},{3,-12},{6,-12},{9,-12},{12,-12}}})
-      addBuilding(BuildingKind::StoneWall,Faction::Player,cx+wall.first*t,cy+wall.second*t);
-    const double enemyX=cx+42*t,enemyY=cy-29*t;
-    addBuilding(BuildingKind::Stronghold,Faction::Enemy,enemyX,enemyY);
-    addBuilding(BuildingKind::EnemyHut,Faction::Enemy,enemyX-5*t,enemyY+5*t);
-    addBuilding(BuildingKind::EnemyTower,Faction::Enemy,enemyX+5*t,enemyY+5*t);
-    addBuilding(BuildingKind::EnemyHut,Faction::Enemy,cx-45*t,cy+27*t);
+    for(const auto&entry:town){
+      addBuilding(entry.first,Faction::Player,cx+entry.second.first*t,cy+entry.second.second*t);
+      if(entry.first==BuildingKind::Barracks){buildings_.back().rallyX=cx-7.5*t;buildings_.back().rallyY=cy-1.0*t;}
+      else if(entry.first==BuildingKind::ArcheryRange){buildings_.back().rallyX=cx-7.5*t;buildings_.back().rallyY=cy+2.5*t;}
+    }
+    // Contiguous fortified curtain wall flush with the 4 corner Watchtowers,
+    // leaving wide 6-tile-clear gateways on all four cardinal roads.
+    for(int step=3;step<=19;++step){
+      const double d=step+0.5;
+      addBuilding(BuildingKind::StoneWall,Faction::Player,cx-d*t,cy-17.0*t);
+      addBuilding(BuildingKind::StoneWall,Faction::Player,cx+d*t,cy-17.0*t);
+      addBuilding(BuildingKind::StoneWall,Faction::Player,cx-d*t,cy+17.0*t);
+      addBuilding(BuildingKind::StoneWall,Faction::Player,cx+d*t,cy+17.0*t);
+    }
+    for(int step=3;step<=15;++step){
+      const double d=step+0.5;
+      addBuilding(BuildingKind::StoneWall,Faction::Player,cx-21.0*t,cy-d*t);
+      addBuilding(BuildingKind::StoneWall,Faction::Player,cx-21.0*t,cy+d*t);
+      addBuilding(BuildingKind::StoneWall,Faction::Player,cx+21.0*t,cy-d*t);
+      addBuilding(BuildingKind::StoneWall,Faction::Player,cx+21.0*t,cy+d*t);
+    }
+    // Four distinct Enemy Camps across the frontier (10 enemy structures total):
+    // 1. Dreadspire Acropolis (NE): Stronghold on the L2 summit, 2 Huts + 2 Towers on L1.
+    addBuilding(BuildingKind::Stronghold,Faction::Enemy,cx+64.0*t,cy-55.0*t);
+    addBuilding(BuildingKind::EnemyHut,Faction::Enemy,cx+51.0*t,cy-59.0*t);
+    addBuilding(BuildingKind::EnemyHut,Faction::Enemy,cx+73.0*t,cy-45.0*t);
+    addBuilding(BuildingKind::EnemyTower,Faction::Enemy,cx+49.0*t,cy-46.0*t);
+    addBuilding(BuildingKind::EnemyTower,Faction::Enemy,cx+63.0*t,cy-40.0*t);
+    // 2. Blightwood Outpost (SW)
+    addBuilding(BuildingKind::EnemyHut,Faction::Enemy,cx-66.0*t,cy+47.0*t);
+    addBuilding(BuildingKind::EnemyTower,Faction::Enemy,cx-59.0*t,cy+43.0*t);
+    // 3. Ironcrag Raider Camp (NW)
+    addBuilding(BuildingKind::EnemyHut,Faction::Enemy,cx-74.0*t,cy-26.0*t);
+    // 4. Ashridge Watch (SE)
+    addBuilding(BuildingKind::EnemyHut,Faction::Enemy,cx+70.0*t,cy+46.0*t);
+    addBuilding(BuildingKind::EnemyTower,Faction::Enemy,cx+63.0*t,cy+42.0*t);
   }else{
     addBuilding(BuildingKind::Cottage,Faction::Player,cx-4.25*t,cy-.85*t);
     addBuilding(BuildingKind::Cottage,Faction::Player,cx-4.85*t,cy+2.13*t);
@@ -196,19 +250,59 @@ void Engine::restart(){
     addBuilding(BuildingKind::Stronghold,Faction::Enemy,cx+width_*TileSize*.24,cy-height_*TileSize*.21);
     addBuilding(BuildingKind::EnemyHut,Faction::Enemy,cx-width_*TileSize*.20,cy+height_*TileSize*.18);
   }
-  const WorkerRole roles[]={WorkerRole::Wood,WorkerRole::Wood,WorkerRole::Food,WorkerRole::Stone,
-    WorkerRole::Food,WorkerRole::Build,WorkerRole::Wood,WorkerRole::Food};
-  const int workers=defaultWorld_?8:4;
-  const double posts[][2]={{-6.18,-.40},{-7.30,1.30},{6.52,.56},{-1.52,-3.13},{-3,-8},{4,8},{-8,4},{8,-4}};
-  for(int i=0;i<workers;++i){addUnit(UnitKind::Villager,Faction::Player,cx+posts[i][0]*t,cy+posts[i][1]*t);units_.back().role=roles[i];workerRoles_[index(roles[i])]++;}
-  addUnit(UnitKind::Warden,Faction::Player,cx+10,cy+108);
-  addUnit(UnitKind::Spearman,Faction::Player,cx-70,cy+100);
-  addUnit(UnitKind::Spearman,Faction::Player,cx+108,cy+67);
-  if(defaultWorld_)for(int i=0;i<3;++i)addUnit(i==2?UnitKind::Archer:UnitKind::Spearman,Faction::Player,cx+(i-1)*52,cy+15);
+  if(defaultWorld_){
+    const WorkerRole roles[]={
+      WorkerRole::Wood,WorkerRole::Wood,WorkerRole::Wood,
+      WorkerRole::Food,WorkerRole::Food,WorkerRole::Food,
+      WorkerRole::Stone,WorkerRole::Stone,WorkerRole::Gold,WorkerRole::Build};
+    const double posts[][2]={
+      {-14.5,11.0},{-18.5,7.5},{-18.0,-8.0},
+      {13.0,-3.5},{13.0,7.5},{4.0,-14.0},
+      {18.0,-11.5},{17.5,-9.0},{-16.5,2.5},{-3.5,-11.0}};
+    for(size_t i=0;i<std::size(roles);++i){
+      addUnit(UnitKind::Villager,Faction::Player,cx+posts[i][0]*t,cy+posts[i][1]*t);
+      units_.back().role=roles[i];
+      workerRoles_[index(roles[i])]++;
+    }
+    addUnit(UnitKind::Warden,Faction::Player,cx+0.5*t,cy+3.4*t);
+    const std::pair<UnitKind,std::pair<double,double>> garrison[]={
+      {UnitKind::Spearman,{-1.6,15.0}},{UnitKind::Spearman,{1.6,15.0}},
+      {UnitKind::Spearman,{18.5,-1.4}},{UnitKind::Spearman,{-18.5,1.4}},
+      {UnitKind::Archer,{-1.6,-15.0}},{UnitKind::Archer,{18.5,1.6}},
+    };
+    for(const auto&g:garrison)addUnit(g.first,Faction::Player,cx+g.second.first*t,cy+g.second.second*t);
+  }else{
+    const WorkerRole roles[]={WorkerRole::Wood,WorkerRole::Wood,WorkerRole::Food,WorkerRole::Stone};
+    const double posts[][2]={{-6.18,-.40},{-7.30,1.30},{6.52,.56},{-1.52,-3.13}};
+    for(int i=0;i<4;++i){addUnit(UnitKind::Villager,Faction::Player,cx+posts[i][0]*t,cy+posts[i][1]*t);units_.back().role=roles[i];workerRoles_[index(roles[i])]++;}
+    addUnit(UnitKind::Warden,Faction::Player,cx+10,cy+108);
+    addUnit(UnitKind::Spearman,Faction::Player,cx-70,cy+100);
+    addUnit(UnitKind::Spearman,Faction::Player,cx+108,cy+67);
+  }
   for(const auto&b:buildings_)if(b.faction==Faction::Enemy){
     const double below=b.y+b.height*TileSize*.5;
-    if(b.kind==BuildingKind::Stronghold){addUnit(UnitKind::OrcBrute,Faction::Enemy,b.x-45,below+22);addUnit(UnitKind::OrcBrute,Faction::Enemy,b.x+45,below+22);addUnit(UnitKind::ShadowArcher,Faction::Enemy,b.x,below+36);}
-    else if(b.kind==BuildingKind::EnemyHut){addUnit(UnitKind::Raider,Faction::Enemy,b.x-25,below+20);addUnit(UnitKind::Raider,Faction::Enemy,b.x+25,below+20);}
+    if(b.kind==BuildingKind::Stronghold){
+      addUnit(UnitKind::OrcBrute,Faction::Enemy,b.x-48,below+24,&b);
+      addUnit(UnitKind::OrcBrute,Faction::Enemy,b.x+48,below+24,&b);
+      addUnit(UnitKind::ShadowArcher,Faction::Enemy,b.x,below+38,&b);
+      if(defaultWorld_)addUnit(UnitKind::ShadowArcher,Faction::Enemy,b.x-28,below+42,&b);
+    }else if(b.kind==BuildingKind::EnemyHut){
+      addUnit(UnitKind::Raider,Faction::Enemy,b.x-26,below+20,&b);
+      addUnit(UnitKind::Raider,Faction::Enemy,b.x+26,below+20,&b);
+      if(defaultWorld_)addUnit(UnitKind::OrcBrute,Faction::Enemy,b.x,below+32,&b);
+    }else if(defaultWorld_&&b.kind==BuildingKind::EnemyTower){
+      addUnit(UnitKind::ShadowArcher,Faction::Enemy,b.x,below+22,&b);
+    }
+  }
+  // Remove any resource node or decoration that happened to land inside a building clearance.
+  const auto overlapsBuilding=[&](double px,double py,double pad){
+    for(const auto&b:buildings_)
+      if(std::abs(px-b.x)<b.width*TileSize*.5+pad&&std::abs(py-b.y)<b.height*TileSize*.5+pad)return true;
+    return false;
+  };
+  if(defaultWorld_){
+    nodes_.erase(std::remove_if(nodes_.begin(),nodes_.end(),[&](const Node&n){return overlapsBuilding(n.x,n.y,22);}),nodes_.end());
+    decorations_.erase(std::remove_if(decorations_.begin(),decorations_.end(),[&](const Decoration&d){return overlapsBuilding(d.x,d.y,14);}),decorations_.end());
   }
   updateFog();
 }
@@ -216,7 +310,248 @@ void Engine::restart(){
 void Engine::generateWorld(){
   tiles_.assign(static_cast<size_t>(width_*height_),{});
   nodes_.clear();
+  decorations_.clear();
   const int cx=width_/2,cy=height_/2;
+
+  if(defaultWorld_){
+    // -------------------------------------------------------------------
+    // Redesigned Arc Lands Test Level (224 x 192):
+    // Mountain-ringed valley with organic meadows, Silvermere Lake & islet,
+    // the winding Azure River crossed by three cobbled bridges, winding
+    // dirt roads, 8 multi-level terraced hills (elevations 1-3), corrupted
+    // Dreadlands, multi-biome forests, orchards, quarries, gold veins, and
+    // world-wide handcrafted props.
+    // -------------------------------------------------------------------
+    for(int y=0;y<height_;++y)for(int x=0;x<width_;++x){
+      auto&cell=tiles_[static_cast<size_t>(y*width_+x)];
+      if(frontier::outsideValley(x,y)){cell.terrain=Terrain::Cliff;continue;}
+      const double dx=x-cx+0.5,dy=y-cy+0.5;
+      const double wd=frontier::waterSignedDistance(dx,dy);
+      if(frontier::onBridge(dx,dy)){
+        cell.terrain=Terrain::Cobble;
+      }else if(wd<=0.0){
+        cell.terrain=Terrain::Water;
+      }else if(frontier::inCobblePlaza(dx,dy)){
+        cell.terrain=Terrain::Cobble;
+      }else if(frontier::roadDistance(dx,dy)<=0.0){
+        cell.terrain=Terrain::Dirt;
+      }else if(frontier::isCorrupted(dx,dy)){
+        cell.terrain=Terrain::Corrupted;
+      }else if(wd<=1.55&&frontier::smoothValueNoise(dx*0.23,dy*0.23,13u)>0.28){
+        cell.terrain=Terrain::Sand;
+      }else if(frontier::isMeadow(dx,dy)){
+        cell.terrain=Terrain::Meadow;
+      }else{
+        cell.terrain=Terrain::Grass;
+      }
+    }
+
+    // Apply all 8 multi-level terraced hills (levels 1, 2, 3 and ramps a, b, c).
+    for(const auto&hill:frontier::hillTemplates()){
+      int y=cy+hill.dy;
+      for(const auto row:hill.rows){
+        int x=cx+hill.dx;
+        for(const char mark:row){
+          if(mark!='.'&&x>=3&&y>=3&&x<width_-3&&y<height_-3){
+            auto&cell=tiles_[static_cast<size_t>(y*width_+x)];
+            if(cell.dry()){
+              if(mark>='1'&&mark<='3'){cell.elevation=mark-'0';cell.ramp=false;}
+              else if(mark>='a'&&mark<='c'){cell.elevation=(mark-'a')+1;cell.ramp=true;}
+            }
+          }
+          ++x;
+        }
+        ++y;
+      }
+    }
+
+    // Ensure any corrupted hill approach keeps its dread soil and roads climb ramps cleanly.
+    for(int y=3;y<height_-3;++y)for(int x=3;x<width_-3;++x){
+      auto&cell=tiles_[static_cast<size_t>(y*width_+x)];
+      if(cell.slope()&&cell.terrain==Terrain::Grass)cell.terrain=Terrain::Dirt;
+    }
+
+    // Safety pass: close any ramp tile whose neighborhood violates clean stitching
+    // (must connect to elevation-1 dry tile and produce zero rim artifacts).
+    for(int y=3;y<height_-3;++y)for(int x=3;x<width_-3;++x){
+      auto&cell=tiles_[static_cast<size_t>(y*width_+x)];
+      if(!cell.slope())continue;
+      const auto lowerDry=[&](int nx,int ny){const auto&n=tile(nx,ny);return n.dry()&&n.elevation==cell.elevation-1;};
+      const bool hasLower=lowerDry(x-1,y)||lowerDry(x+1,y)||lowerDry(x,y-1)||lowerDry(x,y+1);
+      if(!hasLower||hills::rim(*this,x,y)!=0)cell.ramp=false;
+    }
+
+    auto cellClearForNode=[&](int x,int y,bool allowMeadowOnly=false){
+      if(x<4||y<4||x>=width_-4||y>=height_-4)return false;
+      const auto&c=tile(x,y);
+      if(!c.dry()||c.slope()||c.terrain==Terrain::Dirt||c.terrain==Terrain::Cobble||c.terrain==Terrain::Sand)return false;
+      if(allowMeadowOnly&&c.terrain!=Terrain::Meadow)return false;
+      const int dx=x-cx,dy=y-cy;
+      if(std::abs(dx)<=24&&std::abs(dy)<=20)return false; // keep Sunhaven & ring road open
+      // Keep town farmsteads and enemy camp hearts clear of forest trees.
+      if(std::hypot(dx-64,dy+55)<7||std::hypot(dx-51,dy+59)<5||std::hypot(dx-73,dy+45)<5)return false;
+      if(std::hypot(dx-49,dy+46)<5||std::hypot(dx-63,dy+40)<5)return false;
+      if(std::hypot(dx+66,dy-47)<6||std::hypot(dx+59,dy-43)<5)return false;
+      if(std::hypot(dx+74,dy+26)<6||std::hypot(dx-70,dy-46)<6||std::hypot(dx-63,dy-42)<5)return false;
+      // Avoid cramming trees right onto sheer cliff edges.
+      if(c.elevated()){
+        if(c.cliffTo(tile(x-1,y))||c.cliffTo(tile(x+1,y))||c.cliffTo(tile(x,y-1))||c.cliffTo(tile(x,y+1)))return false;
+      }
+      return true;
+    };
+
+    // 1. Multi-biome organic woodland belts (Pinewoods in N/NW, Oaklands in W/S/SE,
+    //    border deepwoods hugging the cliff rim, and sparse ashen woods near Dreadspire).
+    for(int y=5;y<height_-5;y+=2)for(int x=5;x<width_-5;x+=2){
+      const std::uint32_t h=frontier::coordHash(x,y,101u);
+      const int tx=x+static_cast<int>(h&1u);
+      const int ty=y+static_cast<int>((h>>1)&1u);
+      if(!cellClearForNode(tx,ty))continue;
+      const double dx=tx-cx+0.5,dy=ty-cy+0.5;
+      // Keep wheat farm fields outside Sunhaven clear of trees.
+      if((dx>24&&dx<32&&dy>3&&dy<15)||(dy<-23&&dy>-31&&std::abs(dx)<15)||(dy>22&&dy<28&&std::abs(dx)<15))continue;
+      if(dx<-26&&dx>-33&&dy>4&&dy<11)continue;
+      if(frontier::roadDistance(dx,dy)<1.8)continue;
+      const double rimDist=std::hypot(dx/104.5,dy/88.5);
+      const double forestNoise=frontier::smoothValueNoise(dx*0.095,dy*0.095,211u)*0.65+
+                               frontier::smoothValueNoise(dx*0.21,dy*0.21,307u)*0.35;
+      const bool borderWood=rimDist>0.82;
+      const bool corrupted=tile(tx,ty).terrain==Terrain::Corrupted;
+      const bool meadow=tile(tx,ty).terrain==Terrain::Meadow;
+      const double threshold=borderWood?0.42:corrupted?0.78:meadow?0.78:0.53;
+      if(forestNoise<threshold)continue;
+      // Regional species mix: fir-dominant in northern/mountain pines, oak-dominant in sunlit southern glades.
+      const bool northern=dy<-10||rimDist>0.85;
+      const bool oak=northern?((h>>4)%4u==0u):((h>>4)%3u!=0u);
+      nodes_.push_back({nextId_++,NodeKind::Tree,(tx+.5)*TileSize,(ty+.5)*TileSize,180,oak});
+    }
+    // Scenic lone oak on Silvermere's central islet!
+    nodes_.push_back({nextId_++,NodeKind::Tree,(cx-56.5)*TileSize,(cy-41.5)*TileSize,180,true});
+
+    // 2. Manicured berry orchards near Sunhaven + wild highland berry glades.
+    const int berryGroves[][2]={
+      {-28,-16},{28,-16},{-28,16},{28,16},   // accessible starter orchards outside the walls
+      {-17,-25},{17,-25},{-17,24},{17,24},   // suburban outer farm orchards
+      {-10,-39},{10,-38},{-20,42},{19,46},   // mid-valley meadow orchards
+      {-42,42},{-12,62},{-32,-38},{41,44},   // scenic upland & lakeside glades
+      {-42,6},{31,12},{-6,-59},{-76,0},      // pasture & highland wild berries
+    };
+    const int berryOffsets[][2]={{-2,-1},{0,-2},{2,-1},{-2,1},{0,1},{2,1},{-1,3},{1,3}};
+    for(size_t g=0;g<std::size(berryGroves);++g)for(size_t i=0;i<std::size(berryOffsets);++i){
+      const int bx=cx+berryGroves[g][0]+berryOffsets[i][0];
+      const int by=cy+berryGroves[g][1]+berryOffsets[i][1];
+      if(!cellClearForNode(bx,by))continue;
+      const double wx=(bx+.5)*TileSize,wy=(by+.5)*TileSize;
+      // Clear overlapping trees so manicured orchards stay bright and open.
+      nodes_.erase(std::remove_if(nodes_.begin(),nodes_.end(),[&](const Node&n){return n.kind==NodeKind::Tree&&dist(n.x,n.y,wx,wy)<TileSize*1.4;}),nodes_.end());
+      if(std::any_of(nodes_.begin(),nodes_.end(),[&](const Node&n){return dist(n.x,n.y,wx,wy)<TileSize*1.2;}))continue;
+      nodes_.push_back({nextId_++,NodeKind::Berry,wx,wy,180,false});
+    }
+
+    // 3. Stone Quarries & Gold Veins (starter deposits clear of roads + rich contested highland mines).
+    auto addMineral=[&](int dx,int dy,NodeKind kind,int amount){
+      const int tx=cx+dx,ty=cy+dy;
+      if(tx<4||ty<4||tx>=width_-4||ty>=height_-4)return;
+      const auto&c=tile(tx,ty);
+      if(!c.dry()||c.slope()||c.terrain==Terrain::Dirt||c.terrain==Terrain::Cobble)return;
+      const double wx=(tx+.5)*TileSize,wy=(ty+.5)*TileSize;
+      nodes_.erase(std::remove_if(nodes_.begin(),nodes_.end(),[&](const Node&n){return dist(n.x,n.y,wx,wy)<TileSize*1.4;}),nodes_.end());
+      nodes_.push_back({nextId_++,kind,wx,wy,amount,false});
+    };
+    // Starter Stone & Gold cleanly outside Sunhaven's ring road
+    for(auto [dx,dy]:std::initializer_list<std::pair<int,int>>{
+          {28,-13},{30,-11},{29,-9},{-28,-12},{-29,-9},{-28,12},{-30,14},{-20,-24},{20,-25}})
+      addMineral(dx,dy,NodeKind::Stone,260);
+    for(auto [dx,dy]:std::initializer_list<std::pair<int,int>>{
+          {28,16},{30,17},{-29,-16},{-31,-15}})
+      addMineral(dx,dy,NodeKind::Gold,280);
+    // Mid-map Quarries (Westwatch Ridge, Suncrest Plateau L1, Silvermere Cove, Ironback Bluff, Goldenspire L1)
+    for(auto [dx,dy]:std::initializer_list<std::pair<int,int>>{
+          {-36,-15},{-34,-14},{-38,-13},           // Westwatch Ridge
+          {34,-15},{36,-13},{34,-11},{37,-10},     // Suncrest Quarry Shelf
+          {-48,-33},{-50,-32},{-38,-48},{-36,-47}, // Silvermere rocky coves
+          {-79,-3},{-77,-1},{-81,2},{-76,3},       // Ironback Bluff
+          {37,42},{39,40},{37,46},{48,47},         // Goldenspire Quarry Basin
+          {-15,-65},{2,-65},{12,-54},{14,-52},     // Highcrown & Northern Tarn quarries
+          {46,-36},{48,-35},{-58,34},{-56,35},     // Outlying frontier stone pockets
+        })
+      addMineral(dx,dy,NodeKind::Stone,300);
+    // Rich Contested Highland Gold Veins!
+    for(auto [dx,dy]:std::initializer_list<std::pair<int,int>>{
+          {-8,-67},{-6,-68},{-4,-67},              // Highcrown Mesa L3 Royal Summit!
+          {41,-17},{43,-16},{42,-14},              // Suncrest Plateau L2 Crown!
+          {42,42},{44,43},{43,45},{45,44},         // Goldenspire Terraces L2 Mines!
+          {-78,-5},{-76,-5},                       // Ironback L2 Peak
+          {-68,-32},{-66,-31},{-44,-54},{-42,-53}, // Ironcrag Gorge & Silvermere North Cove
+          {72,-61},{74,-59},{57,-61},              // Dreadspire Treasury Veins
+          {-43,45},{-41,46},                       // Willow Rise Vein
+          {-12,64},{-10,64},                       // Southguard Knoll Vein
+        })
+      addMineral(dx,dy,NodeKind::Gold,320);
+
+    // 4. World-wide handcrafted Arc Lands Decorations (Wagons, Crates, Jars, Mushrooms, Saplings, Rocks).
+    auto addDeco=[&](DecorationKind kind,double dx,double dy){
+      const int tx=static_cast<int>(std::floor(cx+dx)),ty=static_cast<int>(std::floor(cy+dy));
+      if(tx<4||ty<4||tx>=width_-4||ty>=height_-4)return;
+      const auto&c=tile(tx,ty);
+      if(!c.dry()||c.slope())return;
+      const double wx=(cx+dx)*TileSize,wy=(cy+dy)*TileSize;
+      if(std::any_of(nodes_.begin(),nodes_.end(),[&](const Node&n){return dist(n.x,n.y,wx,wy)<TileSize*0.85;}))return;
+      decorations_.push_back({kind,wx,wy});
+    };
+    // Sunhaven Market Plaza, Craft Yards, Silvermere Fishing Camp & Enemy Camps
+    for(auto [dx,dy]:std::initializer_list<std::pair<double,double>>{
+          {-3.6,3.2},{4.2,-3.4},{-18.5,-1.8},{18.2,2.2},{1.8,24.8},{-43.5,-35.5},
+          {57.5,-53.5},{-62.5,48.5},{66.5,48.5}})
+      addDeco(DecorationKind::Wagon,dx,dy);
+    for(auto [dx,dy]:std::initializer_list<std::pair<double,double>>{
+          {2.6,3.4},{3.2,3.1},{-4.2,2.2},{-7.6,-12.5},{-7.0,-13.2},{-14.2,-5.0},
+          {-14.0,5.5},{-18.0,9.5},{-18.5,10.2},{13.5,-12.2},{17.2,-11.2},{17.0,-4.2},
+          {16.8,7.4},{4.8,6.8},{9.8,6.6},{-3.6,-15.5},{3.6,15.5},{-23.2,3.4},{23.4,-3.4},
+          {-4.0,25.4},{4.0,35.0},{-38.5,19.5},{42.2,25.5},{-46.8,-35.5},{-45.8,-35.0},
+          {-5.0,-63.0},{52.5,-57.0},{70.5,-44.5},{61.0,-52.5},{-68.0,45.5},{-71.5,-25.5},{72.2,44.5}})
+      addDeco(DecorationKind::Crate,dx,dy);
+    for(auto [dx,dy]:std::initializer_list<std::pair<double,double>>{
+          {-2.8,3.6},{3.8,2.2},{-4.6,-9.2},{8.2,-5.8},{8.2,11.6},{-7.8,10.0},
+          {13.4,-6.2},{13.4,4.8},{5.5,7.4},{9.4,5.4},{-3.6,15.5},{3.6,-15.5},
+          {-47.2,-35.8},{-55.5,-41.2},{50.2,-57.2},{-64.0,48.8},{68.2,47.8}})
+      addDeco(DecorationKind::Jar,dx,dy);
+    // Ornamental saplings tucked into Sunhaven's garden lawns & sanctuary
+    for(auto [dx,dy]:std::initializer_list<std::pair<double,double>>{
+          {-4.0,-6.2},{4.2,-8.5},{10.5,-3.6},{10.2,9.2},{-14.8,2.8},{4.2,9.2},{-8.2,-13.8},{10.2,-13.5}})
+      addDeco(DecorationKind::Sapling,dx,dy);
+    // Scattered Woodland Mushrooms, Young Saplings & Scenic Rocks across the entire valley!
+    for(int y=6;y<height_-6;y+=3)for(int x=6;x<width_-6;x+=3){
+      const std::uint32_t h=frontier::coordHash(x,y,709u);
+      const int tx=x+static_cast<int>(h%3u);
+      const int ty=y+static_cast<int>((h>>2)%3u);
+      const auto&c=tile(tx,ty);
+      if(!c.dry()||c.slope()||c.terrain==Terrain::Cobble)continue;
+      const double dx=tx-cx+0.5,dy=ty-cy+0.5;
+      if(std::abs(dx)<20&&std::abs(dy)<16)continue;
+      if(frontier::roadDistance(dx,dy)<1.2)continue;
+      const bool nearWater=frontier::waterSignedDistance(dx,dy)<2.2;
+      const bool onHill=c.elevated();
+      const bool corrupted=c.terrain==Terrain::Corrupted;
+      const unsigned roll=(h>>5)%29u;
+      if(nearWater&&roll<4u){
+        addDeco(DecorationKind::Rock,dx,dy);
+      }else if(onHill&&roll<3u){
+        addDeco(DecorationKind::Rock,dx,dy);
+      }else if(corrupted&&roll<3u){
+        addDeco((h&1u)?DecorationKind::Rock:DecorationKind::Mushroom,dx,dy);
+      }else if(c.terrain==Terrain::Grass&&roll==0u){
+        addDeco(DecorationKind::Mushroom,dx,dy);
+      }else if((c.terrain==Terrain::Grass||c.terrain==Terrain::Meadow)&&roll==1u){
+        addDeco(DecorationKind::Sapling,dx,dy);
+      }else if(c.terrain==Terrain::Sand&&roll<3u){
+        addDeco(DecorationKind::Rock,dx,dy);
+      }
+    }
+    return;
+  }
+
+  // Compact procedural fixture for explicit-dimension engine tests (e.g. 56x40, 80x72).
   for(int y=0;y<height_;++y)for(int x=0;x<width_;++x){
     auto&t=tiles_[static_cast<size_t>(y*width_+x)];t.terrain=((x/11+y/9)%4==0)?Terrain::Meadow:Terrain::Grass;
     if(x<2||y<2||x>=width_-2||y>=height_-2)t.terrain=Terrain::Cliff;
@@ -229,7 +564,6 @@ void Engine::generateWorld(){
       if(d<=1.0)tiles_[static_cast<size_t>(y*width_+x)].terrain=Terrain::Water;
       else if(d<=1.18)tiles_[static_cast<size_t>(y*width_+x)].terrain=Terrain::Sand;
     }
-  // Authored meadow clearings and farm plots around the settlement.
   auto plot=[&](int left,int top,int w,int h){for(int y=top;y<top+h;++y)for(int x=left;x<left+w;++x)
     if(x>1&&y>1&&x<width_-2&&y<height_-2&&tiles_[static_cast<size_t>(y*width_+x)].terrain!=Terrain::Water)
       tiles_[static_cast<size_t>(y*width_+x)].terrain=((x-left)%5==0||(y-top)%5==0)?Terrain::Dirt:Terrain::Meadow;};
@@ -238,8 +572,6 @@ void Engine::generateWorld(){
   for(const auto&r:roads)for(int y=std::max(2,r[1]);y<std::min(height_-2,r[1]+r[3]);++y)for(int x=std::max(2,r[0]);x<std::min(width_-2,r[0]+r[2]);++x)
     if(tiles_[static_cast<size_t>(y*width_+x)].terrain!=Terrain::Water)tiles_[static_cast<size_t>(y*width_+x)].terrain=Terrain::Dirt;
   for(int y=std::max(2,cy-3);y<std::min(height_-2,cy+4);++y)for(int x=std::max(2,cx-3);x<std::min(width_-2,cx+4);++x)tiles_[static_cast<size_t>(y*width_+x)].terrain=Terrain::Cobble;
-  // Keep existing summit footprints for campaign saves. The irregular ledges
-  // and openings now occupy only some of the previously impassable cells.
   auto paintHeights = [&](int dx, int dy, std::initializer_list<std::string_view> rows) {
     int y = cy + dy;
     for (const auto row : rows) {
@@ -255,18 +587,10 @@ void Engine::generateWorld(){
       ++y;
     }
   };
-  constexpr std::string_view ridge = "11111111", shelf = "111111111";
-  if (defaultWorld_) {
-    paintHeights(-35, -15, {ridge, ridge, ridge, ridge, ridge, ridge, "1111s11s", ".11..11."});
-    paintHeights( 20, -15, {ridge, ridge, ridge, ridge, ridge, ridge, "s111111.", ".111s..."});
-    paintHeights(-30,   5, {ridge, ridge, ridge, ridge, ridge, ridge, ".111s111", "..1...1s"});
-    paintHeights( 25,   5, {ridge, ridge, ridge, ridge, ridge, ridge, "s1.11111", "...1s11."});
-    paintHeights(-12, -43, {shelf, shelf, shelf, shelf, shelf, "11.1111.1", ".1..s1..."});
-  } else if (width_ >= 40 && height_ >= 35) {
+  constexpr std::string_view ridge = "11111111";
+  if (width_ >= 40 && height_ >= 35) {
     paintHeights(-15, -11, {ridge, ridge, ridge, ridge, ridge, ridge, "1111s11s", ".11..11."});
   }
-  // The Arc Lands atlas supplies every ground texture. This fixed grove plan
-  // places its bundled oak and fir PNGs in broad woodland belts around town.
   const int groves[][2]={{-49,-39},{-34,-45},{-12,-44},{18,-46},{42,-42},{52,-20},
     {-53,-8},{-47,10},{-43,39},{-22,46},{9,47},{32,45},{51,36},{52,7},{-26,-25},{28,-25}};
   const int treeOffsets[][2]={{-2,-1},{0,-2},{2,-1},{-3,1},{-1,1},{1,1},{3,1},{-2,3},{0,3},{2,3}};
@@ -341,6 +665,7 @@ bool Engine::addUnit(UnitKind k, Faction f, double x, double y, const Building* 
   }
   const auto s=spec(k);Unit u;u.id=nextId_++;u.kind=k;u.faction=f;u.x=x;u.y=y;u.hp=u.maxHp=s.hp;u.damage=s.damage;u.armor=s.armor;u.speed=s.speed;u.range=s.range;u.ranged=s.ranged;u.stance=stance_;if(f==Faction::Enemy)u.stance=ArmyStance::Aggressive;
   if(f==Faction::Player&&isMilitary(k)){if(researched(Technology::TemperedBlades))u.damage=std::round(u.damage*1.25);if(researched(Technology::PlateArmor)){u.maxHp+=std::round(u.maxHp*.25);u.hp=u.maxHp;u.armor+=3;}}if(f==Faction::Player&&k==UnitKind::Villager&&researched(Technology::ForesterAxes))u.speed*=1.15;
+  u.postX=x;u.postY=y;
   units_.push_back(u);
   return true;
 }
@@ -387,6 +712,7 @@ bool Engine::canPlace(BuildingKind k,double x,double y)const{
   for (const auto& u : units_) if (!placementExit(u, x, y, halfW, halfH)) return false;
   return true;
 }
+bool Engine::canRepair(int buildingId)const{const auto it=std::find_if(buildings_.begin(),buildings_.end(),[&](const Building&b){return b.id==buildingId;});return it!=buildings_.end()&&it->faction==Faction::Player&&it->buildProgress>=1&&it->hp<it->maxHp-.5;}
 bool Engine::canAfford(BuildingKind k)const{const auto s=spec(k);return resources_.wood>=s.cost.wood&&resources_.stone>=s.cost.stone&&resources_.food>=s.cost.food&&resources_.gold>=s.cost.gold;}
 bool Engine::place(BuildingKind k,double x,double y){if(!isBuildingUnlocked(k)){showBanner("Unlock this blueprint in the Royal Codex first.",3.0);return false;}if(!canAfford(k)){showBanner("Not enough resources to construct that building!",3.0);return false;}if(!canPlace(k,x,y)){showBanner("Cannot build here: blocked, out of bounds, or unexplored.",3.0);return false;}const auto s=spec(k);resources_.wood-=s.cost.wood;resources_.stone-=s.cost.stone;resources_.food-=s.cost.food;resources_.gold-=s.cost.gold;addBuilding(k,Faction::Player,x,y,0);selectedBuildingId_=buildings_.back().id;selectedNodeIndex_=-1;
   // Send the nearest available villager to start the new structure.
@@ -396,6 +722,8 @@ bool Engine::place(BuildingKind k,double x,double y){if(!isBuildingUnlocked(k)){
     const auto exit = placementExit(u, x, y, s.width * TileSize * .5, s.height * TileSize * .5);
     if (!exit || *exit == std::pair{u.x, u.y}) continue;
     std::tie(u.x, u.y) = *exit;
+    u.postX = u.x;  // The old post now lies under the footprint.
+    u.postY = u.y;
     u.path.clear();
     u.pathIndex = 0;
   }
@@ -422,7 +750,7 @@ bool Engine::research(Technology t){if(researched(t))return false;const auto s=s
 bool Engine::upgradeKeep(){if(keepTier_>=2)return false;if(resources_.wood<160||resources_.stone<140||resources_.gold<80){showBanner("Need 160 Wood, 140 Stone, 80 Gold for Citadel Tier II!",3.0);return false;}resources_.wood-=160;resources_.stone-=140;resources_.gold-=80;keepTier_=2;for(auto&b:buildings_)if(b.id==keepId_){b.tier=2;b.maxHp+=600;b.hp+=600;}sound_.playAscend();showBanner("Citadel Tier II: +6 population and expanded vision");return true;}
 void Engine::assignWorkerRole(WorkerRole role,int delta){if(role==WorkerRole::Auto)return;if(delta>0){auto candidate=std::find_if(units_.begin(),units_.end(),[](const Unit&u){return u.faction==Faction::Player&&u.kind==UnitKind::Villager&&u.role==WorkerRole::Auto;});if(candidate==units_.end())candidate=std::find_if(units_.begin(),units_.end(),[&](const Unit&u){return u.faction==Faction::Player&&u.kind==UnitKind::Villager&&u.role!=role;});if(candidate!=units_.end()){candidate->role=role;candidate->order=UnitOrder::Idle;candidate->targetId=-1;candidate->gatherTargetSet=false;sound_.playClick();}}else if(delta<0){auto candidate=std::find_if(units_.begin(),units_.end(),[&](const Unit&u){return u.faction==Faction::Player&&u.kind==UnitKind::Villager&&u.role==role;});if(candidate!=units_.end()){candidate->role=WorkerRole::Auto;candidate->order=UnitOrder::Idle;candidate->targetId=-1;candidate->gatherTargetSet=false;sound_.playClick();}}}
 void Engine::adjustWorkerRole(WorkerRole role,int delta){assignWorkerRole(role,delta);}
-void Engine::setArmyStance(ArmyStance stance){sound_.playCommand();stance_=stance;for(auto&u:units_)if(u.faction==Faction::Player&&isMilitary(u.kind))u.stance=stance;showBanner(stance==ArmyStance::Hold?"Army stance: Hold position":stance==ArmyStance::Aggressive?"Army stance: Aggressive":"Army stance: Defend settlement");}
+void Engine::setArmyStance(ArmyStance stance){sound_.playCommand();stance_=stance;for(auto&u:units_)if(u.faction==Faction::Player&&isMilitary(u.kind)){u.stance=stance;u.postX=u.x;u.postY=u.y;}showBanner(stance==ArmyStance::Hold?"Army stance: Hold position":stance==ArmyStance::Aggressive?"Army stance: Aggressive":"Army stance: Defend settlement");}
 
 bool Engine::solarFlare(double x,double y){Unit* hero=nullptr;for(auto&u:units_)if(u.kind==UnitKind::Warden&&u.faction==Faction::Player){hero=&u;break;}if(!hero||hero->abilityTimer>0)return false;hero->abilityTimer=hasRelic(Relic::ArclandsConduit)?14.0*.65:14.0;addGroundEffect(GroundEffectKind::SolarFlare,x,y,118,"#f5da78",.85);spawnBurst(x,y,"#ffe17a",24);
   for(auto&u:units_)if(dist(x,y,u.x,u.y)<=118){if(u.faction==Faction::Enemy)u.hp-=std::max(2.0,85.0-u.armor);else u.hp=std::min(u.maxHp,u.hp+55);}
@@ -449,25 +777,27 @@ void Engine::command(double x,double y,bool attack,bool forceMove){
   auto buildingVisible=[&](const Building&b){return footprintVisible(*this,b);};
   if(id<0&&!forceMove)for(const auto&b:buildings_)if(b.faction==Faction::Enemy&&buildingVisible(b)&&x>=b.x-b.width*TileSize*.5&&x<=b.x+b.width*TileSize*.5&&y>=b.y-b.height*TileSize*.5-36&&y<=b.y+b.height*TileSize*.5){id=b.id;break;}
   const Building*unfinished=nullptr;
-  if(id<0&&!forceMove)for(const auto&b:buildings_)if(b.faction==Faction::Player&&b.buildProgress<1&&x>=b.x-b.width*TileSize*.5-12&&x<=b.x+b.width*TileSize*.5+12&&y>=b.y-b.height*TileSize*.5-12&&y<=b.y+b.height*TileSize*.5+12){unfinished=&b;break;}
+  // Unfinished and damaged structures both take villagers: build or repair.
+  if(id<0&&!forceMove)for(const auto&b:buildings_)if(b.faction==Faction::Player&&(b.buildProgress<1||canRepair(b.id))&&x>=b.x-b.width*TileSize*.5-12&&x<=b.x+b.width*TileSize*.5+12&&y>=b.y-b.height*TileSize*.5-12&&y<=b.y+b.height*TileSize*.5+12){unfinished=&b;break;}
   const Node*node=nullptr;
   if(id<0&&!unfinished&&!forceMove){double nearNode=28;for(const auto&n:nodes_)if(n.amount>0&&tile(static_cast<int>(n.x/TileSize),static_cast<int>(n.y/TileSize)).seen){const double d=dist(x,y,n.x,n.y);if(d<nearNode){nearNode=d;node=&n;}}}
-  auto resolveDestination = [&](double px, double py) {
-    px = std::clamp(px, TileSize * .5, (width_ - .5) * TileSize);
-    py = std::clamp(py, TileSize * .5, (height_ - .5) * TileSize);
-    if (unitSpace(px, py)) return std::pair{px, py};
-    const int tx = int(px / TileSize), ty = int(py / TileSize);
-    // A click in the margin of a cliff still refers to that tile, not its neighbor.
-    for (int r = 0; r < 8; ++r) for (int oy = -r; oy <= r; ++oy) for (int ox = -r; ox <= r; ++ox) {
-      if (std::max(std::abs(ox), std::abs(oy)) != r) continue;
-      const double nx = (tx + ox + .5) * TileSize, ny = (ty + oy + .5) * TileSize;
-       if (tile(tx + ox, ty + oy).elevation == tile(tx, ty).elevation && unitSpace(nx, ny)) return std::pair{nx, ny};
-    }
-    return std::pair{px, py};
-  };
+  auto resolveDestination = [&](double px, double py) { return nearestOpenPoint(px, py); };
   int moverCount=0;for(const auto&u:units_)if(u.selected&&!(id<0&&((node||unfinished)&&u.kind==UnitKind::Villager)))++moverCount;const int cols=std::max(1,static_cast<int>(std::ceil(std::sqrt(static_cast<double>(moverCount)))));const int rows=std::max(1,(moverCount+cols-1)/cols);int moverIndex=0;
-  for(auto&u:units_)if(u.selected){u.gatherTargetSet=false;u.path.clear();u.pathIndex=0;u.pathRetry=0;if(id>=0){u.targetX=x;u.targetY=y;u.targetId=id;u.order=UnitOrder::Attack;u.attackMove=false;continue;}if(u.kind==UnitKind::Villager&&unfinished){u.targetX=unfinished->x;u.targetY=unfinished->y;u.targetId=unfinished->id;u.order=UnitOrder::Build;u.attackMove=false;continue;}if(u.kind==UnitKind::Villager&&node){u.role=node->kind==NodeKind::Tree?WorkerRole::Wood:node->kind==NodeKind::Stone?WorkerRole::Stone:node->kind==NodeKind::Gold?WorkerRole::Gold:WorkerRole::Food;u.carryKind=node->kind;u.gatherX=node->x;u.gatherY=node->y;u.gatherTargetSet=true;u.targetX=node->x;u.targetY=node->y;u.targetId=-1;u.order=UnitOrder::Gather;u.attackMove=false;continue;}const int col=moverIndex%cols,row=moverIndex/cols;++moverIndex;const double offsetX=(col-(cols-1)*.5)*28,offsetY=(row-(rows-1)*.5)*26;const auto destination=resolveDestination(x+offsetX,y+offsetY);u.targetX=destination.first;u.targetY=destination.second;u.targetId=-1;u.order=UnitOrder::Move;u.attackMove=attack;}
+  for(auto&u:units_)if(u.selected){u.gatherTargetSet=false;u.path.clear();u.pathIndex=0;u.pathRetry=0;u.fleeTimer=0;u.postX=x;u.postY=y;if(id>=0){u.targetX=x;u.targetY=y;u.targetId=id;u.order=UnitOrder::Attack;u.attackMove=false;continue;}if(u.kind==UnitKind::Villager&&unfinished){u.targetX=unfinished->x;u.targetY=unfinished->y;u.targetId=unfinished->id;u.order=UnitOrder::Build;u.attackMove=false;continue;}if(u.kind==UnitKind::Villager&&node){u.role=node->kind==NodeKind::Tree?WorkerRole::Wood:node->kind==NodeKind::Stone?WorkerRole::Stone:node->kind==NodeKind::Gold?WorkerRole::Gold:WorkerRole::Food;u.carryKind=node->kind;u.gatherX=node->x;u.gatherY=node->y;u.gatherTargetSet=true;u.targetX=node->x;u.targetY=node->y;u.targetId=-1;u.order=UnitOrder::Gather;u.attackMove=false;continue;}const int col=moverIndex%cols,row=moverIndex/cols;++moverIndex;const double offsetX=(col-(cols-1)*.5)*28,offsetY=(row-(rows-1)*.5)*26;const auto destination=resolveDestination(x+offsetX,y+offsetY);u.targetX=destination.first;u.targetY=destination.second;u.postX=destination.first;u.postY=destination.second;u.targetId=-1;u.order=UnitOrder::Move;u.attackMove=attack;}
   if(selectedCount()>0){const bool attackRing=id>=0||attack;const double fx=node?node->x:unfinished?unfinished->x:x,fy=node?node->y:unfinished?unfinished->y:y;addGroundEffect(attackRing?GroundEffectKind::AttackRing:GroundEffectKind::MoveRing,fx,fy,attackRing?24:20,attackRing?"#ed6b69":"#8dd778",attackRing?.45:.4);}
+}
+std::pair<double, double> Engine::nearestOpenPoint(double px, double py) const {
+  px = std::clamp(px, TileSize * .5, (width_ - .5) * TileSize);
+  py = std::clamp(py, TileSize * .5, (height_ - .5) * TileSize);
+  if (unitSpace(px, py)) return std::pair{px, py};
+  const int tx = int(px / TileSize), ty = int(py / TileSize);
+  // A click in the margin of a cliff still refers to that tile, not its neighbor.
+  for (int r = 0; r < 8; ++r) for (int oy = -r; oy <= r; ++oy) for (int ox = -r; ox <= r; ++ox) {
+    if (std::max(std::abs(ox), std::abs(oy)) != r) continue;
+    const double nx = (tx + ox + .5) * TileSize, ny = (ty + oy + .5) * TileSize;
+    if (tile(tx + ox, ty + oy).elevation == tile(tx, ty).elevation && unitSpace(nx, ny)) return std::pair{nx, ny};
+  }
+  return std::pair{px, py};
 }
 void Engine::selectArmy(){sound_.playClick();selectedBuildingId_=-1;selectedNodeIndex_=-1;for(auto&u:units_)u.selected=u.faction==Faction::Player&&isMilitary(u.kind);}
 void Engine::clearSelection(){for(auto&u:units_)u.selected=false;selectedBuildingId_=-1;selectedNodeIndex_=-1;}
@@ -495,6 +825,15 @@ void Engine::updateFog(){
 void Engine::updateBuildings(double dt){
   for(auto&b:buildings_){
     if(b.buildProgress<1){int builders=0;for(const auto&u:units_)if(u.kind==UnitKind::Villager&&u.faction==Faction::Player&&u.order==UnitOrder::Build&&u.targetId==b.id&&withinReach(*this,u,b.x,b.y,std::max(b.width,b.height)*TileSize*.62+22))++builders;if(builders){const double rate=dt*builders*(researched(Technology::ForesterAxes)?1.35:1.0)/spec(b.kind).time;b.buildProgress=std::min(1.0,b.buildProgress+rate);b.hp=std::min(b.maxHp,b.hp+b.maxHp*rate*.8);}if(b.buildProgress>=1){b.hp=b.maxHp;if(b.kind==BuildingKind::LumberCamp)builtLumberCamp_=true;showBanner(name(b.kind)+" complete");for(auto&u:units_)if(u.targetId==b.id&&u.order==UnitOrder::Build){u.targetId=-1;u.order=UnitOrder::Idle;}}continue;}
+    if(b.faction==Faction::Player){
+      // Villagers ordered onto a finished structure mend it, then stand down once it is whole.
+      int assigned=0,builders=0;
+      for(const auto&u:units_)if(u.kind==UnitKind::Villager&&u.faction==Faction::Player&&u.order==UnitOrder::Build&&u.targetId==b.id){++assigned;if(withinReach(*this,u,b.x,b.y,std::max(b.width,b.height)*TileSize*.62+22))++builders;}
+      if(assigned){
+        if(builders&&b.hp<b.maxHp){const double rate=dt*builders*RepairRate*(researched(Technology::ForesterAxes)?1.35:1.0)/spec(b.kind).time;b.hp=std::min(b.maxHp,b.hp+b.maxHp*rate);if(b.hp>=b.maxHp)showBanner(name(b.kind)+" repaired");}
+        if(b.hp>=b.maxHp-.5){b.hp=b.maxHp;for(auto&u:units_)if(u.order==UnitOrder::Build&&u.targetId==b.id){u.targetId=-1;u.order=UnitOrder::Idle;}}
+      }
+    }
     b.attackTimer=std::max(0.0,b.attackTimer-dt);
     if(b.kind==BuildingKind::Keep||b.kind==BuildingKind::Watchtower||b.kind==BuildingKind::EnemyTower||b.kind==BuildingKind::Stronghold){
       const bool high = tileAt(b.x, b.y).elevated();
@@ -527,7 +866,11 @@ void Engine::updateBuildings(double dt){
 
 void Engine::updateEconomy(double dt){
   for(auto&u:units_)if(u.faction==Faction::Player&&u.kind==UnitKind::Villager&&u.order!=UnitOrder::Build){
-    if((u.role==WorkerRole::Build||u.role==WorkerRole::Auto)&&u.order==UnitOrder::Idle){Building*job=nullptr;double best=1e9;for(auto&b:buildings_)if(b.faction==Faction::Player&&b.buildProgress<1){double d=dist(u.x,u.y,b.x,b.y);if(d<best){best=d;job=&b;}}if(job){u.order=UnitOrder::Build;u.attackMove=false;u.targetId=job->id;u.targetX=job->x;u.targetY=job->y;continue;}if(u.role==WorkerRole::Build)u.role=WorkerRole::Auto;}
+    if(u.fleeing())continue;  // Sheltering villagers wait until the raid has passed.
+    if((u.role==WorkerRole::Build||u.role==WorkerRole::Auto)&&u.order==UnitOrder::Idle){Building*job=nullptr;double best=1e9;for(auto&b:buildings_)if(b.faction==Faction::Player&&b.buildProgress<1){double d=dist(u.x,u.y,b.x,b.y);if(d<best){best=d;job=&b;}}
+      // Dedicated builders mend battle damage once nothing is left to construct.
+      if(!job&&u.role==WorkerRole::Build)for(auto&b:buildings_)if(b.faction==Faction::Player&&b.buildProgress>=1&&b.hp<b.maxHp-.5){double d=dist(u.x,u.y,b.x,b.y);if(d<best){best=d;job=&b;}}
+      if(job){u.order=UnitOrder::Build;u.attackMove=false;u.targetId=job->id;u.targetX=job->x;u.targetY=job->y;continue;}if(u.role==WorkerRole::Build)u.role=WorkerRole::Auto;}
     if(u.carry>0){
       Building*depot=nullptr;double nearest=1e9;
       for(auto&b:buildings_)if(b.faction==Faction::Player&&b.buildProgress>=1){const bool valid=b.kind==BuildingKind::Keep||(u.carryKind==NodeKind::Tree&&b.kind==BuildingKind::LumberCamp)||((u.carryKind==NodeKind::Stone||u.carryKind==NodeKind::Gold)&&b.kind==BuildingKind::Quarry)||(u.carryKind==NodeKind::Berry&&b.kind==BuildingKind::Windmill);const double d=dist(u.x,u.y,b.x,b.y);if(valid&&d<nearest){nearest=d;depot=&b;}}
@@ -593,13 +936,17 @@ void Engine::updateProjectiles(double dt){
 
 void Engine::updateUnits(double dt){
   for(auto&u:units_){if(u.hp<=0)continue;u.attackTimer=std::max(0.0,u.attackTimer-dt);u.abilityTimer=std::max(0.0,u.abilityTimer-dt);if(u.faction==Faction::Player&&hasRelic(Relic::LionheartCrest)&&u.kind!=UnitKind::Villager&&!u.ranged)u.hp=std::min(u.maxHp,u.hp+3*dt);
+    if(u.kind==UnitKind::Villager&&u.faction==Faction::Player)updateVillagerSafety(u,dt);
     Unit*targetUnit=nullptr;Building*targetBuilding=nullptr;if(u.targetId>=0){for(auto&v:units_)if(v.id==u.targetId&&v.hp>0&&v.faction!=u.faction)targetUnit=&v;for(auto&b:buildings_)if(b.id==u.targetId&&b.hp>0&&b.faction!=u.faction)targetBuilding=&b;if(!targetUnit&&!targetBuilding&&u.order!=UnitOrder::Build){u.targetId=-1;u.order=UnitOrder::Idle;}}
     if(!targetUnit&&!targetBuilding&&isMilitary(u.kind)&&(u.order!=UnitOrder::Move||u.attackMove)){
       double radius=u.faction==Faction::Enemy?270:u.stance==ArmyStance::Aggressive?360:u.stance==ArmyStance::Hold?u.range+40:260;
-      for(auto&v:units_)if(v.faction!=u.faction&&(u.faction!=Faction::Player||tile(static_cast<int>(v.x/TileSize),static_cast<int>(v.y/TileSize)).visible)){const double d=dist(u.x,u.y,v.x,v.y);if(d<radius){radius=d;targetUnit=&v;}}
+      // Defenders only engage what threatens their post, so a garrison is never lured away piecemeal.
+      const bool leashed=u.faction==Faction::Player&&u.stance==ArmyStance::Defend;
+      for(auto&v:units_)if(v.faction!=u.faction&&(u.faction!=Faction::Player||tile(static_cast<int>(v.x/TileSize),static_cast<int>(v.y/TileSize)).visible)&&(!leashed||dist(u.postX,u.postY,v.x,v.y)<=DefendLeash)){const double d=dist(u.x,u.y,v.x,v.y);if(d<radius){radius=d;targetUnit=&v;}}
       if(targetUnit)u.order=UnitOrder::Attack;
-      else for(auto&b:buildings_)if(b.faction!=u.faction&&(u.faction!=Faction::Player||footprintVisible(*this,b))){const double d=dist(u.x,u.y,b.x,b.y)-std::max(b.width,b.height)*TileSize*.5;if(d<radius){radius=d;targetBuilding=&b;}}
+      else for(auto&b:buildings_)if(b.faction!=u.faction&&(u.faction!=Faction::Player||footprintVisible(*this,b))&&(!leashed||dist(u.postX,u.postY,b.x,b.y)<=DefendLeash)){const double d=dist(u.x,u.y,b.x,b.y)-std::max(b.width,b.height)*TileSize*.5;if(d<radius){radius=d;targetBuilding=&b;}}
       if(targetBuilding)u.order=UnitOrder::Attack;
+      if(!targetUnit&&!targetBuilding&&u.order==UnitOrder::Attack&&u.targetId<0)u.order=UnitOrder::Idle;  // The quarry left; stand down instead of freezing mid-swing.
     }
     if(u.faction==Faction::Enemy&&u.order!=UnitOrder::Attack){double nearest=270;for(auto&v:units_)if(v.faction==Faction::Player){double d=dist(u.x,u.y,v.x,v.y);if(d<nearest){nearest=d;targetUnit=&v;}}if(!targetUnit)for(auto&b:buildings_)if(b.faction==Faction::Player){double d=dist(u.x,u.y,b.x,b.y);if(d<nearest){nearest=d;targetBuilding=&b;}}if(targetUnit||targetBuilding){u.targetId=targetUnit?targetUnit->id:targetBuilding->id;u.order=UnitOrder::Attack;}}
     if(!targetUnit&&!targetBuilding&&u.attackMove){if(dist(u.x,u.y,u.targetX,u.targetY)>16)u.order=UnitOrder::Move;else{u.order=UnitOrder::Idle;u.attackMove=false;}}
@@ -611,13 +958,21 @@ void Engine::updateUnits(double dt){
       const bool crossLevel = !u.ranged && tileAt(u.x, u.y).elevation != tileAt(tx, ty).elevation;
       const double reach = u.range + (targetBuilding ? std::max(targetBuilding->width, targetBuilding->height) * TileSize * .45 : 0)
                             + (u.ranged && tileAt(u.x, u.y).elevated() && !tileAt(u.x, u.y).slope() ? 48 : 0);
-      if (d > reach || crossLevel) {
+      // Closing in lands a unit at exactly its reach; without a little slack a
+      // rounding error can leave it standing there forever instead of attacking.
+      if (d > reach + .5 || crossLevel) {
         if (u.stance != ArmyStance::Hold || u.targetId >= 0) {
           const double stop = crossLevel ? 0 : reach / d;
           move(u, tx + (u.x - tx) * stop, ty + (u.y - ty) * stop, dt);
         }
       }
       else if(u.attackTimer<=0){double damage=u.faction==Faction::Player?spec(u.kind).damage:u.damage;if(hasRelic(Relic::VanguardBanner)&&(u.kind==UnitKind::Spearman||u.kind==UnitKind::Swordsman)&&u.faction==Faction::Player)damage+=5;if(u.faction==Faction::Player&&researched(Technology::TemperedBlades))damage=std::round(damage*1.25);if(hasRelic(Relic::RadiantPrism)&&u.faction==Faction::Player)damage=std::round(damage*1.15);if(u.ranged){sound_.playBow();projectiles_.push_back({targetUnit?targetUnit->id:targetBuilding->id,u.id,u.faction,u.kind,u.x,u.y,tx,ty,dist(u.x,u.y,tx,ty)/.3,damage,u.kind==UnitKind::Sunweaver?48.0:0.0,u.kind==UnitKind::Sunweaver&&u.faction==Faction::Player?14.0:0.0});}else if(targetUnit){sound_.playHit();targetUnit->hp-=std::max(2.0,damage-targetUnit->armor);if(u.kind==UnitKind::PrismPaladin)for(auto&extra:units_)if(extra.id!=targetUnit->id&&extra.faction!=u.faction&&dist(extra.x,extra.y,targetUnit->x,targetUnit->y)<46)extra.hp-=std::max(2.0,std::round(damage*.5)-extra.armor);spawnBurst(targetUnit->x,targetUnit->y-10,targetUnit->faction==Faction::Enemy?"#d86b6a":"#f0d476",3);}else{sound_.playHit();targetBuilding->hp-=damage;spawnBurst(targetBuilding->x,targetBuilding->y-12,"#b7b7ad",4);}u.attackTimer=attackCooldown(u.kind)*(hasRelic(Relic::SunfeatherQuiver)&&u.faction==Faction::Player&&u.ranged?.8:1.0);}
+      continue;
+    }
+    if(u.faction==Faction::Player&&isMilitary(u.kind)&&u.stance==ArmyStance::Defend&&u.order==UnitOrder::Idle&&dist(u.x,u.y,u.postX,u.postY)>24){
+      // Nothing left to fight: walk back to the post rather than drifting wherever the last chase ended.
+      const auto [px,py]=nearestOpenPoint(u.postX,u.postY);
+      if(dist(u.x,u.y,px,py)>24)move(u,px,py,dt);
       continue;
     }
     if(u.faction==Faction::Player&&isMilitary(u.kind)&&u.stance==ArmyStance::Aggressive&&u.order==UnitOrder::Idle){const Building*enemy=nullptr;double nearest=1e30;for(const auto&b:buildings_)if(b.faction==Faction::Enemy&&footprintSeen(*this,b)){const double d=dist(u.x,u.y,b.x,b.y)-std::max(b.width,b.height)*TileSize*.5;if(d<nearest){nearest=d;enemy=&b;}}if(enemy){move(u,enemy->x,enemy->y,dt);continue;}}
@@ -632,12 +987,42 @@ void Engine::updateUnits(double dt){
     } else if (u.order == UnitOrder::Move) {
       const double arrival = u.kind == UnitKind::Villager ? 10.0 : 12.0;
       if (!withinReach(*this, u, u.targetX, u.targetY, arrival)) move(u, u.targetX, u.targetY, dt);
-      else { u.order = UnitOrder::Idle; u.attackMove = false; }
+      else { u.order = UnitOrder::Idle; u.attackMove = false; u.postX = u.x; u.postY = u.y; }
     }
   }
   // Resolve casualties, town-defense bounties and tutorial progress.
   for(auto it=units_.begin();it!=units_.end();){if(it->hp>0){++it;continue;}spawnBurst(it->x,it->y-8,it->faction==Faction::Enemy?"#d86b6a":"#f0d476",12);if(it->faction==Faction::Enemy){++kills_;const int bounty=it->kind==UnitKind::DreadWarlord?90:it->kind==UnitKind::OrcBrute?14:7;resources_.gold+=bounty;addFloatingText(it->x,it->y-20,"+"+std::to_string(bounty)+"g","#f0d476");if(it->kind==UnitKind::DreadWarlord&&!relicChoicePending_){offerRelics();showBanner("Dread Warlord defeated! +90 Gold and a relic.",8);}}it=units_.erase(it);}
   for(auto it=buildings_.begin();it!=buildings_.end();){if(it->hp>0){++it;continue;}spawnBurst(it->x,it->y-12,it->faction==Faction::Enemy?"#d86b6a":"#b7b7ad",24);if(it->faction==Faction::Enemy){const int bounty=it->kind==BuildingKind::Stronghold?150:it->kind==BuildingKind::EnemyHut?50:25;resources_.gold+=bounty;sound_.playAscend();addFloatingText(it->x,it->y-34,"+"+std::to_string(bounty)+"g","#f0d476");if(it->kind==BuildingKind::EnemyHut||it->kind==BuildingKind::Stronghold){++campsRazed_;if(enemyBuildingsRemaining()>1&&!relicChoicePending_){offerRelics();showBanner((it->kind==BuildingKind::EnemyHut?"Raider War-Hut razed! +50 Gold":"Dread Stronghold razed! +150 Gold")+std::string(" and a relic."));}}}else if(it->id==keepId_)defeated_=true;it=buildings_.erase(it);}
+}
+
+void Engine::updateVillagerSafety(Unit& u, double dt) {
+  u.fleeTimer = std::max(0.0, u.fleeTimer - dt);
+  const Unit* threat = nullptr;
+  double nearest = FleeRadius;
+  for (const auto& v : units_) if (v.faction == Faction::Enemy && v.hp > 0) {
+    const double d = dist(u.x, u.y, v.x, v.y);
+    if (d < nearest) { nearest = d; threat = &v; }
+  }
+  if (!threat) return;
+  if (u.fleeing()) { u.fleeTimer = FleeDuration; return; }  // Keep sheltering while the raider lingers.
+  // Shelter beside the nearest Keep or Watchtower, whose arrows cover the
+  // approach. One that is itself under threat only serves as a last resort.
+  const Building* refuge = nullptr;
+  double best = 1e30;
+  for (const auto& b : buildings_) if (b.faction == Faction::Player && b.buildProgress >= 1 && (b.kind == BuildingKind::Keep || b.kind == BuildingKind::Watchtower)) {
+    const double d = dist(u.x, u.y, b.x, b.y) + (dist(threat->x, threat->y, b.x, b.y) < FleeRadius ? 1e6 : 0);
+    if (d < best) { best = d; refuge = &b; }
+  }
+  if (!refuge) return;
+  // An interrupted builder returns to the site afterwards instead of leaving it half-raised.
+  if (u.order == UnitOrder::Build) u.role = WorkerRole::Build;
+  const double spread = ((u.id % 7) - 3) * 14.0;
+  const auto [sx, sy] = nearestOpenPoint(refuge->x + spread, refuge->y + refuge->height * TileSize * .5 + 26);
+  u.fleeTimer = FleeDuration;
+  u.order = UnitOrder::Move; u.attackMove = false; u.targetId = -1;
+  u.targetX = sx; u.targetY = sy;
+  u.path.clear(); u.pathIndex = 0; u.pathRetry = 0; u.gatherTimer = 0;
+  addFloatingText(u.x, u.y - 22, "!", "#ed6b69");
 }
 
 bool Engine::findPath(Unit&u,double x,double y){

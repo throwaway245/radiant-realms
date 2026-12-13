@@ -10,7 +10,7 @@ bool Engine::save(const std::string& path) const {
   if (authored()) return false;  // Custom maps and playtests never replace a campaign.
   std::ofstream out(path, std::ios::trunc);
   if (!out) return false;
-  out << "RADIANT_SAVE 14\n" << width_ << ' ' << height_ << ' ' << 1 << ' ' << 1 << ' ' << seed_ << ' ' << weatherSeed_ << '\n';
+  out << "RADIANT_SAVE 15\n" << width_ << ' ' << height_ << ' ' << 1 << ' ' << 1 << ' ' << seed_ << ' ' << weatherSeed_ << '\n';
   out << std::setprecision(12) << elapsed_ << ' ' << seasonTimer_ << ' ' << weatherTimer_ << ' ' << raidTimer_ << ' ' << passiveTimer_ << ' ' << heroReviveTimer_ << '\n';
   out << resources_.wood << ' ' << resources_.stone << ' ' << resources_.food << ' ' << resources_.gold << '\n';
   out << keepTier_ << ' ' << wave_ << ' ' << kills_ << ' ' << nextId_ << ' ' << speed_ << ' ' << static_cast<int>(winter_) << ' ' << static_cast<int>(weather_) << ' ' << static_cast<int>(stance_) << ' ' << static_cast<int>(paused_) << ' ' << static_cast<int>(defeated_) << ' ' << static_cast<int>(won_) << ' ' << campsRazed_ << ' ' << trainedSoldiers_ << ' ' << static_cast<int>(builtLumberCamp_) << '\n';
@@ -29,6 +29,9 @@ bool Engine::save(const std::string& path) const {
   for (const auto& u : units_) out << u.id << ' ' << static_cast<int>(u.kind) << ' ' << static_cast<int>(u.faction) << ' ' << u.x << ' ' << u.y << ' ' << u.hp << ' ' << u.maxHp << ' ' << u.damage << ' ' << u.armor << ' ' << u.speed << ' ' << u.range << ' ' << u.targetX << ' ' << u.targetY << ' ' << u.targetId << ' ' << u.attackTimer << ' ' << u.gatherTimer << ' ' << u.abilityTimer << ' ' << u.carry << ' ' << static_cast<int>(u.carryKind) << ' ' << static_cast<int>(u.role) << ' ' << static_cast<int>(u.stance) << ' ' << static_cast<int>(u.order) << ' ' << static_cast<int>(u.ranged) << ' ' << static_cast<int>(u.attackMove) << ' ' << u.gatherX << ' ' << u.gatherY << ' ' << static_cast<int>(u.gatherTargetSet) << '\n';
   out << projectiles_.size() << '\n';
   for(const auto&p:projectiles_)out<<p.targetId<<' '<<p.sourceId<<' '<<static_cast<int>(p.faction)<<' '<<static_cast<int>(p.kind)<<' '<<p.x<<' '<<p.y<<' '<<p.targetX<<' '<<p.targetY<<' '<<p.speed<<' '<<p.damage<<' '<<p.splash<<' '<<p.heal<<'\n';
+  // Version 15 appends guard posts and shelter timers so older readers can stop after the projectiles.
+  out << units_.size() << '\n';
+  for (const auto& u : units_) out << u.id << ' ' << u.postX << ' ' << u.postY << ' ' << u.fleeTimer << '\n';
   return static_cast<bool>(out);
 }
 
@@ -36,7 +39,7 @@ bool Engine::load(const std::string& path) {
   std::ifstream in(path);
   std::string magic; int version, w, h, realm, unlocked, winter, weather, stance, speed, paused, defeated, won, campsRazed, trainedSoldiers, builtLumberCamp;
   std::uint32_t seed, weatherSeed{};
-  if (!(in >> magic >> version) || magic != "RADIANT_SAVE" || (version != 8 && version != 9 && version != 10 && version != 11 && version != 12 && version != 13 && version != 14) || !(in >> w >> h >> realm >> unlocked >> seed) || (version >= 9 && !(in >> weatherSeed)) || realm < 1 || realm > 3 || unlocked < realm || unlocked > 3) return false;
+  if (!(in >> magic >> version) || magic != "RADIANT_SAVE" || (version < 8 || version > 15) || !(in >> w >> h >> realm >> unlocked >> seed) || (version >= 9 && !(in >> weatherSeed)) || realm < 1 || realm > 3 || unlocked < realm || unlocked > 3) return false;
   if(w!=width_||h!=height_||realm<1||realm>3||unlocked<realm||unlocked>3)return false;
   seed_=seed;restart();
   if (!(in >> elapsed_ >> seasonTimer_ >> weatherTimer_ >> raidTimer_ >> passiveTimer_ >> heroReviveTimer_)) return false;
@@ -65,6 +68,12 @@ bool Engine::load(const std::string& path) {
   if(!(in>>count)||count>20000)return false;
   projectiles_.clear();
   for(size_t i=0;i<count;++i){Projectile p;int faction,kind;if(!(in>>p.targetId>>p.sourceId>>faction>>kind>>p.x>>p.y>>p.targetX>>p.targetY>>p.speed>>p.damage>>p.splash)||(version>=10&&!(in>>p.heal)))return false;p.faction=static_cast<Faction>(std::clamp(faction,0,1));p.kind=static_cast<UnitKind>(std::clamp(kind,0,10));projectiles_.push_back(p);}
+  // Older saves predate posts: every unit guards the spot it was standing on.
+  for (auto& u : units_) { u.postX = u.x; u.postY = u.y; u.fleeTimer = 0; }
+  if (version >= 15) {
+    if (!(in >> count) || count != units_.size()) return false;
+    for (auto& u : units_) { int id; if (!(in >> id >> u.postX >> u.postY >> u.fleeTimer) || id != u.id) return false; u.fleeTimer = std::max(0.0, u.fleeTimer); }
+  }
   for(auto&u:units_){auto blocked=[&](double x,double y){if(!walkable(x,y))return true;for(const auto&b:buildings_)if(std::abs(x-b.x)<b.width*TileSize*.5+7&&std::abs(y-b.y)<b.height*TileSize*.5+7)return true;return false;};if(!blocked(u.x,u.y))continue;const int ux=static_cast<int>(u.x/TileSize),uy=static_cast<int>(u.y/TileSize);double best=1e30,bx=u.x,by=u.y;for(int radius=1;radius<=18&&best==1e30;++radius)for(int dy=-radius;dy<=radius;++dy)for(int dx=-radius;dx<=radius;++dx)if(std::max(std::abs(dx),std::abs(dy))==radius){const int tx=ux+dx,ty=uy+dy;if(tx<=0||ty<=0||tx>=width_-1||ty>=height_-1)continue;const double x=(tx+.5)*TileSize,y=(ty+.5)*TileSize;if(!blocked(x,y)){const double d=std::hypot(u.x-x,u.y-y);if(d<best){best=d;bx=x;by=y;}}}if(best<1e30){u.x=bx;u.y=by;u.path.clear();u.pathIndex=0;}}
   selectedBuildingId_=keepId_;
   updateFog();return true;
