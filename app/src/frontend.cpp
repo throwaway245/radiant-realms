@@ -1,6 +1,7 @@
 #include "radiant/engine.hpp"
 #include "radiant/frontend.hpp"
 #include "radiant/hill_tiles.hpp"
+#include "radiant/palette.hpp"
 #include "radiant/user_paths.hpp"
 #include "frontier_layout.hpp"
 
@@ -164,14 +165,20 @@ struct Frontend {
     loadHillTiles();
     // The sheet has no sand, earth or paving. Recolor only fully opaque
     // ground cells; none of the transparent cliff fragments become road tiles.
+    // Both the comparison colour and the generated earth/paving/sand colours
+    // are snapped to Ekko-64 (perceptual CIELAB match) so derived ground stays
+    // inside PROJECT.md's palette just like directly loaded art.
     for(int i=0;i<8;++i){
       const ArtImage&source=artImages.at("grass_"+std::to_string(i));
+      const std::uint32_t grassKey=palette::quantizeArgb(0xff6ead57u);
       for(const auto&surface:std::array<std::pair<const char*,std::uint32_t>,3>{{
         {"earth_",0xffa98454u},{"paving_",0xff98938au},{"sand_",0xffc9b073u}}}){
-        ArtImage copy=source;
-        for(auto&pixel:copy.pixels)pixel=pixel==0xff6ead57u?surface.second:
-          (surface.second&0xff000000u)|(((surface.second>>16&255u)+22u)<<16)|
+        const std::uint32_t base=palette::quantizeArgb(surface.second);
+        const std::uint32_t hiRaw=(surface.second&0xff000000u)|(((surface.second>>16&255u)+22u)<<16)|
           (((surface.second>>8&255u)+17u)<<8)|((surface.second&255u)+10u);
+        const std::uint32_t hi=palette::quantizeArgb(hiRaw);
+        ArtImage copy=source;
+        for(auto&pixel:copy.pixels)pixel=pixel==grassKey?base:hi;
         artImages[std::string(surface.first)+std::to_string(i)]=std::move(copy);
       }
     }
@@ -235,7 +242,13 @@ struct Frontend {
       if(keyedGrass&&std::abs(static_cast<int>(r)-110)<3&&std::abs(static_cast<int>(g)-173)<3&&std::abs(static_cast<int>(b)-87)<3)a=0;
       if(dim){r=static_cast<Uint8>(r*.48+34);g=static_cast<Uint8>(g*.48+34);b=static_cast<Uint8>(b*.48+38);}
       else if(hearth&&b>r+37&&g>r+13&&r<112){const Uint8 oldR=r,oldB=b;r=std::min(255,static_cast<int>(oldR*.54+oldB*.54+49));g=std::min(255,static_cast<int>(g*.65+11));b=std::min(255,static_cast<int>(oldB*.32+16));}
-      art.pixels[static_cast<size_t>(y)*cropW+x]=(static_cast<std::uint32_t>(a)<<24)|(static_cast<std::uint32_t>(r)<<16)|(static_cast<std::uint32_t>(g)<<8)|b;
+      // PROJECT.md mandates the Ekko-64 palette for every pixel-art asset.
+      // Remap the file colour to its perceptually nearest Ekko-64 entry
+      // (CIELAB DeltaE, see radiant/palette.hpp); alpha is preserved and
+      // fully transparent texels collapse to 0.
+      std::uint32_t argb=(static_cast<std::uint32_t>(a)<<24)|(static_cast<std::uint32_t>(r)<<16)|(static_cast<std::uint32_t>(g)<<8)|b;
+      argb=palette::quantizeArgb(argb);
+      art.pixels[static_cast<size_t>(y)*cropW+x]=argb;
     }
     SDL_UnlockSurface(rgba);SDL_DestroySurface(rgba);
     artImages[key]=std::move(art);return true;
@@ -249,6 +262,10 @@ struct Frontend {
     const auto column = [](int mask, int x) {
       return x < 8 ? ((mask & West) ? 0 : 1) : ((mask & East) ? 2 : 1);
     };
+    // The escarpment sheet is already Ekko-64 quantized by loadArt, so the
+    // meadow/grass cutout colours must be compared in their quantized form.
+    const std::uint32_t meadowKey = palette::quantizeArgb(0xffb1c34fu);
+    const std::uint32_t grassKey = palette::quantizeArgb(0xff6ead57u);
     // Compose quadrants once for both GPU and software blits. A concave turn
     // folds the side border around a missing diagonal, not across the cell.
     for (int mask = 1; mask < 256; ++mask) {
@@ -264,7 +281,7 @@ struct Frontend {
         const auto pixel = mask & corner ? sheet.pixels[16 * 48 + d]
                                          : sheet.pixels[(16 * row + y) * 48 + 16 * column(mask, x) + x];
         // Leave the regular terrain texture visible, including roads and sand.
-        rim.pixels[y * 16 + x] = pixel == 0xffb1c34fu || pixel == 0xff6ead57u ? 0 : pixel;
+        rim.pixels[y * 16 + x] = pixel == meadowKey || pixel == grassKey ? 0 : pixel;
       }
       artImages["hill_rim_" + std::to_string(mask)] = std::move(rim);
     }
