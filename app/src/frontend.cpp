@@ -1884,15 +1884,17 @@ struct Frontend {
     clearPixelCanvas(0xff0c1429);
     drawArt("menu_valley", 0, 0, canvasW, canvasH);
 
-    // Fireflies in the shaded foreground use wall time, not simulation ticks.
+    // Sunlit pollen drifts through the foreground, clear of the title and buttons.
+    // Palette-colored pixels keep the daylight scene crisp instead of adding a
+    // translucent glow that would soften the surrounding pixel clusters.
     const double time = SDL_GetTicks() * .001;
-    for (int i = 0; i < 30; ++i) {
-      const double phase = time * .7 + i * 2.4;
-      const int x = 16 + (i * 137) % 504 + static_cast<int>(8 * std::sin(phase));
-      const int y = 164 + (i * 89) % 360 + static_cast<int>(14 * std::cos(phase * .6));
-      const int light = static_cast<int>(120 * (1 + std::sin(phase * 1.6)));
-      cBlend(x - 2, y - 2, 6, 6, 0xffffad34, light / 7);
-      cBlend(x, y, 2, 2, 0xffffe584, light);
+    for (int i = 0; i < 18; ++i) {
+      const double phase = time * .45 + i * 2.4;
+      const int x = 500 + (i * 71) % 430 + static_cast<int>(6 * std::sin(phase));
+      const int y = 338 + (i * 47) % 172 + static_cast<int>(8 * std::cos(phase * .7));
+      const double light = .5 + .5 * std::sin(phase * 1.6);
+      if (light > .28) cFill(x, y, 1, 1, 0xfffbf2d0);
+      if (light > .82) cFill(x + 1, y, 1, 1, 0xffefc15f);
     }
 
     if (!drawArt("menu_title", 45, 60, 406, 246))
