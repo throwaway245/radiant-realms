@@ -45,25 +45,58 @@ int main(int argc, char** argv) {
 
   // A complete left click must start and end on the same menu item.
   using radiant::MainMenu;
+  using radiant::WorldMap;
   using Choice = MainMenu::Choice;
   MainMenu menu;
-  const int x = MainMenu::Start.x + MainMenu::Start.w / 2;
-  const int start = MainMenu::Start.y + MainMenu::Start.h / 2;
+  const int x = MainMenu::Map.x + MainMenu::Map.w / 2;
+  const int map = MainMenu::Map.y + MainMenu::Map.h / 2;
   const int editor = MainMenu::Editor.y + MainMenu::Editor.h / 2;
   menu.keyDown(RRKey_space);
   menu.button(ButtonPress, Button1, x, editor);
-  menu.button(ButtonRelease, Button1, x, start);
-  menu.button(ButtonPress, Button3, x, start);
-  menu.button(ButtonRelease, Button3, x, start);
+  menu.button(ButtonRelease, Button1, x, map);
+  menu.button(ButtonPress, Button3, x, map);
+  menu.button(ButtonRelease, Button3, x, map);
   assert(menu.active() && menu.pressed == Choice::None);
-  menu.button(ButtonPress, Button1, x, start);
-  assert(menu.active() && menu.pressed == Choice::Start);
+  menu.button(ButtonPress, Button1, x, map);
+  assert(menu.active() && menu.pressed == Choice::Map);
   menu.button(ButtonRelease, Button1, x, editor);
-  menu.button(ButtonRelease, Button1, x, start);
+  menu.button(ButtonRelease, Button1, x, map);
   assert(menu.active() && menu.pressed == Choice::None);
-  menu.button(ButtonPress, Button1, x, start);
-  menu.button(ButtonRelease, Button1, x, start);
-  assert(menu.choice == Choice::Start);
+  const auto click = [&](int cx, int cy, unsigned button = Button1) {
+    menu.button(ButtonPress, button, cx, cy);
+    menu.button(ButtonRelease, button, cx, cy);
+  };
+  click(x, map);
+  assert(menu.active() && menu.choice == Choice::Map);
+
+  // A drag, a right click, and all the locked markers must leave the map open.
+  const auto& test = WorldMap::Levels[WorldMap::TestLevel];
+  const auto& locked = WorldMap::Levels[1];
+  menu.button(ButtonPress, Button1, locked.x, locked.y);
+  menu.button(ButtonRelease, Button1, test.x, test.y);
+  click(test.x, test.y, Button3);
+  click(0, 0);
+  assert(menu.choice == Choice::Map && menu.map.pressed == WorldMap::Outside);
+  for (int i = 1; i < static_cast<int>(WorldMap::Levels.size()); ++i) {
+    const auto& level = WorldMap::Levels[i];
+    click(level.x, level.y);
+    assert(menu.map.selected == i);
+    menu.keyDown(RRKey_Return);
+    assert(menu.active() && menu.choice == Choice::Map);
+  }
+  menu.keyDown(RRKey_e);
+  assert(menu.choice == Choice::Map);
+  click(WorldMap::BackButton.x + 10, WorldMap::BackButton.y + 10);
+  assert(menu.choice == Choice::None);
+  click(x, map);
+  assert(menu.map.focus() == WorldMap::TestLevel);
+  click(test.x, test.y);
+  assert(!menu.active() && menu.choice == Choice::TestLevel);
+  menu = {};
+  click(x, map);
+  click(WorldMap::TestLabel.x + 10, WorldMap::TestLabel.y + 10);
+  assert(menu.choice == Choice::TestLevel);
+
   MainMenu editorMenu;
   editorMenu.button(ButtonPress, Button1, x, editor);
   editorMenu.button(ButtonRelease, Button1, x, editor);
@@ -74,7 +107,19 @@ int main(int argc, char** argv) {
   for (auto enter : {RRKey_Return, RRKey_KP_Enter}) {
     MainMenu keyboardMenu;
     keyboardMenu.keyDown(enter);
-    assert(keyboardMenu.choice == Choice::Start);
+    assert(keyboardMenu.active() && keyboardMenu.choice == Choice::Map);
+    keyboardMenu.keyDown(RRKey_Left);
+    assert(keyboardMenu.map.focus() == static_cast<int>(WorldMap::Levels.size()) - 1);
+    keyboardMenu.keyDown(enter);
+    assert(keyboardMenu.choice == Choice::Map);
+    keyboardMenu.keyDown(RRKey_Tab);
+    assert(keyboardMenu.map.focus() == WorldMap::TestLevel);
+    keyboardMenu.keyDown(RRKey_Right);
+    keyboardMenu.keyDown(RRKey_Escape);
+    assert(keyboardMenu.choice == Choice::None);
+    keyboardMenu.keyDown(enter);
+    keyboardMenu.keyDown(enter);
+    assert(!keyboardMenu.active() && keyboardMenu.choice == Choice::TestLevel);
   }
 
   // Both native platforms use the same SDL3 renderer path and color mapping.

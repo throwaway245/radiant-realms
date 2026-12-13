@@ -190,15 +190,24 @@ struct Frontend {
     for(int r=0;r<9;++r)loadArt("arclands/Icons/resources.png",("res_"+std::to_string(r)).c_str(),false,r*16,0,16,16);
     loadArt("menu/valley.png", "menu_valley", false);
     loadArt("menu/radiant_realms.png", "menu_title", false);
-    loadArt("menu/start_test_level.png", "menu_start", false);
+    loadArt("menu/map_button.png", "menu_map", false);
     loadArt("menu/level_editor.png", "menu_editor", false);
+    loadArt("menu/world_map.png", "world_map", false);
+    loadArt("menu/map_ui.png", "map_title", false, 0, 0, 328, 68);
+    loadArt("menu/map_ui.png", "map_back", false, 0, 68, 106, 40);
+    loadArt("menu/map_ui.png", "map_label", false, 106, 68, 168, 36);
+    loadArt("menu/map_ui.png", "map_play", false, 0, 108, 48, 48);
+    loadArt("menu/map_ui.png", "map_lock", false, 48, 108, 40, 40);
+    loadArt("menu/map_ui.png", "map_focus", false, 88, 108, 40, 40);
+    loadArt("menu/map_ui.png", "map_caption", false, 128, 108, 180, 48);
     createPixelCanvas();
 #endif
     if(!game.load(savePath))game.restart();
     if (std::getenv("RR_SCREENSHOT")) {
       const char* level = std::getenv("RR_SCREENSHOT_LEVEL");
-      if (level && *level == '1') menu.choice = MainMenu::Choice::Start;
+      if (level && *level == '1') menu.choice = MainMenu::Choice::TestLevel;
       if (level && *level == '2') menu.choice = MainMenu::Choice::Editor;
+      if (level && *level == '3') menu.choice = MainMenu::Choice::Map;
     }
     // Offline captures can start at a given whole magnification step.
     if(const char*shotZoom=std::getenv("RR_SCREENSHOT_ZOOM");shotZoom&&*shotZoom)zoom=std::clamp(std::atof(shotZoom),1.0,6.0);
@@ -1728,9 +1737,11 @@ struct Frontend {
   }
 
   void menuInput(const RRUiEvent& event) {
+    const auto previous = menu.choice;
     if (event.type == MotionNotify) {
       mouseX = event.xmotion.x;
       mouseY = event.xmotion.y;
+      if (menu.choice == MainMenu::Choice::Map) menu.map.hovered = WorldMap::hit(uiMouseX(), uiMouseY());
     } else if (event.type == ButtonPress || event.type == ButtonRelease) {
       mouseX = event.xbutton.x;
       mouseY = event.xbutton.y;
@@ -1738,10 +1749,53 @@ struct Frontend {
     } else if (event.type == KeyPress) {
       menu.keyDown(event.xkey.keycode);
     }
-    if (!menu.active()) {
-      launchChoice();
-      uiAudio().playClick();
+    if (previous != menu.choice) uiAudio().playClick();
+    if (!menu.active()) launchChoice();
+  }
+
+  void drawWorldMap() {
+    clearPixelCanvas(0xff2d416e);
+    drawArt("world_map", 0, 0, canvasW, canvasH);
+    drawArt("map_title", 316, 6, 328, 68);
+    const auto& map = menu.map;
+    const auto& back = WorldMap::BackButton;
+    const int lift = map.hovered == WorldMap::Back ? (map.pressed == WorldMap::Back ? -1 : 2) : 0;
+    drawArt("map_back", back.x, back.y - lift, back.w, back.h);
+
+    // Keep the sea and the playable seal alive without ticking the simulation.
+    const double time = SDL_GetTicks() * .001;
+    static constexpr SDL_Point glints[] = {{68, 274}, {226, 476}, {407, 155}, {55, 455},
+                                          {600, 505}, {354, 134}, {907, 243}, {525, 468}};
+    for (int i = 0; i < static_cast<int>(std::size(glints)); ++i) {
+      const auto [x, y] = glints[i];
+      const int light = static_cast<int>(255 * std::max(0., std::sin(time * 2.7 + i * 2.4)));
+      cBlend(x - 4, y, 9, 1, 0xffbefbfb, light);
+      cBlend(x, y - 2, 1, 5, 0xfffffffa, light);
     }
+
+    for (int i = 0; i < static_cast<int>(WorldMap::Levels.size()); ++i) {
+      const auto box = WorldMap::marker(i);
+      const bool focus = map.focus() == i;
+      const bool down = focus && map.pressed == i;
+      if (i == WorldMap::TestLevel) {
+        const int bob = static_cast<int>(std::round(2 * std::sin(time * 3)));
+        const int rise = down ? -1 : (map.hovered == i ? 4 : 1) + bob;
+        drawArt("map_play", box.x, box.y - rise, box.w, box.h);
+        const auto& label = WorldMap::TestLabel;
+        drawArt("map_label", label.x, label.y + (down ? 2 : 0), label.w, label.h);
+      } else {
+        const int rise = down ? -1 : focus ? 3 : 0;
+        drawArt(focus ? "map_focus" : "map_lock", box.x, box.y - rise, box.w, box.h);
+        if (focus) {
+          const auto& level = WorldMap::Levels[i];
+          const int y = level.y + 22;
+          drawArt("map_caption", level.x - 90, y, 180, 48);
+          cText(level.x - measureText(level.name), y + 25, level.name, 0xfffbf2d0, true, 2);
+          cText(level.x - measureText("Coming soon") / 2, y + 37, "Coming soon", 0xfff5db93, true);
+        }
+      }
+    }
+    presentPixelCanvas();
   }
 
   void drawMainMenu() {
@@ -1761,13 +1815,13 @@ struct Frontend {
 
     if (!drawArt("menu_title", 45, 60, 406, 246))
       cText(91, 209, "Radiant Realms", 0xffffdf86, true, 4);
-    const auto& start = MainMenu::Start;
+    const auto& map = MainMenu::Map;
     const auto& editor = MainMenu::Editor;
     const auto hover = MainMenu::hit(uiMouseX(), uiMouseY());
-    const int lift = hover == MainMenu::Choice::Start ? (menu.pressed == hover ? -2 : 2) : 0;
-    if (!drawArt("menu_start", start.x, start.y - lift, start.w, start.h)) {
-      cFill(start.x, start.y - lift, start.w, start.h, 0xffffcd48);
-      cText(start.x + 54, start.y + 34 - lift, "Start Test Level", 0xff431e18, false, 2);
+    const int lift = hover == MainMenu::Choice::Map ? (menu.pressed == hover ? -2 : 2) : 0;
+    if (!drawArt("menu_map", map.x, map.y - lift, map.w, map.h)) {
+      cFill(map.x, map.y - lift, map.w, map.h, 0xffffcd48);
+      cText(map.x + 90, map.y + 31 - lift, "World Map", 0xff431e18, false, 2);
     }
     const int liftEditor = hover == MainMenu::Choice::Editor ? (menu.pressed == hover ? -2 : 2) : 0;
     if (!drawArt("menu_editor", editor.x, editor.y - liftEditor, editor.w, editor.h)) {
@@ -1904,7 +1958,8 @@ int runFrontend() {
     const auto now=std::chrono::steady_clock::now();const double dt=std::chrono::duration<double>(now-previous).count();previous=now;
     if (ui.menu.active()) {
       lastSave = now;
-      ui.drawMainMenu();
+      if (ui.menu.choice == MainMenu::Choice::Map) ui.drawWorldMap();
+      else ui.drawMainMenu();
     } else {
       // Smooth, inertial camera: ease the camera velocity toward the input
       // direction so panning glides into motion and settles instead of snapping.
