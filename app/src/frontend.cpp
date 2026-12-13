@@ -1,5 +1,6 @@
 #include "radiant/engine.hpp"
 #include "radiant/frontend.hpp"
+#include "radiant/ekko_palette.hpp"
 #include "radiant/hill_tiles.hpp"
 #include "radiant/user_paths.hpp"
 #include "frontier_layout.hpp"
@@ -235,6 +236,8 @@ struct Frontend {
       if(keyedGrass&&std::abs(static_cast<int>(r)-110)<3&&std::abs(static_cast<int>(g)-173)<3&&std::abs(static_cast<int>(b)-87)<3)a=0;
       if(dim){r=static_cast<Uint8>(r*.48+34);g=static_cast<Uint8>(g*.48+34);b=static_cast<Uint8>(b*.48+38);}
       else if(hearth&&b>r+37&&g>r+13&&r<112){const Uint8 oldR=r,oldB=b;r=std::min(255,static_cast<int>(oldR*.54+oldB*.54+49));g=std::min(255,static_cast<int>(g*.65+11));b=std::min(255,static_cast<int>(oldB*.32+16));}
+      // Every loaded graphic is brought onto the Ekko-64 palette (CIELAB nearest match).
+      {const std::uint32_t snapped=ekko::nearest(r,g,b);r=static_cast<Uint8>(snapped>>16);g=static_cast<Uint8>(snapped>>8);b=static_cast<Uint8>(snapped);}
       art.pixels[static_cast<size_t>(y)*cropW+x]=(static_cast<std::uint32_t>(a)<<24)|(static_cast<std::uint32_t>(r)<<16)|(static_cast<std::uint32_t>(g)<<8)|b;
     }
     SDL_UnlockSurface(rgba);SDL_DestroySurface(rgba);
