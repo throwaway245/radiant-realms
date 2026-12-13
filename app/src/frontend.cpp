@@ -621,7 +621,7 @@ struct Frontend {
   void panFromMinimap(int x,int y){const int mapW=196,mapH=104,px=uiW-mapW-24,py=HeaderH+118;const double wx=(x-px)*game.width()*TileSize/mapW,wy=(y-py)*game.height()*TileSize/mapH;const double z=viewZoom();camX=wx-ViewW/(2*z);camY=wy-ViewH/(2*z);clampCamera();}
   const Building* selectedBuilding()const{for(const auto&b:game.buildings())if(b.id==game.selectedBuildingId())return &b;return nullptr;}
   void drawBuildingRange(){const auto*b=selectedBuilding();if(!b||!visible(*b))return;double range=b->kind==BuildingKind::Watchtower?275:b->kind==BuildingKind::Stronghold?255:b->kind==BuildingKind::EnemyTower?250:0;if(range<=0)return;
-    if(game.tileAt(b->x, b->y).elevated())range+=48;const double z=viewZoom();const int r=static_cast<int>(range*z);
+    range+=game.tileAt(b->x, b->y).height()*48;const double z=viewZoom();const int r=static_cast<int>(range*z);
     cDashedEllipse(worldX(b->x),surfaceY(b->x,b->y),r,r,argb("#d9c86b"),std::max(1,static_cast<int>(std::round(2*z))));}
   void drawBuildingSelection(){const auto*b=selectedBuilding();if(!b||!visible(*b))return;const double z=viewZoom();const int cx=worldX(b->x),cy=surfaceY(b->x,b->y),hx=static_cast<int>(b->width*TileSize*z/2),hy=static_cast<int>(b->height*TileSize*z/2);const char*shade=b->faction==Faction::Player?"#f8e5a9":"#d86b6a";for(int dx:{-1,1})for(int dy:{-1,1}){const int x=cx+dx*hx,y=cy+dy*hy;line(x+(dx>0?-15:0),y,x+(dx>0?1:16),y,shade);line(x,y+(dy>0?-11:0),x,y+(dy>0?1:12),shade);}if(b->rallySet&&game.canSetRallyPoint(b->id)){const int startX=worldX(b->x),startY=surfaceY(b->x,b->y,b->height*TileSize*.5+8),targetX=worldX(b->rallyX),targetY=surfaceY(b->rallyX,b->rallyY);cLine(startX,startY,targetX,targetY,argb("#d9b976"),std::max(1,static_cast<int>(z)));const int radius=std::max(5,static_cast<int>(11*z));cEllipse(targetX,targetY,radius,radius/2+2,argb("#f0d48a"),false,std::max(1,static_cast<int>(z)));cEllipse(targetX,targetY,std::max(2,radius/3),std::max(2,radius/6),argb("#f0d48a"),true);}}
   void drawGroundEffects(){const double z=viewZoom();for(const auto&e:game.groundEffects())if(visible(e.x,e.y)){const double progress=1.0-e.life/std::max(.001,e.maxLife),scale=e.kind==GroundEffectKind::SolarFlare?.72+.28*progress:.4+.7*progress;
@@ -731,12 +731,19 @@ struct Frontend {
       }
       const int rim = hills::rim(game, tx, ty);
       if (rim) drawArt("hill_rim_" + std::to_string(rim), sx, sy, sw, sh);
+      // The south face reaches down to the top of the tile below, which may
+      // itself be an upper terrace (2->1) rather than the plain.
+      const int faceBottom = (rim & hills::South) && ty + 1 < game.height()
+                                 ? worldY(hills::span(game, tx, ty + 1).top)
+                                 : baseY;
       if (rim & hills::South) {
         const int ends = hills::faceEnds(game, tx, ty);
-        rectPx(sx, ey, sw, baseY - ey, terrainShade(terrainAt(tx, ty + 1)));
-        drawArt("hill_face_" + std::to_string(ends), sx, ey, sw, baseY - ey);
+        if (faceBottom > ey) {
+          rectPx(sx, ey, sw, faceBottom - ey, terrainShade(terrainAt(tx, ty + 1)));
+          drawArt("hill_face_" + std::to_string(ends), sx, ey, sw, faceBottom - ey);
+        }
       }
-      if (!t.visible) cBlend(sx, sy, sw, (rim & hills::South) ? baseY - sy : sh, argb("#131a2b"), water ? 110 : 118);
+      if (!t.visible) cBlend(sx, sy, sw, (rim & hills::South) ? faceBottom - sy : sh, argb("#131a2b"), water ? 110 : 118);
     }
 
     if (editing() && editor->grid) {
@@ -1561,7 +1568,7 @@ struct Frontend {
       text(594, 506, hint, "#e1e6eb");
     }
     std::string help = ed.tab == 0 ? "Drag to paint    Right: grass" : "Tab: group    1-7: tool";
-    if (ed.tab == 1) help = brush == Brush{Tool::Slope} ? "Paint openings along raised edges" : "Raise closes slopes   Right: lower";
+    if (ed.tab == 1) help = brush == Brush{Tool::Slope} ? "Paint ramps between terraces" : "Raise stacks terraces   Right: lower one";
     const bool error = world && !target.valid() && !ed.document.painting();
     text(594, 523, !ed.message.empty() ? ed.message : error ? target.error : help,
          !ed.message.empty() ? "#ffda85" : error ? "#ffafa4" : "#b5cbe7");

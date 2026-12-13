@@ -13,7 +13,29 @@ namespace radiant {
 
 constexpr int TileSize = 32;
 enum class Terrain { Grass, Meadow, Dirt, Cobble, Water, Cliff, Sand, Corrupted, Void };
-enum class Elevation { Ground, Raised, Slope };
+enum class Elevation { Ground = 0, Raised = 1, Slope = 2, Raised2 = 3, Slope2 = 4, Raised3 = 5, Slope3 = 6 };
+constexpr int MaxHillHeight = 3;
+inline int elevationHeight(Elevation e) {
+  switch (e) {
+    case Elevation::Ground: return 0;
+    case Elevation::Raised:
+    case Elevation::Slope: return 1;
+    case Elevation::Raised2:
+    case Elevation::Slope2: return 2;
+    case Elevation::Raised3:
+    case Elevation::Slope3: return 3;
+  }
+  return 0;
+}
+inline bool elevationIsSlope(Elevation e) {
+  return e == Elevation::Slope || e == Elevation::Slope2 || e == Elevation::Slope3;
+}
+inline Elevation makeElevation(int height, bool slope) {
+  if (height <= 0) return Elevation::Ground;
+  if (height == 1) return slope ? Elevation::Slope : Elevation::Raised;
+  if (height == 2) return slope ? Elevation::Slope2 : Elevation::Raised2;
+  return slope ? Elevation::Slope3 : Elevation::Raised3;
+}
 enum class Weather { Clear, Rain, Snow };
 enum class NodeKind { Tree, Stone, Berry, Gold };
 enum class DecorationKind { Sapling, Mushroom, Rock, Crate, Jar, Wagon };
@@ -28,16 +50,25 @@ enum class UnitOrder { Idle, Move, Gather, Build, Attack };
 enum class Technology { Archery, WatchtowerBlueprint, BlacksmithBlueprint, KnightTraining, SanctumBlueprint, TemperedBlades, PlateArmor, ForesterAxes, PrismaticRites };
 enum class Relic { VanguardBanner, SunfeatherQuiver, GoldenHarvest, Hearthstone, LionheartCrest, ArclandsConduit, RadiantPrism };
 
-// A slope belongs to the upper footprint, but opens its exposed edges to the plain.
+// A slope belongs to the upper footprint at its own height, but opens its
+// exposed edges to the level directly below (height - 1).
 struct Cell {
   Terrain terrain{Terrain::Grass};
   Elevation elevation{Elevation::Ground};
+  int height() const { return elevationHeight(elevation); }
   bool elevated() const { return elevation != Elevation::Ground; }
-  bool slope() const { return elevation == Elevation::Slope; }
+  bool slope() const { return elevationIsSlope(elevation); }
   bool dry() const { return terrain != Terrain::Void && terrain != Terrain::Cliff && terrain != Terrain::Water; }
   bool passable(bool winter) const { return dry() || (winter && terrain == Terrain::Water); }
   bool cliffTo(const Cell& other) const {
-    return elevated() != other.elevated() && !slope() && !other.slope();
+    const int h1 = height(), h2 = other.height();
+    if (h1 == h2) return false;
+    const int high = h1 > h2 ? h1 : h2;
+    const int low = h1 > h2 ? h2 : h1;
+    if (high - low > 1) return true;
+    // A difference of exactly one level needs a ramp on the high side.
+    const bool highIsSlope = (h1 > h2) ? slope() : other.slope();
+    return !highIsSlope;
   }
 };
 struct Tile : Cell { bool seen{false}; bool visible{false}; };
