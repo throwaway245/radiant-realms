@@ -551,13 +551,13 @@ struct Frontend {
   }
   double hudTopPixels()const{return viewportOffsetY()+(uiOffY+static_cast<int>(std::lround(54*u)))*blitScale();}
   double hudBottomPixels()const{return viewportOffsetY()+(uiOffY+static_cast<int>(std::lround((uiH-54)*u)))*blitScale();}
-  bool inWorldScreen(double x,double y)const{return x>=viewportOffsetX()&&x<viewportOffsetX()+canvasW*blitScale()&&y>hudTopPixels()&&y<hudBottomPixels();}
+  bool inWorldScreen(double x,double y)const{return x>=viewportOffsetX()&&x<viewportOffsetX()+canvasW*blitScale()&&y>hudTopPixels()&&y<hudBottomPixels()&&!overCompactInspector(canvasX(static_cast<int>(x)),canvasY(static_cast<int>(y)));}
   bool mouseInsideWorld()const{const double z=viewZoom(),bs=blitScale();const double x=(mouseWX-camX)*z*bs+viewportOffsetX(),y=(mousePlaneY-camY)*z*bs+viewportOffsetY();return x>=viewportOffsetX()&&x<viewportOffsetX()+canvasW*bs&&y>hudTopPixels()&&y<hudBottomPixels();}
   bool worldClick(int x,int y,unsigned state){
     worldAt(static_cast<int>(std::lround(x*blitScale()+viewportOffsetX())),static_cast<int>(std::lround(y*blitScale()+viewportOffsetY())));
     const double screenY=y*blitScale()+viewportOffsetY();
     if(screenY<=hudTopPixels()||screenY>=hudBottomPixels())return false;
-    rallyMode=false;
+    if(rallyMode){if(game.setRallyPoint(game.selectedBuildingId(),mouseWX,mouseWY))rallyMode=false;return true;}
     if(flareMode){game.solarFlare(mouseWX,mouseWY);flareMode=false;return true;}
     if(placing){if(game.place(placement,mouseWX,mouseWY)&&(!(state&ShiftMask)||!game.canAfford(placement)))placing=false;return true;}
     const Unit*hit=nullptr;double nearest=24;
@@ -629,6 +629,13 @@ struct Frontend {
   bool onMinimap(int x,int y)const{const int mapW=196,mapH=104,px=uiW-mapW-24,py=HeaderH+118;return x>=px-2&&x<px+mapW+2&&y>=py-2&&y<py+mapH+2;}
   void panFromMinimap(int x,int y){const int mapW=196,mapH=104,px=uiW-mapW-24,py=HeaderH+118;const double wx=(x-px)*game.width()*TileSize/mapW,wy=(y-py)*game.height()*TileSize/mapH;const double z=viewZoom();camX=wx-ViewW/(2*z);camY=wy-ViewH/(2*z);clampCamera();}
   const Building* selectedBuilding()const{for(const auto&b:game.buildings())if(b.id==game.selectedBuildingId())return &b;return nullptr;}
+  int compactInspectorHeight()const{return game.canSetRallyPoint(game.selectedBuildingId())?124:74;}
+  bool overCompactInspector(int x,int y)const{
+    if(game.selectedBuildingId()<0&&game.selectedCount()==0&&!game.selectedNode())return false;
+    const int cx=static_cast<int>(std::lround((x-uiOffX)/std::max(.001,u)));
+    const int cy=static_cast<int>(std::lround((y-uiOffY)/std::max(.001,u)));
+    return cx>=8&&cx<310&&cy>=62&&cy<62+compactInspectorHeight();
+  }
   void drawBuildingRange(){const auto*b=selectedBuilding();if(!b||!visible(*b))return;double range=b->kind==BuildingKind::Watchtower?275:b->kind==BuildingKind::Stronghold?255:b->kind==BuildingKind::EnemyTower?250:0;if(range<=0)return;
     if(game.tileAt(b->x, b->y).elevated())range+=48;const double z=viewZoom();const int r=static_cast<int>(range*z);
     cDashedEllipse(worldX(b->x),surfaceY(b->x,b->y),r,r,argb("#d9c86b"),std::max(1,static_cast<int>(std::round(2*z))));}
@@ -1285,7 +1292,7 @@ struct Frontend {
     uiMode=true;drawHudPanels();uiMode=false;
   }
   void drawHudPanels(){
-    drawArcLandsHud();drawModeHint();drawPauseWinOverlays();
+    drawArcLandsHud();drawModeHint();drawHudTooltip();drawPauseWinOverlays();
     if(techMenu)drawTechMenu();if(helpMenu)drawHelp();if(game.relicChoicePending())drawRelicMenu();
   }
   void arcFrame(int x,int y,int w,int h){
@@ -1296,7 +1303,8 @@ struct Frontend {
   }
   bool hudArt(const std::string&key,int x,int y,int w,int h){return drawArt(key,tx(x),ty(y),tw(w),tw(h));}
   void arcTab(int x,int y,int w,int h,bool active,int index){
-    rect(x,y,w,h,active?"#aab8ca":"#344970",active?"#172544":"#152544");
+    const bool hot=hudHover(x,y,w,h);
+    rect(x,y,w,h,active?"#aab8ca":hot?"#6f87a8":"#344970",active||hot?"#ffce60":"#152544");
     rect(x+2,y+2,w-4,h-4,active?"#eee7cc":"#26395f");
     const int cx=x+w/2,cy=y+h/2;
     if(index==0){circle(cx,cy,5,"#627b9a","#162440");circle(cx,cy,2,"#aab5c2",nullptr);}
@@ -1339,7 +1347,7 @@ struct Frontend {
     for(int i=0;i<3;++i)arcTab(dockX+8+i*34,y+8,28,30,dockTab==i,i+1);
     line(dockX+113,y+7,dockX+113,y+41,"#a9b5c3");
     const int count=6,slotW=std::max(38,(dockW-126)/count);
-    for(int i=0;i<count;++i){const int bx=dockX+119+i*slotW;rect(bx,y+8,slotW-4,30,"#21365d","#172440");
+    for(int i=0;i<count;++i){const int bx=dockX+119+i*slotW;const bool hot=hudHover(bx,y+8,slotW-4,30);rect(bx,y+8,slotW-4,30,hot?"#435c86":"#21365d",hot?"#eac97c":"#172440");
       if(dockTab==0){
         if(i==0)hudArt("cottage",bx+5,y+9,24,24);
         else if(i==1)iconWood(bx+17,y+22,1);
@@ -1351,22 +1359,94 @@ struct Frontend {
       }else if(dockTab==1){iconPeople(bx+slotW/2-2,y+21,1);pixelText(bx+slotW/2-7,y+35,std::string(1,"VRKEMP"[i]),"#f0e7ce");}
       else{iconSun(bx+slotW/2-2,y+21,1);pixelText(bx+slotW/2-7,y+35,std::to_string(i+1),"#f0e7ce");}
     }
-    // Small fast controls live at the far edge and remain visible without covering the map.
+    drawCompactInspector();
+  }
+  char unitHotkey(UnitKind kind)const{
+    switch(kind){case UnitKind::Villager:return 'V';case UnitKind::Spearman:return 'R';case UnitKind::Swordsman:return 'K';case UnitKind::Archer:return 'E';case UnitKind::Sunweaver:return 'M';case UnitKind::PrismPaladin:return 'P';default:return '?';}
+  }
+  void drawCompactInspector(){
+    const Building*b=selectedBuilding();const Unit*unit=nullptr;const Node*node=game.selectedNode();
+    int count=0;double hp=0,maxHp=0;
+    for(const auto&u:game.units())if(u.selected){if(!unit)unit=&u;++count;hp+=u.hp;maxHp+=u.maxHp;}
+    if(!b&&!unit&&!node)return;
+    const int x=8,y=62,w=302,h=compactInspectorHeight();
+    arcFrame(x,y,w,h);
+    std::string title,detail;
+    if(b){title=name(b->kind);hp=b->hp;maxHp=b->maxHp;detail=b->faction==Faction::Enemy?"Dread Horde":b->buildProgress<1?"Under construction":b->kind==BuildingKind::Keep?"Town center / Tier "+std::string(b->tier>=2?"II":"I"):"Settlement building";}
+    else if(unit){title=count>1?"Royal company":name(unit->kind);detail=count>1?std::to_string(count)+" units selected":unit->kind==UnitKind::Villager?"Worker / "+workerRoleName(unit->role):"Royal army";}
+    else{title=node->kind==NodeKind::Tree?(node->oak?"Oak Tree":"Fir Tree"):node->kind==NodeKind::Stone?"Stone Outcrop":node->kind==NodeKind::Gold?"Gold Vein":"Berry Bush";detail="Resource deposit";hp=node->amount;maxHp=std::max(1,node->amount);}
+    pixelText(x+10,y+18,title,"#ffda85");
+    text(x+10,y+34,detail,"#b5cbe7");
+    const double ratio=b&&b->buildProgress<1?b->buildProgress:std::clamp(hp/std::max(1.0,maxHp),0.0,1.0);
+    rect(x+10,y+42,w-20,6,"#101a32","#627796");
+    rect(x+11,y+43,static_cast<int>((w-22)*ratio),4,b&&b->faction==Faction::Enemy?"#e78a84":b&&b->buildProgress<1?"#ffce60":"#92c969");
+    if(b&&b->buildProgress<1)text(x+10,y+62,std::to_string(static_cast<int>(ratio*100))+"%  /  "+std::to_string(static_cast<int>(std::ceil(hp)))+" HP","#e2e6eb");
+    else if(node)text(x+10,y+62,std::to_string(static_cast<int>(hp))+" remaining","#e2e6eb");
+    else text(x+10,y+62,std::to_string(static_cast<int>(std::ceil(hp)))+" / "+std::to_string(static_cast<int>(maxHp))+" HP","#e2e6eb");
+    if(b&&game.canSetRallyPoint(b->id)){
+      text(x+10,y+80,"QUEUE "+std::to_string(b->queue.size())+" / 5","#b5cbe7");
+      for(size_t i=0;i<5;++i){
+        const int sx=x+10+static_cast<int>(i)*44,sy=y+86;const bool queued=i<b->queue.size(),hot=hudHover(sx,sy,40,22);
+        rect(sx,sy,40,22,hot&&queued?"#704b51":queued?"#344970":"#172544",hot&&queued?"#ffafa4":queued?"#a9b5c3":"#344970");
+        if(queued){const auto&q=b->queue[i];const bool waiting=i==0&&q.remaining<=0;pixelText(sx+15,sy+13,waiting?"!":std::string(1,unitHotkey(q.kind)),waiting?"#ffce60":"#eee7cc");if(i==0){const double progress=std::clamp(1.0-q.remaining/trainingTime(q.kind),0.0,1.0);rect(sx+2,sy+18,static_cast<int>(36*progress),2,waiting?"#ffce60":"#92c969");}}
+        else text(sx+17,sy+14,"-","#627796");
+      }
+      const bool hot=hudHover(x+236,y+86,56,22);rect(x+236,y+86,56,22,rallyMode?"#eee7cc":hot?"#435c86":"#344970",rallyMode||hot?"#ffce60":"#172544");text(x+245,y+100,"RALLY",rallyMode?"#172544":"#e2e6eb");
+      text(x+10,y+120,b->queue.empty()?"Queue units / Shift+R: rally":"Click a slot to cancel / full refund","#b5cbe7");
+    }
+  }
+  void drawHudTooltip(){
+    std::string tip;
+    const char*tabs[]={"Build [1-0]","Army [V/R/K/E/M/P]","Research [T]"};
+    for(int i=0;i<3;++i)if(hudHover(16+i*34,14,28,30)||hudHover(332+i*34,uiH-46,28,30))tip=tabs[i];
+    if(hudHover(324,14,28,30))tip="Assign food worker [F4] / Shift removes";
+    if(hudHover(358,14,28,30))tip="Select army [F]";
+    if(hudHover(392,14,28,30))tip="Hold position [B]";
+    if(hudHover(552,14,36,30))tip=game.paused()?"Resume [Space]":"Pause [Space]";
+    if(hudHover(16,uiH-46,28,30))tip="Return to Keep [H]";
+    if(hudHover(50,uiH-46,28,30))tip="Royal Codex [T]";
+    if(hudHover(84,uiH-46,28,30))tip="Call next raid [Y]";
+    const int dockX=324,dockW=std::min(uiW-dockX-8,518),slotW=std::max(38,(dockW-126)/6);
+    for(int i=0;i<6;++i)if(hudHover(dockX+119+i*slotW,uiH-46,slotW-4,30)){
+      if(dockTab==0)tip=name(BuildKeys[i])+std::string(" [")+std::to_string(i+1)+"]"+(game.isBuildingUnlocked(BuildKeys[i])?"":" - unlock in Codex");
+      else if(dockTab==1)tip=name(TrainKeys[i])+" / "+unitCostText(TrainKeys[i])+" / "+std::to_string(static_cast<int>(trainingTime(TrainKeys[i])))+"s";
+      else tip=std::string(TechNames[i])+(game.researched(TechList[i])?" - researched":" - click to research");
+    }
+    if(const auto*b=selectedBuilding();b&&game.canSetRallyPoint(b->id)){
+      if(hudHover(244,148,56,22))tip="Set rally point [Shift+R] / right-click ground";
+      for(size_t i=0;i<b->queue.size();++i)if(hudHover(18+static_cast<int>(i)*44,148,40,22))tip=name(b->queue[i].kind)+(i==0&&b->queue[i].remaining<=0?" - waiting for space":" - click to cancel / full refund");
+    }
+    if(tip.empty())return;
+    const int w=std::min(uiW-16,textWidth(tip)+20),x=(uiW-w)/2,y=uiH-78;
+    rect(x,y,w,22,"#172544","#a9b5c3");centeredText(uiW/2,y+15,tip,"#ffda85");
   }
   bool compactHudClick(int x,int y,unsigned state){
     const int cx=static_cast<int>(std::lround((x-uiOffX)/std::max(.001,u)));
     const int cy=static_cast<int>(std::lround((y-uiOffY)/std::max(.001,u)));
     if(cy>=6&&cy<54){
       if(cx>=16&&cx<110){dockTab=std::clamp((cx-16)/34,0,2);uiAudio().playClick();return true;}
-      if(cx>=324&&cx<426){dockTab=std::clamp((cx-324)/34,0,2);uiAudio().playClick();return true;}
+      if(cx>=324&&cx<352){game.assignWorkerRole(WorkerRole::Food,state&ShiftMask?-1:1);return true;}
+      if(cx>=358&&cx<386){game.selectArmy();return true;}
+      if(cx>=392&&cx<420){game.setArmyStance(ArmyStance::Hold);return true;}
       if(cx>=552&&cx<590){game.togglePause();return true;}
       if(cx>=0&&cx<608)return true;
       return false;
+    }
+    if(overCompactInspector(x,y)){
+      if(const auto*b=selectedBuilding();b&&game.canSetRallyPoint(b->id)){
+        if(cy>=148&&cy<170){
+          if(cx>=244&&cx<300){rallyMode=true;placing=flareMode=attackMode=moveMode=false;uiAudio().playClick();return true;}
+          const int i=(cx-18)/44;
+          if(i>=0&&i<5&&cx<18+i*44+40&&static_cast<size_t>(i)<b->queue.size())game.cancelTraining(b->id,static_cast<size_t>(i));
+        }
+      }
+      return true;
     }
     const int bottom=uiH-54;
     if(cy>=bottom&&cy<uiH){
       if(cx>=16&&cx<44){centerOnKeep();return true;}
       if(cx>=50&&cx<78){techMenu=true;return true;}
+      if(cx>=84&&cx<112){if(!game.paused()&&!game.won()&&!game.defeated())game.callWaveEarly();return true;}
 
       const int dockX=324,dockW=std::min(uiW-dockX-8,518);
       if(cx>=dockX&&cx<dockX+113){if(cx>=dockX+8&&cx<dockX+110)dockTab=std::clamp((cx-dockX-8)/34,0,2);return true;}
@@ -1872,6 +1952,7 @@ struct Frontend {
       return;
     }
     if(k==RRKey_Escape){placing=flareMode=attackMode=moveMode=rallyMode=false;game.clearSelection();}
+    else if(k==SDLK_DELETE||k==SDLK_BACKSPACE){if(const auto*b=selectedBuilding();b&&!b->queue.empty())game.cancelTraining(b->id,b->queue.size()-1);}
     else if(k==RRKey_space)game.togglePause();else if(k==RRKey_plus||k==RRKey_equal||k==RRKey_minus)game.toggleSpeed();else if(k==RRKey_y||k==RRKey_Y)game.callWaveEarly();else if(k==RRKey_h||k==RRKey_H)centerOnKeep();else if(k==RRKey_t||k==RRKey_T){techMenu=true;rallyMode=moveMode=attackMode=false;}else if(k==RRKey_j||k==RRKey_J||k==RRKey_question){helpMenu=true;rallyMode=moveMode=attackMode=false;}
     else if(k==RRKey_u||k==RRKey_U)game.upgradeKeep();else if(k==RRKey_f||k==RRKey_F)game.selectArmy();else if(k==RRKey_z||k==RRKey_Z){if(game.selectedCount()==0)game.selectArmy();moveMode=!moveMode;placing=flareMode=attackMode=rallyMode=false;}else if(k==RRKey_x||k==RRKey_X){if(game.selectedCount()==0)game.selectArmy();attackMode=!attackMode;placing=flareMode=moveMode=rallyMode=false;}
     else if(k==RRKey_q||k==RRKey_Q){const bool hasReadyWarden=game.heroCooldown()<=0&&std::any_of(game.units().begin(),game.units().end(),[](const Unit&u){return u.faction==Faction::Player&&u.kind==UnitKind::Warden;});if(hasReadyWarden){flareMode=!flareMode;placing=attackMode=moveMode=rallyMode=false;}}
@@ -1882,7 +1963,7 @@ struct Frontend {
     else if(k==RRKey_bracketleft)game.adjustWorkerRole(selectedRole,-1);else if(k==RRKey_bracketright)game.adjustWorkerRole(selectedRole,1);
   }
   void keyUp(RRKeyEvent&e){const RRKeySym k=rrKeySymbol(&e,0);if(k==RRKey_w||k==RRKey_Up)panUp=false;if(k==RRKey_s||k==RRKey_Down)panDown=false;if(k==RRKey_a||k==RRKey_Left)panLeft=false;if(k==RRKey_d||k==RRKey_Right)panRight=false;}
-  void click(int x,int y,unsigned state){const int bx=uiW-12-196;rallyMode=false;worldAt(static_cast<int>(x*blitScale()),static_cast<int>(y*blitScale()));if(game.relicChoicePending()){if(y>=uiH/2-180&&y<uiH/2+100){const int i=(y-(uiH/2-153))/84;if(i>=0&&i<static_cast<int>(game.relicChoices().size()))game.chooseRelic(game.relicChoices()[i]);}return;}if(techMenu){const int first=uiH/2-157;if(x>=uiW/2-235&&x<=uiW/2+235&&y>=first-12&&y<first+9*36){const int row=(y-first+18)/36;if(row>=0&&row<9)useTech(row);}else if(y<uiH/2-250||y>uiH/2+250||x<uiW/2-255||x>uiW/2+255)techMenu=false;return;}if(helpMenu){if(y<uiH/2-250||y>uiH/2+250||x<uiW/2-255||x>uiW/2+255)helpMenu=false;return;}if(y<HEADER){if(y>=10&&y<34){if(x>=bx&&x<bx+44)game.togglePause();else if(x>=bx+48&&x<bx+78)game.toggleSpeed();else if(x>=bx+82&&x<bx+116&&!game.paused()&&!game.won()&&!game.defeated())game.callWaveEarly();else if(x>=bx+120&&x<bx+154){setAudioMuted(!audioMuted());if(!audioMuted())uiAudio().playClick();}else if(x>=bx+158&&x<bx+184)helpMenu=true;}return;}if(onMinimap(x,y)){panFromMinimap(x,y);minimapDragging=true;return;}
+  void click(int x,int y,unsigned state){const int bx=uiW-12-196;worldAt(static_cast<int>(x*blitScale()),static_cast<int>(y*blitScale()));if(game.relicChoicePending()){if(y>=uiH/2-180&&y<uiH/2+100){const int i=(y-(uiH/2-153))/84;if(i>=0&&i<static_cast<int>(game.relicChoices().size()))game.chooseRelic(game.relicChoices()[i]);}return;}if(techMenu){const int first=uiH/2-157;if(x>=uiW/2-235&&x<=uiW/2+235&&y>=first-12&&y<first+9*36){const int row=(y-first+18)/36;if(row>=0&&row<9)useTech(row);}else if(y<uiH/2-250||y>uiH/2+250||x<uiW/2-255||x>uiW/2+255)techMenu=false;return;}if(helpMenu){if(y<uiH/2-250||y>uiH/2+250||x<uiW/2-255||x>uiW/2+255)helpMenu=false;return;}if(y<HEADER){if(y>=10&&y<34){if(x>=bx&&x<bx+44)game.togglePause();else if(x>=bx+48&&x<bx+78)game.toggleSpeed();else if(x>=bx+82&&x<bx+116&&!game.paused()&&!game.won()&&!game.defeated())game.callWaveEarly();else if(x>=bx+120&&x<bx+154){setAudioMuted(!audioMuted());if(!audioMuted())uiAudio().playClick();}else if(x>=bx+158&&x<bx+184)helpMenu=true;}return;}if(onMinimap(x,y)){panFromMinimap(x,y);minimapDragging=true;return;}
     {const int mapW=196,px=uiW-mapW-24,py=HEADER+118,buttonY=py+104+8;if(y>=buttonY&&y<buttonY+18&&x>=px&&x<px+126){if(x<px+64)centerOnKeep();else if(x<px+96)zoomAt(uiW/2,uiH/2,1/1.15);else zoomAt(uiW/2,uiH/2,1.15);return;}}{const int dockW=std::min(uiW-2*24,980),dockX=(uiW-dockW)/2,dockY=uiH-130,dockH=118;if(y>=dockY&&y<dockY+dockH){if(y<dockY+27){const int i=(x-dockX-10)/84;if(i>=0&&i<3&&(x-dockX-10)%84<78){dockTab=i;uiAudio().playClick();}}else if(y>=dockY+32&&y<dockY+78){if(dockTab==0){const int slotW=(dockW-24-70)/8;if(x>=dockX+dockW-78&&x<dockX+dockW-12)togglePlacement(BuildingKind::LumberCamp);else{const int i=(x-dockX-12)/slotW;if(i>=0&&i<8&&(x-dockX-12)%slotW<slotW-4)togglePlacement(BuildKeys[i]);}}else if(dockTab==1){const int slotW=(dockW-24)/6;const int i=(x-dockX-12)/slotW;if(i>=0&&i<6&&(x-dockX-12)%slotW<slotW-6){placing=flareMode=attackMode=moveMode=rallyMode=false;game.recruit(TrainKeys[i]);}}else{const int slotW=(dockW-24)/9;const int i=(x-dockX-12)/slotW;if(i>=0&&i<9&&(x-dockX-12)%slotW<slotW-4)useTech(i);}}return;}}
     if(y>=uiH-24){return;}if(y<HEADER+16)return;
     if(x<264&&y>=HEADER+16&&y<HEADER+164)return;
@@ -1926,7 +2007,7 @@ int runFrontend() {
       else if(e.type==ButtonPress){
         if(e.xbutton.button==Button4)ui.zoomAt(e.xbutton.x,e.xbutton.y,1.15);
         else if(e.xbutton.button==Button5)ui.zoomAt(e.xbutton.x,e.xbutton.y,1/1.15);
-        else if(e.xbutton.button==Button3){const bool onMap=ui.onMinimap(ui.uiMouseX(),ui.uiMouseY());const bool inWorld=ui.inWorldScreen(e.xbutton.x,e.xbutton.y);if(inWorld&&!onMap&&!ui.techMenu&&!ui.helpMenu&&!ui.game.relicChoicePending()&&!ui.placing&&!ui.flareMode){ui.worldAt(e.xbutton.x,e.xbutton.y);if(ui.rallyMode){if(ui.game.setRallyPoint(ui.game.selectedBuildingId(),ui.mouseWX,ui.mouseWY))ui.rallyMode=false;}else ui.game.command(ui.mouseWX,ui.mouseWY,ui.attackMode,ui.moveMode);ui.attackMode=ui.moveMode=false;}}
+        else if(e.xbutton.button==Button3){const bool onMap=ui.onMinimap(ui.uiMouseX(),ui.uiMouseY());const bool inWorld=ui.inWorldScreen(e.xbutton.x,e.xbutton.y);if(inWorld&&!onMap&&!ui.techMenu&&!ui.helpMenu&&!ui.game.relicChoicePending()&&!ui.placing&&!ui.flareMode){ui.worldAt(e.xbutton.x,e.xbutton.y);if(ui.rallyMode|| (ui.game.selectedCount()==0&&ui.game.canSetRallyPoint(ui.game.selectedBuildingId()))){if(ui.game.setRallyPoint(ui.game.selectedBuildingId(),ui.mouseWX,ui.mouseWY))ui.rallyMode=false;}else ui.game.command(ui.mouseWX,ui.mouseWY,ui.attackMode,ui.moveMode);ui.attackMode=ui.moveMode=false;}}
         else if(e.xbutton.button==Button2||(e.xbutton.button==Button1&&(e.xbutton.state&Mod1Mask))){ui.dragging=true;ui.lastX=e.xbutton.x;ui.lastY=e.xbutton.y;}
         else if(e.xbutton.button==Button1){ui.worldAt(e.xbutton.x,e.xbutton.y);ui.selectDragging=true;ui.selectStartX=e.xbutton.x;ui.selectStartY=e.xbutton.y;ui.selectStartWX=ui.mouseWX;ui.selectStartWY=ui.mousePlaneY;}
       }
@@ -2004,7 +2085,7 @@ int runFrontend() {
               ev.xbutton = {type, Button1, 0, ui.mouseX, ui.mouseY};
               if (ui.editing()) ui.editorInput(ev);
             }
-          } else ui.click(cx, cy, 0);
+          } else if(!ui.compactHudClick(cx, cy, 0)) ui.worldClick(cx, cy, 0);
         }
       }
       if (const char* key = std::getenv("RR_SCREENSHOT_KEY")) {

@@ -87,6 +87,7 @@ class Engine {
   bool place(BuildingKind kind, double x, double y);
   bool recruit(UnitKind kind);
   bool queueTraining(int buildingId, UnitKind kind);
+  bool cancelTraining(int buildingId, size_t index);
   bool research(Technology technology);
   bool upgradeKeep();
   void assignWorkerRole(WorkerRole role, int delta);
@@ -135,7 +136,7 @@ class Engine {
   int wave() const { return wave_; }
   int keepId() const { return keepId_; }
   int selectedBuildingId() const { return selectedBuildingId_; }
-  const Node* selectedNode() const { return selectedNodeIndex_>=0&&selectedNodeIndex_<static_cast<int>(nodes_.size())?&nodes_[static_cast<size_t>(selectedNodeIndex_)]:nullptr; }
+  const Node* selectedNode() const { return selectedNodeIndex_>=0&&selectedNodeIndex_<static_cast<int>(nodes_.size())&&nodes_[static_cast<size_t>(selectedNodeIndex_)].amount>0?&nodes_[static_cast<size_t>(selectedNodeIndex_)]:nullptr; }
   int kills() const { return kills_; }
   int campsRazed() const { return campsRazed_; }
   int trainedSoldiers() const { return trainedSoldiers_; }

@@ -3,6 +3,7 @@
 #include "radiant/level.hpp"
 
 #include <deque>
+#include <set>
 
 namespace radiant {
 
@@ -31,6 +32,7 @@ class LevelEditor {
   int position_{}, saved_{};
   std::optional<Level> stroke_;
   std::optional<std::pair<int, int>> last_;
+  std::set<std::pair<int, int>> visited_;
   bool changed_{}, continuous_{};
   Brush brush_;
   int radius_{};

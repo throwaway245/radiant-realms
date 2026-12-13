@@ -65,6 +65,25 @@ void incrementalElevation() {
   }
 }
 
+void overlappingStrokes() {
+  LevelEditor editor(Level(48));
+  editor.begin(Tool::Raise, 1);
+  assert(editor.paint(20, 24) && editor.paint(26, 24));
+  assert(!editor.paint(23, 24));
+  editor.finish();
+  for (int y = 23; y <= 25; ++y) for (int x = 19; x <= 27; ++x)
+    assert(editor.level().cell(x, y).elevation == 1);
+  editor.begin(Tool::Lower, 1);
+  assert(editor.paint(20, 24) && editor.paint(26, 24));
+  editor.interrupt();
+  assert(!editor.paint(23, 24));
+  editor.finish();
+  for (int y = 23; y <= 25; ++y) for (int x = 19; x <= 27; ++x)
+    assert(editor.level().cell(x, y).elevation == 0);
+  assert(editor.undo() && editor.level().cell(23, 24).elevation == 1);
+  assert(editor.redo() && editor.level().cell(23, 24).elevation == 0);
+}
+
 void hillsAndFootprints() {
   LevelEditor editor(Level(48));
   editor.begin(Tool::Raise, 1);
@@ -263,6 +282,7 @@ int main() {
   assert(std::filesystem::create_directory(folder));
   circleAndBrushes();
   incrementalElevation();
+  overlappingStrokes();
   hillsAndFootprints();
   persistenceAndPlay(folder);
   controls(folder);
