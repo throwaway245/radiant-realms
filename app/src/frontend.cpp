@@ -176,7 +176,34 @@ struct Frontend {
         artImages[std::string(surface.first)+std::to_string(i)]=std::move(copy);
       }
     }
-    loadArt("arclands/Tiles/basic_nature.png","ground_detail",false,64,48,16,16,false,true);loadArt("fir_tree.png","fir_tree",false);loadArt("fir_tree.png","fir_tree_dim",true);loadArt("oak_tree.png","oak_tree",false);loadArt("oak_tree.png","oak_tree_dim",true);loadArt("stone_big.png","stone_big",false);loadArt("stone_big.png","stone_big_dim",true);loadArt("stone_small.png","stone_small",false);loadArt("stone_small.png","stone_small_dim",true);loadArt("hovel.png","cottage",false,0,0,0,0,true);loadArt("wagon.png","wagon",false);loadArt("crate.png","crate",false);loadArt("jar.png","jar",false);loadArt("mushroom.png","mushroom",false);loadArt("arclands/Characters/warden_portrait.png","warden_portrait",false);for(int frame=0;frame<11;++frame){loadArt("citizen_idle.png",("worker_idle_"+std::to_string(frame)).c_str(),false,frame*19,0,19,27);loadArt("citizen_idle_2.png",("worker_alt_idle_"+std::to_string(frame)).c_str(),false,frame*19,0,19,27);}for(int frame=0;frame<8;++frame){loadArt("citizen_walk.png",("worker_walk_"+std::to_string(frame)).c_str(),false,frame*32,0,32,30);loadArt("citizen_walk_2.png",("worker_alt_walk_"+std::to_string(frame)).c_str(),false,frame*32,0,32,30);loadArt("arclands/Characters/citizen_mine.png",("worker_work_"+std::to_string(frame)).c_str(),false,frame*51,0,51,28);loadArt("arclands/Characters/citizen_mine_2.png",("worker_alt_work_"+std::to_string(frame)).c_str(),false,frame*51,0,51,28);loadArt("spearknight_walk.png",("knight_walk_"+std::to_string(frame)).c_str(),false,frame*48,0,48,33);}for(int frame=0;frame<12;++frame)loadArt("spearknight_idle.png",("knight_idle_"+std::to_string(frame)).c_str(),false,frame*46,0,46,32);
+    loadArt("arclands/Tiles/basic_nature.png","ground_detail",false,64,48,16,16,false,true);
+    loadArt("arclands/Resources/fir_tree.png","fir_tree",false);
+    loadArt("arclands/Resources/fir_tree.png","fir_tree_dim",true);
+    loadArt("arclands/Resources/oak_tree.png","oak_tree",false);
+    loadArt("arclands/Resources/oak_tree.png","oak_tree_dim",true);
+    loadArt("arclands/Resources/stone_big.png","stone_big",false);
+    loadArt("arclands/Resources/stone_big.png","stone_big_dim",true);
+    loadArt("arclands/Resources/stone_small.png","stone_small",false);
+    loadArt("arclands/Resources/stone_small.png","stone_small_dim",true);
+    loadArt("arclands/Buildings/hovel.png","cottage",false,0,0,0,0,true);
+    loadArt("arclands/Buildings/wagon.png","wagon",false);
+    loadArt("arclands/Misc_Objects/crate.png","crate",false);
+    loadArt("arclands/Misc_Objects/jar.png","jar",false);
+    loadArt("arclands/Resources/mushroom.png","mushroom",false);
+    loadArt("arclands/Characters/warden_portrait.png","warden_portrait",false);
+    for(int frame=0;frame<11;++frame){
+      loadArt("arclands/Characters/citizen_idle.png",("worker_idle_"+std::to_string(frame)).c_str(),false,frame*19,0,19,27);
+      loadArt("arclands/Characters/citizen_idle_2.png",("worker_alt_idle_"+std::to_string(frame)).c_str(),false,frame*19,0,19,27);
+    }
+    for(int frame=0;frame<8;++frame){
+      loadArt("arclands/Characters/citizen_walk.png",("worker_walk_"+std::to_string(frame)).c_str(),false,frame*32,0,32,30);
+      loadArt("arclands/Characters/citizen_walk_2.png",("worker_alt_walk_"+std::to_string(frame)).c_str(),false,frame*32,0,32,30);
+      loadArt("arclands/Characters/citizen_mine.png",("worker_work_"+std::to_string(frame)).c_str(),false,frame*51,0,51,28);
+      loadArt("arclands/Characters/citizen_mine_2.png",("worker_alt_work_"+std::to_string(frame)).c_str(),false,frame*51,0,51,28);
+      loadArt("arclands/Characters/spearknight_walk.png",("knight_walk_"+std::to_string(frame)).c_str(),false,frame*48,0,48,33);
+    }
+    for(int frame=0;frame<12;++frame)
+      loadArt("arclands/Characters/spearknight_idle.png",("knight_idle_"+std::to_string(frame)).c_str(),false,frame*46,0,46,32);
     // Arc Lands teaser-pack sprites that were bundled but not yet drawn: the
     // Dread Horde's slime creatures and three dedicated building atlases.
     for(int frame=0;frame<9;++frame)loadArt("arclands/Characters/slime_idle.png",("slime_idle_"+std::to_string(frame)).c_str(),false,frame*27,0,27,17);
@@ -225,7 +252,8 @@ struct Frontend {
   bool loadArt(const char*file,const char*key,bool dim,int cropX=0,int cropY=0,int cropW=0,int cropH=0,bool hearth=false,bool keyedGrass=false){
     const std::string path=std::string(RR_ART_DIR)+"/"+file;SDL_Surface*source=IMG_Load(path.c_str());if(!source)return false;
     SDL_Surface*rgba=(source->format==SDL_PIXELFORMAT_RGBA32)?source:SDL_ConvertSurface(source,SDL_PIXELFORMAT_RGBA32);if(rgba!=source)SDL_DestroySurface(source);if(!rgba)return false;
-    if(cropW<=0)cropW=rgba->w;if(cropH<=0)cropH=rgba->h;
+    if(cropW<=0)cropW=rgba->w;
+    if(cropH<=0)cropH=rgba->h;
     if(cropX<0||cropY<0||cropW<=0||cropH<=0||cropX+cropW>rgba->w||cropY+cropH>rgba->h){SDL_DestroySurface(rgba);return false;}
     ArtImage art;art.width=cropW;art.height=cropH;art.pixels.resize(static_cast<size_t>(cropW)*cropH);
     SDL_LockSurface(rgba);
@@ -498,7 +526,8 @@ struct Frontend {
   // tree / rock / gem vector fallbacks.
   void line(int x1,int y1,int x2,int y2,const char*shade,int thickness=1){cLine(tx(x1),ty(y1),tx(x2),ty(y2),argb(shade),tw(thickness));}
   void polygon(RRPoint*points,int count,const char*fill,const char*outline){
-    if(count<3)return;const std::uint32_t f=argb(fill);
+    if(count<3)return;
+    const std::uint32_t f=argb(fill);
     if(uiMode){std::vector<RRPoint> mapped(static_cast<size_t>(count));for(int i=0;i<count;++i)mapped[static_cast<size_t>(i)]={static_cast<short>(tx(points[i].x)),static_cast<short>(ty(points[i].y))};return polygonPx(mapped.data(),count,f,outline?argb(outline):0);}
     return polygonPx(points,count,f,outline?argb(outline):0);
   }
@@ -634,7 +663,9 @@ struct Frontend {
   void panFromMinimap(int x,int y){const int mapW=196,mapH=104,px=uiW-mapW-24,py=HeaderH+118;const double wx=(x-px)*game.width()*TileSize/mapW,wy=(y-py)*game.height()*TileSize/mapH;const double z=viewZoom();camX=wx-ViewW/(2*z);camY=wy-ViewH/(2*z);clampCamera();}
   const Building* selectedBuilding()const{for(const auto&b:game.buildings())if(b.id==game.selectedBuildingId())return &b;return nullptr;}
   void drawBuildingRange(){const auto*b=selectedBuilding();if(!b||!visible(*b))return;double range=b->kind==BuildingKind::Watchtower?275:b->kind==BuildingKind::Stronghold?255:b->kind==BuildingKind::EnemyTower?250:0;if(range<=0)return;
-    if(game.tileAt(b->x, b->y).elevated())range+=48;const double z=viewZoom();const int r=static_cast<int>(range*z);
+    if(game.tileAt(b->x, b->y).elevated())range+=48;
+    const double z=viewZoom();
+    const int r=static_cast<int>(range*z);
     cDashedEllipse(worldX(b->x),surfaceY(b->x,b->y),r,r,argb("#d9c86b"),std::max(1,static_cast<int>(std::round(2*z))));}
   void drawBuildingSelection(){const auto*b=selectedBuilding();if(!b||!visible(*b))return;const double z=viewZoom();const int cx=worldX(b->x),cy=surfaceY(b->x,b->y),hx=static_cast<int>(b->width*TileSize*z/2),hy=static_cast<int>(b->height*TileSize*z/2);const char*shade=b->faction==Faction::Player?"#f8e5a9":"#d86b6a";for(int dx:{-1,1})for(int dy:{-1,1}){const int x=cx+dx*hx,y=cy+dy*hy;line(x+(dx>0?-15:0),y,x+(dx>0?1:16),y,shade);line(x,y+(dy>0?-11:0),x,y+(dy>0?1:12),shade);}if(b->rallySet&&game.canSetRallyPoint(b->id)){const int startX=worldX(b->x),startY=surfaceY(b->x,b->y,b->height*TileSize*.5+8),targetX=worldX(b->rallyX),targetY=surfaceY(b->rallyX,b->rallyY);cLine(startX,startY,targetX,targetY,argb("#d9b976"),std::max(1,static_cast<int>(z)));const int radius=std::max(5,static_cast<int>(11*z));cEllipse(targetX,targetY,radius,radius/2+2,argb("#f0d48a"),false,std::max(1,static_cast<int>(z)));cEllipse(targetX,targetY,std::max(2,radius/3),std::max(2,radius/6),argb("#f0d48a"),true);}}
   void drawGroundEffects(){const double z=viewZoom();for(const auto&e:game.groundEffects())if(visible(e.x,e.y)){const double progress=1.0-e.life/std::max(.001,e.maxLife),scale=e.kind==GroundEffectKind::SolarFlare?.72+.28*progress:.4+.7*progress;
@@ -993,7 +1024,8 @@ struct Frontend {
   bool drawUnitSprite(const Unit&u,int x,int ground,double z){
 #ifdef RR_HAS_SDL
     const bool moving=u.pathIndex<u.path.size();int frames=0;std::string prefix;bool flip=false;if(u.kind==UnitKind::Villager){const bool working=!moving&&u.order==UnitOrder::Gather&&std::hypot(u.x-u.targetX,u.y-u.targetY)<30;frames=working?8:moving?8:11;if(u.id%2==0)prefix=working?"worker_alt_work_":moving?"worker_alt_walk_":"worker_alt_idle_";else prefix=working?"worker_work_":moving?"worker_walk_":"worker_idle_";if(working)flip=u.gatherX<u.x;else if(moving)flip=u.path[u.pathIndex].first<u.x;}else if(u.kind==UnitKind::Spearman){frames=moving?8:12;prefix=moving?"knight_walk_":"knight_idle_";flip=moving&&u.path[u.pathIndex].first<u.x;}
-    else if(u.kind==UnitKind::Raider||u.kind==UnitKind::OrcBrute||u.kind==UnitKind::ShadowArcher||u.kind==UnitKind::DreadWarlord){const bool attacking=u.order==UnitOrder::Attack||u.attackTimer>0;frames=attacking?11:9;prefix=attacking?"slime_attack_":"slime_idle_";if(attacking&&u.id%6==0){prefix="slime_hurt_";frames=9;}flip=moving&&u.path[u.pathIndex].first<u.x;}else return false;const double rate=prefix.find("slime_attack")!=std::string::npos?9.0:prefix.find("slime_hurt")!=std::string::npos?6.0:prefix.find("_work_")!=std::string::npos?6.0:moving?1.3:.75;const int frame=(static_cast<int>(game.elapsed()*rate)+u.id)%frames;const std::string key=prefix+std::to_string(frame);auto it=artImages.find(key);if(it==artImages.end())return false;const int w=std::max(1,static_cast<int>(std::round(it->second.width*z))),h=std::max(1,static_cast<int>(std::round(it->second.height*z)));return drawArt(key,x-w/2,ground+static_cast<int>(6*z)-h,w,h,flip);
+    else if(u.kind==UnitKind::Raider||u.kind==UnitKind::OrcBrute||u.kind==UnitKind::ShadowArcher||u.kind==UnitKind::DreadWarlord){const bool attacking=u.order==UnitOrder::Attack||u.attackTimer>0;frames=attacking?11:9;prefix=attacking?"slime_attack_":"slime_idle_";if(attacking&&u.id%6==0){prefix="slime_hurt_";frames=9;}flip=moving&&u.path[u.pathIndex].first<u.x;}else return false;
+    const double rate=prefix.find("slime_attack")!=std::string::npos?9.0:prefix.find("slime_hurt")!=std::string::npos?6.0:prefix.find("_work_")!=std::string::npos?6.0:moving?1.3:.75;const int frame=(static_cast<int>(game.elapsed()*rate)+u.id)%frames;const std::string key=prefix+std::to_string(frame);auto it=artImages.find(key);if(it==artImages.end())return false;const int w=std::max(1,static_cast<int>(std::round(it->second.width*z))),h=std::max(1,static_cast<int>(std::round(it->second.height*z)));return drawArt(key,x-w/2,ground+static_cast<int>(6*z)-h,w,h,flip);
 #else
     (void)u;(void)x;(void)ground;(void)z;return false;
 #endif
@@ -1001,7 +1033,7 @@ struct Frontend {
   // Draw a dedicated Arc Lands atlas sprite for a building, fitted to the
   // footprint width and anchored to the footline, so structures read as the
   // pixel-art buildings from the teaser pack instead of vector blocks.
-  bool drawBuildingSprite(const std::string&key,int boxX,int footY,int w,int h,double z){
+  bool drawBuildingSprite(const std::string&key,int boxX,int footY,int w){
     auto it=artImages.find(key);if(it==artImages.end())return false;
     const double scale=static_cast<double>(w)/it->second.width;
     const int sw=std::max(1,static_cast<int>(std::round(it->second.width*scale)));
@@ -1024,24 +1056,25 @@ struct Frontend {
 #ifdef RR_HAS_SDL
         if(b.buildProgress>=1){const auto art=artImages.find("cottage");if(art!=artImages.end()){const int cw=static_cast<int>(std::round(art->second.width*z)),ch=static_cast<int>(std::round(art->second.height*z));customCottage=drawArt("cottage",x+w/2-cw/2,y+h-ch,cw,ch);}}
 #endif
-        if(!customCottage)rect(x+w/2-3,y+h/2,6,std::max(4,h/4),"#493b38","#28272b");const int chimneyX=x+3*w/4,chimneyY=y+roofH/2;if(b.buildProgress>=1){rect(chimneyX-3,chimneyY-7,6,10,"#795247","#382f34");for(int puff=0;puff<3;++puff){const double age=std::fmod(game.elapsed()*.37+puff/3.0+std::fmod(b.x,100.0)*.02,1.0);const int px=chimneyX+static_cast<int>(age*21*z),py=chimneyY-static_cast<int>((8+age*28)*z),size=std::max(2,static_cast<int>((3+age*2)*z));rect(px,py,size*2,size,"#aaa9a3");rect(px+size,py-size,size,size,"#c0bdb2");}}}
+        if(!customCottage)rect(x+w/2-3,y+h/2,6,std::max(4,h/4),"#493b38","#28272b");
+        const int chimneyX=x+3*w/4,chimneyY=y+roofH/2;if(b.buildProgress>=1){rect(chimneyX-3,chimneyY-7,6,10,"#795247","#382f34");for(int puff=0;puff<3;++puff){const double age=std::fmod(game.elapsed()*.37+puff/3.0+std::fmod(b.x,100.0)*.02,1.0);const int px=chimneyX+static_cast<int>(age*21*z),py=chimneyY-static_cast<int>((8+age*28)*z),size=std::max(2,static_cast<int>((3+age*2)*z));rect(px,py,size*2,size,"#aaa9a3");rect(px+size,py-size,size,size,"#c0bdb2");}}}
       else if(b.kind==BuildingKind::Blacksmith){rect(x+w/2-3,y+h/2,6,std::max(4,h/4),"#493b38","#28272b");const int forgeX=x+w/4,forgeY=y+h/2;rect(forgeX-5,forgeY-9,10,12,"#49383b","#28272b");rect(forgeX-3,forgeY-5,6,5,(static_cast<int>(game.elapsed()*6)&1)?"#f09a56":"#d66b47");}
       else if(b.kind==BuildingKind::LumberCamp){rect(x+w/2-3,y+h/2,6,std::max(4,h/4),"#493b38","#28272b");for(int row=0;row<3;++row){const int lx=x+w/2+2,ly=y+h/2+row*4;rect(lx,ly,w/3,3,"#76533b","#342d32");line(lx+2,ly+1,lx+w/3-2,ly+1,"#b18557");}}
       else if(b.kind==BuildingKind::Barracks){bool drew=false;
 #ifdef RR_HAS_SDL
-      if(b.buildProgress>=1)drew=drawBuildingSprite("barracks",x,footY,w,h,z);
+      if(b.buildProgress>=1)drew=drawBuildingSprite("barracks",x,footY,w);
 #endif
       if(!drew){rect(x+w/2-4,y+h/2,8,std::max(5,h/3),"#493b38","#28272b");const int bx=x+w*2/3,by=y+roofH/2;line(bx,by,bx,by-std::max(10,static_cast<int>(h/3)),"#493b38");rect(bx,by-std::max(10,static_cast<int>(h/3)),std::max(6,w/5),std::max(5,h/8),"#688b68","#28272b");}}
       else if(b.kind==BuildingKind::ArcheryRange){rect(x+w/2-4,y+h/2,8,std::max(5,h/3),"#493b38","#28272b");const int bx=x+w*2/3,by=y+roofH/2;line(bx,by,bx,by-std::max(10,static_cast<int>(h/3)),"#493b38");rect(bx,by-std::max(10,static_cast<int>(h/3)),std::max(6,w/5),std::max(5,h/8),"#4a8890","#28272b");const int tx=x+w-7,ty=y+h/2;circle(tx,ty,std::max(5,static_cast<int>(7*z)),"#a24f4e","#322c32");circle(tx,ty,std::max(2,static_cast<int>(4*z)),"#e4c58a","#322c32");circle(tx,ty,std::max(1,static_cast<int>(2*z)),"#a24f4e","#322c32");}
       else if(b.kind==BuildingKind::SunSanctum){bool drew=false;
 #ifdef RR_HAS_SDL
-      if(b.buildProgress>=1)drew=drawBuildingSprite("sunsanctum",x,footY,w,h,z);
+      if(b.buildProgress>=1)drew=drawBuildingSprite("sunsanctum",x,footY,w);
 #endif
       if(!drew){rect(x+w/2-4,y+h/2,8,std::max(5,h/3),"#554b4b","#28272b");const int cx=x+w/2,cy=y+roofH/2;RRPoint gem[]={{static_cast<short>(cx),static_cast<short>(cy-std::max(7,static_cast<int>(9*z)))},{static_cast<short>(cx+std::max(6,static_cast<int>(8*z))),static_cast<short>(cy)},{static_cast<short>(cx),static_cast<short>(cy+std::max(7,static_cast<int>(9*z)))},{static_cast<short>(cx-std::max(6,static_cast<int>(8*z))),static_cast<short>(cy)}};polygon(gem,4,"#4b8d87","#273d43");line(cx,cy-std::max(5,static_cast<int>(6*z)),cx,cy+std::max(5,static_cast<int>(6*z)),"#d9d39a");line(cx-std::max(5,static_cast<int>(6*z)),cy,cx+std::max(5,static_cast<int>(6*z)),cy,"#d9d39a");}}
       else if(b.kind!=BuildingKind::StoneWall){rect(x+w/2-3,y+h/2,6,std::max(4,h/4),"#493b38","#28272b");}
       if(wall){bool drew=false;
 #ifdef RR_HAS_SDL
-      drew=drawBuildingSprite("wooden_wall",x,footY,w,h,z);
+      drew=drawBuildingSprite("wooden_wall",x,footY,w);
 #endif
       if(!drew)for(int crenel=0;crenel<3;++crenel)rect(x+5+crenel*(w-14)/2,y-4,std::max(4,w/5),5,"#92938d","#28272b");}
       if(b.buildProgress<1){const int bw=static_cast<int>(60*z),bh=std::max(3,static_cast<int>(7*z)),bx=x+w/2-bw/2,by=y-12*static_cast<int>(z);rect(bx,by,bw,bh,"#362d31");rect(bx,by,static_cast<int>(bw*b.buildProgress),bh,"#e2c66d");}
@@ -1159,7 +1192,9 @@ struct Frontend {
 
 
   void drawSelectionHighlights(){
-    const Building*b=selectedBuilding();if(!b)return;const double z=viewZoom();const int x=worldX(b->x),y=surfaceY(b->x,b->y,-b->height*TileSize*.5)-26;
+    const Building*b=selectedBuilding();
+    if(!b)return;
+    const int x=worldX(b->x),y=surfaceY(b->x,b->y,-b->height*TileSize*.5)-26;
     const std::string label=name(b->kind);rect(x-textWidth(label)/2-4,y-11,textWidth(label)+8,13,"#1b202c","#8d7755");text(x-textWidth(label)/2,y,label,"#f0d48a");
   }
 
@@ -1371,7 +1406,9 @@ struct Frontend {
   }
   void drawHudPanels(){
     drawArcLandsHud();drawModeHint();drawPauseWinOverlays();
-    if(techMenu)drawTechMenu();if(helpMenu)drawHelp();if(game.relicChoicePending())drawRelicMenu();
+    if(techMenu)drawTechMenu();
+    if(helpMenu)drawHelp();
+    if(game.relicChoicePending())drawRelicMenu();
   }
   void arcFrame(int x,int y,int w,int h){
     rect(x,y,w,h,"#26385f","#a9b5c3");
@@ -1945,7 +1982,11 @@ struct Frontend {
   void keyDown(RRKeyEvent&e){const RRKeySym k=rrKeySymbol(&e,0);const bool shift=(e.state&ShiftMask)!=0;
     if(k==RRKey_Tab){dockTab=(dockTab+1)%3;return;}
     if((e.state&ControlMask)&&(k=='m'||k=='M')){setAudioMuted(!audioMuted());if(!audioMuted())uiAudio().playClick();return;}
-    if(k==RRKey_w||k==RRKey_Up)panUp=true;if(k==RRKey_s||k==RRKey_Down)panDown=true;if(k==RRKey_a||k==RRKey_Left)panLeft=true;if(k==RRKey_d||k==RRKey_Right)panRight=true;if(e.keycode&&e.type==KeyPress&&e.state&ControlMask)return;
+    if(k==RRKey_w||k==RRKey_Up)panUp=true;
+    if(k==RRKey_s||k==RRKey_Down)panDown=true;
+    if(k==RRKey_a||k==RRKey_Left)panLeft=true;
+    if(k==RRKey_d||k==RRKey_Right)panRight=true;
+    if(e.keycode&&e.type==KeyPress&&e.state&ControlMask)return;
     if(game.relicChoicePending()){if(k>=RRKey_1&&k<=RRKey_3){int i=static_cast<int>(k-RRKey_1);if(i<static_cast<int>(game.relicChoices().size()))game.chooseRelic(game.relicChoices()[i]);}return;}
     if(techMenu){if(k>=RRKey_1&&k<=RRKey_9)useTech(static_cast<int>(k-RRKey_1));else if(k==RRKey_Escape||k==RRKey_t)techMenu=false;return;}
 
@@ -1974,7 +2015,8 @@ struct Frontend {
     if(y>=uiH-24){return;}if(y<HEADER+16)return;
     if(x<264&&y>=HEADER+16&&y<HEADER+164)return;
     if(x>=uiW-232&&y>=HEADER+16&&y<HEADER+80)return;
-    if(x>=24&&x<24+288&&y>=ViewH-278&&y<ViewH-150)return;if(flareMode){game.solarFlare(mouseWX,mouseWY);flareMode=false;return;}if(placing){if(game.place(placement,mouseWX,mouseWY)&&(!(state&ShiftMask)||!game.canAfford(placement)))placing=false;}else{const Unit*hit=nullptr;double nearest=24;for(const auto&u:game.units())if(u.faction==Faction::Player&&visible(u.x,u.y)){const double d=std::hypot(mouseWX-u.x,mouseWY-u.y);if(d<nearest){nearest=d;hit=&u;}}bool sameKind=false;if(hit){const auto now=std::chrono::steady_clock::now();sameKind=hasLastUnitClick&&hit->kind==lastUnitKind&&std::chrono::duration_cast<std::chrono::milliseconds>(now-lastUnitClick).count()<320;lastUnitClick=now;lastUnitKind=hit->kind;hasLastUnitClick=true;}game.selectAt(mouseWX,mouseWY,state&ShiftMask,sameKind);}}
+    if(x>=24&&x<24+288&&y>=ViewH-278&&y<ViewH-150)return;
+    if(flareMode){game.solarFlare(mouseWX,mouseWY);flareMode=false;return;}if(placing){if(game.place(placement,mouseWX,mouseWY)&&(!(state&ShiftMask)||!game.canAfford(placement)))placing=false;}else{const Unit*hit=nullptr;double nearest=24;for(const auto&u:game.units())if(u.faction==Faction::Player&&visible(u.x,u.y)){const double d=std::hypot(mouseWX-u.x,mouseWY-u.y);if(d<nearest){nearest=d;hit=&u;}}bool sameKind=false;if(hit){const auto now=std::chrono::steady_clock::now();sameKind=hasLastUnitClick&&hit->kind==lastUnitKind&&std::chrono::duration_cast<std::chrono::milliseconds>(now-lastUnitClick).count()<320;lastUnitClick=now;lastUnitKind=hit->kind;hasLastUnitClick=true;}game.selectAt(mouseWX,mouseWY,state&ShiftMask,sameKind);}}
 };
 }
 

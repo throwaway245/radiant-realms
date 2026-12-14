@@ -2,15 +2,9 @@
 
 Radiant Realms is a playable, real-time strategy prototype. Build a settlement, gather finite resources, and lead your company through three campaign realms.
 
-## Run the redesign
+## Build and run
 
-From the repository root, run `npm install` and `npm run dev`. The game opens directly in Sunlit Meadowlands, with a Keep, villagers, and a small company ready to command. Run `npm run build` for a production build.
-
-The redesigned browser entry point is `src/App.tsx`. It uses the strategy engine in `prototype/src/game/`; the original prototype shell remains in `prototype/` for reference.
-
-## Native C++ port
-
-The native C++17 game lives in [`app/`](app/) alongside the browser prototype. Build and test it with CMake:
+The C++17 game lives in [`app/`](app/). Build and test it with CMake:
 
 ```sh
 cmake -S app -B app/build -DCMAKE_BUILD_TYPE=Release
@@ -18,6 +12,8 @@ cmake --build app/build
 ctest --test-dir app/build --output-on-failure
 ./app/build/radiant-realms
 ```
+
+`app/tools/check_assets.sh` verifies the bundled art against the loader: every `loadArt()` path resolves inside `app/assets/`, and every bundled PNG is referenced. It needs no build and is worth running in CI next to `ctest`.
 
 The native game opens on the Radiant Realms main menu. Click **World Map** or press **Enter** to choose a level. Click the gold **Test Level** marker or its label to enter the existing world. The other locations are placeholders: hover or click a lock to see its name. Use the arrow keys or **Tab** to cycle through locations and **Enter** to select one. **Back** or **Esc** returns to the main menu. Click **Level Editor** or press **E** there to author a separate circular map.
 
@@ -50,7 +46,7 @@ Open `app/` in CLion with the Visual Studio toolchain, build the `radiant-realms
 
 Villagers look after themselves: when a raider closes in they drop their work, shelter beside the Keep or the nearest Watchtower, and return to the same deposit once the danger has passed. Right-click a damaged building with villagers selected to repair it, or assign builders (**F5**) and they mend battle damage on their own once nothing is left to construct; repairs are free but take twice as long as construction. Soldiers in the Defend stance guard a post (where they were last ordered or came to rest), only engage threats near it, and walk back once the fight is over, so a garrison cannot be lured away one raider at a time. Aggressive troops still roam freely.
 
-Use WASD or the arrow keys to pan, scroll to zoom, **H** to return to the Keep, and **Space** to pause. On touchscreens, drag to pan and use the Army tab to issue orders. The Field Guide in the bottom bar lists more controls. Your active chapter is saved locally in the browser.
+Use WASD or the arrow keys to pan, scroll to zoom, **H** to return to the Keep, and **Space** to pause. The Field Guide in the bottom bar lists more controls. Your active chapter is saved to the native user-data location listed above.
 
 Weather fronts periodically bring rain or snow and reduce unit and building vision. Summer and winter alternate every three minutes: winter freezes lakes and rivers into walkable ice, and summer thaws them. Current climate and weather timers are included in local saves.
 
@@ -60,4 +56,4 @@ The editor writes `RADIANT_LEVEL 3` files with one ground grid and one elevation
 
 ## Art
 
-The redesign combines original environment and building artwork with selected sprites from Jon Keller's Arclands Asset Pack Teaser I. See [`docs/ART-CREDITS.md`](docs/ART-CREDITS.md) for license and attribution details.
+The game combines original environment and building artwork with selected sprites from Jon Keller's Arclands Asset Pack Teaser I. Every sprite ships exactly once, under `app/assets/arclands/`; the loader in `app/src/frontend.cpp` references those pack paths directly. See [`docs/ART-CREDITS.md`](docs/ART-CREDITS.md) for license and attribution details.
