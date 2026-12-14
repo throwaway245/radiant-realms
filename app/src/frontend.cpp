@@ -1,4 +1,5 @@
 #include "radiant/engine.hpp"
+#include "radiant/fog.hpp"
 #include "radiant/frontend.hpp"
 #include "radiant/ekko_palette.hpp"
 #include "radiant/hill_tiles.hpp"
@@ -112,6 +113,19 @@ struct Frontend {
   SDL_Texture* pixelCanvas{}; std::vector<std::uint32_t> pixelBuffer; int canvasW{RenderCanvasW}, canvasH{RenderCanvasH}; double uToCanvas{1.0}, vToCanvas{1.0};
   int uiW{0}, uiH{0}; double u{1.0}; int uiOffX{0}, uiOffY{0}; bool uiMode{false};
   double viewZ{1}, viewOX{0}, viewOY{0};
+  fog::Mask fogMask;
+  std::vector<fog::Rect> dynamicClip;
+  bool clippingDynamic{};
+  struct FogClip {
+    Frontend& owner;
+    explicit FogClip(Frontend& owner, const fog::Rect& box) : owner(owner) {
+      owner.dynamicClip.clear();
+      owner.fogMask.visibleRects(box, owner.dynamicClip);
+      owner.clippingDynamic = true;
+    }
+    ~FogClip() { owner.clippingDynamic = false; }
+    bool active() const { return !owner.dynamicClip.empty(); }
+  };
   int worldX(double x)const{return static_cast<int>(std::lround(x*viewZ+viewOX));}
   int worldY(double y)const{return static_cast<int>(std::lround(y*viewZ+viewOY));}
   int surfaceY(double x, double y, double offset = 0) const {
@@ -417,32 +431,36 @@ struct Frontend {
     std::fill(pixelBuffer.begin(),pixelBuffer.end(),colour);}
   // Opaque axis-aligned fill in canvas space.
   void cFill(int x,int y,int w,int h,std::uint32_t colour){
-    int x0=std::max(0,x),y0=std::max(0,y),x1=std::min(canvasW,x+w),y1=std::min(canvasH,y+h);
-    if(x0>=x1||y0>=y1)return;
+    const fog::Rect bounds{x,y,x+w,y+h};
+    if(clippingDynamic){for(const auto&clip:dynamicClip){const auto r=bounds.intersect(clip);if(!r.empty())rawFill(r,colour);}return;}
+    rawFill(bounds,colour);
+  }
+  void rawFill(const fog::Rect&bounds,std::uint32_t colour){
+    const auto r=bounds.intersect({0,0,canvasW,canvasH});if(r.empty())return;
 #ifdef RR_HAS_SDL
-    if(gpuCanvas&&gpuCanvas->ready()){gpuCanvas->fill(x0,y0,x1-x0,y1-y0,colour);return;}
+    if(gpuCanvas&&gpuCanvas->ready()){gpuCanvas->fill(r.x0,r.y0,r.x1-r.x0,r.y1-r.y0,colour);return;}
 #endif
-    for(int row=y0;row<y1;++row){std::uint32_t*target=pixelBuffer.data()+static_cast<size_t>(row)*canvasW;std::fill(target+x0,target+x1,colour);}
+    for(int row=r.y0;row<r.y1;++row){std::uint32_t*target=pixelBuffer.data()+static_cast<size_t>(row)*canvasW;std::fill(target+r.x0,target+r.x1,colour);}
   }
   // Alpha-blended fill; alpha 0-255 scaled by pct/100.
   void cBlend(int x,int y,int w,int h,std::uint32_t colour,int alpha){
     if(alpha<=0)return;
-    const int x0=std::max(0,x),y0=std::max(0,y),x1=std::min(canvasW,x+w),y1=std::min(canvasH,y+h);
-    if(x0>=x1||y0>=y1)return;
-    if(alpha>=255){cFill(x0,y0,x1-x0,y1-y0,colour);return;}
+    if(alpha>=255){cFill(x,y,w,h,colour);return;}
+    const fog::Rect bounds{x,y,x+w,y+h};
+    if(clippingDynamic){for(const auto&clip:dynamicClip){const auto r=bounds.intersect(clip);if(!r.empty())rawBlend(r,colour,alpha);}return;}
+    rawBlend(bounds,colour,alpha);
+  }
+  void rawBlend(const fog::Rect&bounds,std::uint32_t colour,int alpha){
+    const auto r=bounds.intersect({0,0,canvasW,canvasH});if(r.empty())return;
 #ifdef RR_HAS_SDL
-    if(gpuCanvas&&gpuCanvas->ready()){gpuCanvas->fill(x0,y0,x1-x0,y1-y0,colour,static_cast<Uint8>(std::min(255,alpha)));return;}
+    if(gpuCanvas&&gpuCanvas->ready()){gpuCanvas->fill(r.x0,r.y0,r.x1-r.x0,r.y1-r.y0,colour,static_cast<Uint8>(std::min(255,alpha)));return;}
 #endif
     const unsigned sr=(colour>>16)&255,sg=(colour>>8)&255,sb=colour&255,sa=static_cast<unsigned>(std::min(255,alpha));
-    for(int row=y0;row<y1;++row){std::uint32_t*target=pixelBuffer.data()+static_cast<size_t>(row)*canvasW+x0;
-      for(int col=x0;col<x1;++col,++target){const std::uint32_t dst=*target;const unsigned dr=(dst>>16)&255,dg=(dst>>8)&255,db=dst&255;
+    for(int row=r.y0;row<r.y1;++row){std::uint32_t*target=pixelBuffer.data()+static_cast<size_t>(row)*canvasW+r.x0;
+      for(int col=r.x0;col<r.x1;++col,++target){const std::uint32_t dst=*target;const unsigned dr=(dst>>16)&255,dg=(dst>>8)&255,db=dst&255;
         *target=0xff000000u|((((sr*sa+dr*(255-sa))/255)&255)<<16)|((((sg*sa+dg*(255-sa))/255)&255)<<8)|(((sb*sa+db*(255-sa))/255)&255);}}
   }
-  void cSet(int x,int y,std::uint32_t colour){if(x<0||y<0||x>=canvasW||y>=canvasH)return;
-#ifdef RR_HAS_SDL
-    if(gpuCanvas&&gpuCanvas->ready()){gpuCanvas->fill(x,y,1,1,colour);return;}
-#endif
-    pixelBuffer[static_cast<size_t>(y)*canvasW+x]=colour;}
+  void cSet(int x,int y,std::uint32_t colour){cFill(x,y,1,1,colour);}
   // One ring of an ellipse outline / fill. The radius is squeezed vertically to
   // fake the ground plane of the top-down camera and to keep 32px tiles square
   // on screen (orthographic, 45 degree vertical angle from the camera).
@@ -548,7 +566,40 @@ struct Frontend {
   double viewZoom()const{return zoom/blitScale();}
   const char*fogTerrainShade(Terrain terrain)const{switch(terrain){case Terrain::Grass:return "#42414a";case Terrain::Meadow:return "#4d4c56";case Terrain::Dirt:return "#45444d";case Terrain::Cobble:return "#403f48";case Terrain::Water:return "#302f39";case Terrain::Cliff:return "#383740";case Terrain::Sand:return "#57565f";case Terrain::Corrupted:return "#2a2932";case Terrain::Void:return "#080a10";}return "#34323c";}
   bool visible(double x,double y)const{return game.tile(static_cast<int>(x/TileSize),static_cast<int>(y/TileSize)).visible;}
-  bool visible(const Building&b)const{const double hx=b.width*TileSize*.5-3,hy=b.height*TileSize*.5-3;return visible(b.x,b.y)||visible(b.x-hx,b.y-hy)||visible(b.x+hx,b.y-hy)||visible(b.x-hx,b.y+hy)||visible(b.x+hx,b.y+hy);}
+  bool visible(const Building&b)const{return fog::footprint(game,b,true);}
+  fog::Rect unitBox(const Unit&u)const{
+    const double z=viewZoom(),scale=u.kind==UnitKind::DreadWarlord?1.25:1.0;
+    return fog::box(worldX(u.x),surfaceY(u.x,u.y),static_cast<int>(std::ceil(36*z*scale)),static_cast<int>(std::ceil(48*z*scale)),static_cast<int>(std::ceil(20*z*scale)));
+  }
+  fog::Rect nodeBox(const Node&n)const{
+    const double z=viewZoom();const int top=n.kind==NodeKind::Tree?96:n.kind==NodeKind::Stone||n.kind==NodeKind::Gold?64:56;
+    return fog::box(worldX(n.x),surfaceY(n.x,n.y),static_cast<int>(std::ceil(48*z)),static_cast<int>(std::ceil(top*z)),static_cast<int>(std::ceil(24*z)));
+  }
+  fog::Rect decorationBox(const Decoration&d)const{
+    const double z=viewZoom();return fog::box(worldX(d.x),surfaceY(d.x,d.y),static_cast<int>(std::ceil(48*z)),static_cast<int>(std::ceil(64*z)),static_cast<int>(std::ceil(40*z)));
+  }
+  fog::Rect propBox(double x,double y)const{
+    const double z=viewZoom();return fog::box(worldX(x),surfaceY(x,y),static_cast<int>(std::ceil(48*z)),static_cast<int>(std::ceil(64*z)),static_cast<int>(std::ceil(24*z)));
+  }
+  fog::Rect buildingBox(const Building&b)const{
+    const double z=viewZoom();const bool keep=b.kind==BuildingKind::Keep||b.kind==BuildingKind::Stronghold,tower=b.kind==BuildingKind::Watchtower||b.kind==BuildingKind::EnemyTower;
+    const int w=std::max(10,static_cast<int>(b.width*TileSize*z*(keep?1.28:.95))),h=std::max(10,static_cast<int>(b.height*TileSize*z*(keep?1.25:tower?1.45:1.0)));
+    const int x=worldX(b.x),foot=surfaceY(b.x,b.y,b.height*TileSize*.5),margin=static_cast<int>(std::ceil(8*z));
+    int top=foot-h-margin;
+    if(keep)top=std::min(top,foot-h-h/3-margin);
+    if(tower)top=std::min(top,foot-h-static_cast<int>(24*z));
+    if(b.kind==BuildingKind::Cottage)top=std::min(top,foot-h-static_cast<int>(44*z));
+    const char*key=b.kind==BuildingKind::Barracks?"barracks":b.kind==BuildingKind::SunSanctum?"sunsanctum":b.kind==BuildingKind::StoneWall?"wooden_wall":nullptr;
+    if(key){const auto art=artImages.find(key);if(art!=artImages.end())top=std::min(top,foot-static_cast<int>(std::ceil(static_cast<double>(w)*art->second.height/art->second.width))-margin);}
+    return {x-w/2-margin,top,x+w/2+margin,foot+margin};
+  }
+  void drawFogOverlay(){
+    for(const auto&region:fogMask.regions()){
+      const auto&r=region.rect;
+      if(region.state==fog::State::Hidden)rawFill(r,0xff080a10u);
+      else if(region.state==fog::State::Explored)rawBlend(r,0xff131a2bu,118);
+    }
+  }
   void clampCamera(){
     const double z=viewZoom(),vw=canvasW/z,vh=canvasH/z,worldW=game.width()*TileSize,worldH=game.height()*TileSize;
     if (game.authored()) {
@@ -662,17 +713,18 @@ struct Frontend {
   void panFromMinimap(int x,int y){const int mapW=196,mapH=104,px=uiW-mapW-24,py=HeaderH+118;const double wx=(x-px)*game.width()*TileSize/mapW,wy=(y-py)*game.height()*TileSize/mapH;const double z=viewZoom();camX=wx-ViewW/(2*z);camY=wy-ViewH/(2*z);clampCamera();}
   const Building* selectedBuilding()const{for(const auto&b:game.buildings())if(b.id==game.selectedBuildingId())return &b;return nullptr;}
   void drawBuildingRange(){const auto*b=selectedBuilding();if(!b||!visible(*b))return;double range=b->kind==BuildingKind::Watchtower?275:b->kind==BuildingKind::Stronghold?255:b->kind==BuildingKind::EnemyTower?250:0;if(range<=0)return;
+    const FogClip clip(*this,{0,0,canvasW,canvasH});if(!clip.active())return;
     if(game.tileAt(b->x, b->y).elevated())range+=48;
     const double z=viewZoom();
     const int r=static_cast<int>(range*z);
     cDashedEllipse(worldX(b->x),surfaceY(b->x,b->y),r,r,argb("#d9c86b"),std::max(1,static_cast<int>(std::round(2*z))));}
-  void drawBuildingSelection(){const auto*b=selectedBuilding();if(!b||!visible(*b))return;const double z=viewZoom();const int cx=worldX(b->x),cy=surfaceY(b->x,b->y),hx=static_cast<int>(b->width*TileSize*z/2),hy=static_cast<int>(b->height*TileSize*z/2);const char*shade=b->faction==Faction::Player?"#f8e5a9":"#d86b6a";for(int dx:{-1,1})for(int dy:{-1,1}){const int x=cx+dx*hx,y=cy+dy*hy;line(x+(dx>0?-15:0),y,x+(dx>0?1:16),y,shade);line(x,y+(dy>0?-11:0),x,y+(dy>0?1:12),shade);}if(b->rallySet&&game.canSetRallyPoint(b->id)){const int startX=worldX(b->x),startY=surfaceY(b->x,b->y,b->height*TileSize*.5+8),targetX=worldX(b->rallyX),targetY=surfaceY(b->rallyX,b->rallyY);cLine(startX,startY,targetX,targetY,argb("#d9b976"),std::max(1,static_cast<int>(z)));const int radius=std::max(5,static_cast<int>(11*z));cEllipse(targetX,targetY,radius,radius/2+2,argb("#f0d48a"),false,std::max(1,static_cast<int>(z)));cEllipse(targetX,targetY,std::max(2,radius/3),std::max(2,radius/6),argb("#f0d48a"),true);}}
-  void drawGroundEffects(){const double z=viewZoom();for(const auto&e:game.groundEffects())if(visible(e.x,e.y)){const double progress=1.0-e.life/std::max(.001,e.maxLife),scale=e.kind==GroundEffectKind::SolarFlare?.72+.28*progress:.4+.7*progress;
+  void drawBuildingSelection(){const auto*b=selectedBuilding();if(!b||!visible(*b))return;const FogClip clip(*this,{0,0,canvasW,canvasH});if(!clip.active())return;const double z=viewZoom();const int cx=worldX(b->x),cy=surfaceY(b->x,b->y),hx=static_cast<int>(b->width*TileSize*z/2),hy=static_cast<int>(b->height*TileSize*z/2);const char*shade=b->faction==Faction::Player?"#f8e5a9":"#d86b6a";for(int dx:{-1,1})for(int dy:{-1,1}){const int x=cx+dx*hx,y=cy+dy*hy;line(x+(dx>0?-15:0),y,x+(dx>0?1:16),y,shade);line(x,y+(dy>0?-11:0),x,y+(dy>0?1:12),shade);}if(b->rallySet&&game.canSetRallyPoint(b->id)){const int startX=worldX(b->x),startY=surfaceY(b->x,b->y,b->height*TileSize*.5+8),targetX=worldX(b->rallyX),targetY=surfaceY(b->rallyX,b->rallyY);cLine(startX,startY,targetX,targetY,argb("#d9b976"),std::max(1,static_cast<int>(z)));const int radius=std::max(5,static_cast<int>(11*z));cEllipse(targetX,targetY,radius,radius/2+2,argb("#f0d48a"),false,std::max(1,static_cast<int>(z)));cEllipse(targetX,targetY,std::max(2,radius/3),std::max(2,radius/6),argb("#f0d48a"),true);}}
+  void drawGroundEffects(){const FogClip clip(*this,{0,0,canvasW,canvasH});const double z=viewZoom();for(const auto&e:game.groundEffects())if(visible(e.x,e.y)){const double progress=1.0-e.life/std::max(.001,e.maxLife),scale=e.kind==GroundEffectKind::SolarFlare?.72+.28*progress:.4+.7*progress;
     const int rx=std::max(2,static_cast<int>(std::round(e.radius*scale*z))),ry=e.kind==GroundEffectKind::SolarFlare?rx:std::max(2,static_cast<int>(std::round(e.radius*.65*scale*z)));
     cEllipse(worldX(e.x),surfaceY(e.x,e.y),rx,ry,argb(e.color.c_str()),false,std::max(1,static_cast<int>(std::round((e.kind==GroundEffectKind::SolarFlare?4:3)*z))));
     if(e.kind==GroundEffectKind::SolarFlare){const int x=worldX(e.x),y=surfaceY(e.x,e.y),arm=static_cast<int>(7*z);line(x-arm,y,x+arm,y,"#fff4c4");line(x,y-arm,x,y+arm,"#fff4c4");}}}
-  void drawProjectiles(){const double z=viewZoom();for(const auto&p:game.projectiles())if(visible(p.x,p.y)){const int x=worldX(p.x),y=surfaceY(p.x,p.y);const char*shade=p.kind==UnitKind::Sunweaver?"#d6a7ff":p.faction==Faction::Enemy?"#d9827c":"#f5df9a";if(p.kind==UnitKind::Sunweaver){circle(x,y,std::max(4,static_cast<int>(5*z)),"#553b75","#342b3d");circle(x,y,std::max(2,static_cast<int>(3*z)),"#f3d8ff","#a989cf");}else{const double dx=p.targetX-p.x,dy=p.targetY-p.y,len=std::max(1.0,std::hypot(dx,dy)),ux=dx/len,uy=dy/len,px=-uy,py=ux;const int tailX=x-static_cast<int>(ux*7*z),tailY=y-static_cast<int>(uy*7*z),tipX=x+static_cast<int>(ux*3*z),tipY=y+static_cast<int>(uy*3*z);line(tailX+static_cast<int>(px*2*z),tailY+static_cast<int>(py*2*z),tipX+static_cast<int>(px*2*z),tipY+static_cast<int>(py*2*z),"#393239");line(tailX,tailY,tipX,tipY,shade);line(tipX,tipY,tipX-static_cast<int>((ux+px*.8)*4*z),tipY-static_cast<int>((uy+py*.8)*4*z),"#f0e2c1");line(tipX,tipY,tipX-static_cast<int>((ux-px*.8)*4*z),tipY-static_cast<int>((uy-py*.8)*4*z),shade);}}}
-  void drawEffects(){const double z=viewZoom();for(const auto&p:game.particles())if(visible(p.x,p.y)){const int x=worldX(p.x),y=surfaceY(p.x,p.y,-p.z),size=std::max(1,static_cast<int>(std::round(p.size*z)));rect(x-1,y-1,size+2,size+2,"#28262d");rect(x,y,size,size,p.color.c_str());}for(const auto&t:game.floatingTexts())if(visible(t.x,t.y+20)){const int x=worldX(t.x),y=surfaceY(t.x,t.y);text(x+1,y+1,t.text,"#28262d");text(x,y,t.text,t.color.c_str());}}
+  void drawProjectiles(){const FogClip clip(*this,{0,0,canvasW,canvasH});const double z=viewZoom();for(const auto&p:game.projectiles())if(visible(p.x,p.y)){const int x=worldX(p.x),y=surfaceY(p.x,p.y);const char*shade=p.kind==UnitKind::Sunweaver?"#d6a7ff":p.faction==Faction::Enemy?"#d9827c":"#f5df9a";if(p.kind==UnitKind::Sunweaver){circle(x,y,std::max(4,static_cast<int>(5*z)),"#553b75","#342b3d");circle(x,y,std::max(2,static_cast<int>(3*z)),"#f3d8ff","#a989cf");}else{const double dx=p.targetX-p.x,dy=p.targetY-p.y,len=std::max(1.0,std::hypot(dx,dy)),ux=dx/len,uy=dy/len,px=-uy,py=ux;const int tailX=x-static_cast<int>(ux*7*z),tailY=y-static_cast<int>(uy*7*z),tipX=x+static_cast<int>(ux*3*z),tipY=y+static_cast<int>(uy*3*z);line(tailX+static_cast<int>(px*2*z),tailY+static_cast<int>(py*2*z),tipX+static_cast<int>(px*2*z),tipY+static_cast<int>(py*2*z),"#393239");line(tailX,tailY,tipX,tipY,shade);line(tipX,tipY,tipX-static_cast<int>((ux+px*.8)*4*z),tipY-static_cast<int>((uy+py*.8)*4*z),"#f0e2c1");line(tipX,tipY,tipX-static_cast<int>((ux-px*.8)*4*z),tipY-static_cast<int>((uy-py*.8)*4*z),shade);}}}
+  void drawEffects(){const FogClip clip(*this,{0,0,canvasW,canvasH});const double z=viewZoom();for(const auto&p:game.particles())if(visible(p.x,p.y)){const int x=worldX(p.x),y=surfaceY(p.x,p.y,-p.z),size=std::max(1,static_cast<int>(std::round(p.size*z)));rect(x-1,y-1,size+2,size+2,"#28262d");rect(x,y,size,size,p.color.c_str());}for(const auto&t:game.floatingTexts())if(visible(t.x,t.y+20)){const int x=worldX(t.x),y=surfaceY(t.x,t.y);text(x+1,y+1,t.text,"#28262d");text(x,y,t.text,t.color.c_str());}}
   // ---------------------------------------------------------------------
   // Depth-sorted scene. Nodes, buildings and units used to be drawn in ~60
   // horizontal strips, which multiplied every scan over the entity lists by the
@@ -684,24 +736,21 @@ struct Frontend {
   struct SceneItem{double sortY;const void* item;SceneKind kind;};
   std::vector<SceneItem> sceneItems;
   void drawSortedScene(double z){
-    auto&items=sceneItems;items.clear();const auto required=game.nodes().size()+game.buildings().size()+game.units().size();if(items.capacity()<required)items.reserve(required);
-    const double top=camY-200,bottom=camY+canvasH/z+200;
+    auto&items=sceneItems;items.clear();const auto required=game.nodes().size()+game.buildings().size()+game.units().size()+game.decorations().size();if(items.capacity()<required)items.reserve(required);
     for (const auto& d : game.decorations()) {
-      if (d.y >= top && d.y <= bottom && visible(d.x, d.y)) items.push_back({hills::surfaceY(game, d.x, d.y), &d, SceneKind::Decoration});
+      if(fogMask.intersects(decorationBox(d),false))items.push_back({hills::surfaceY(game,d.x,d.y),&d,SceneKind::Decoration});
     }
     for(const auto&n:game.nodes()){
-      if(n.amount<=0||n.y<top||n.y>bottom||!game.tile(static_cast<int>(n.x/TileSize),static_cast<int>(n.y/TileSize)).seen)continue;
+      if(n.amount<=0||!fogMask.intersects(nodeBox(n),false))continue;
       items.push_back({hills::surfaceY(game,n.x,n.y)+12,&n,SceneKind::Node});
     }
     for(const auto&b:game.buildings()){
       const double sortY=hills::surfaceY(game,b.x,b.y)+b.height*TileSize*.5-4;
-      if(sortY<top||sortY>bottom)continue;
-      if(b.faction==Faction::Enemy&&!visible(b))continue;
+      if(!fogMask.intersects(buildingBox(b),true))continue;
       items.push_back({sortY,&b,SceneKind::Building});
     }
     for(const auto&u:game.units()){
-      if(u.y<top||u.y>bottom)continue;
-      if(u.faction==Faction::Enemy&&!visible(u.x,u.y))continue;
+      if(!fogMask.intersects(unitBox(u),true))continue;
       items.push_back({hills::surfaceY(game,u.x,u.y),&u,SceneKind::Unit});
     }
     std::sort(items.begin(),items.end(),[](const SceneItem&a,const SceneItem&b){return a.sortY<b.sortY;});
@@ -711,8 +760,8 @@ struct Frontend {
       while(propLayer<512&&propBucketY(propLayer)<item.sortY){drawFrontierProps(propBucketY(propLayer),propBucketY(propLayer+1));++propLayer;}
       switch(item.kind){
         case SceneKind::Node:drawNode(*static_cast<const Node*>(item.item));break;
-        case SceneKind::Building:drawBuilding(*static_cast<const Building*>(item.item));break;
-        case SceneKind::Unit:drawUnit(*static_cast<const Unit*>(item.item));break;
+        case SceneKind::Building:{const auto&b=*static_cast<const Building*>(item.item);const FogClip clip(*this,buildingBox(b));if(clip.active())drawBuilding(b);break;}
+        case SceneKind::Unit:{const auto&u=*static_cast<const Unit*>(item.item);const FogClip clip(*this,unitBox(u));if(clip.active())drawUnit(u);break;}
         case SceneKind::Decoration:drawDecoration(*static_cast<const Decoration*>(item.item), z);break;
       }
     }
@@ -724,10 +773,11 @@ struct Frontend {
   int propLayerFor(double worldY)const{return static_cast<int>(std::floor(worldY/PropBucket));}
   static constexpr double propBucketHeight(){return PropBucket;}
   void drawWorld(){
-    const double z=viewZoom();clearPixelCanvas(argb(game.authored() ? "#080a10" : "#10151b"));
+    const double z=viewZoom();clearPixelCanvas(0xff080a10u);
     // Cache the scrolling view once per frame: every world-space draw call
     // multiplies by it, so the per-call cost stays one multiply.
     viewZ=z;viewOX=-std::lround(camX*z);viewOY=-std::lround(camY*z);
+    fogMask.rebuild(game,canvasW,canvasH,camX,camY,z);
     const int left=clampi(static_cast<int>(camX/TileSize)-1,0,game.width()-1),top=clampi(static_cast<int>(camY/TileSize)-1,0,game.height()-1);
     const int right=clampi(static_cast<int>((camX+canvasW/z)/TileSize)+2,0,game.width()),bottom=clampi(static_cast<int>((camY+canvasH/z)/TileSize)+MaxElevation+2,0,game.height());
     for(int ty=top;ty<bottom;++ty)for(int tx=left;tx<right;++tx){
@@ -741,7 +791,7 @@ struct Frontend {
       // Skip tiles that fall outside the canvas (the world is a big circle and
       // the camera can sit on its rim).
       if(sx>=canvasW||sy>=canvasH||sx+sw<=0||groundY<=0)continue;
-      if(!t.seen||t.terrain==Terrain::Void){rectPx(sx,sy,sw,groundY-sy,"#080a10");continue;}
+      if(!t.seen||t.terrain==Terrain::Void)continue;
       const bool water=t.terrain==Terrain::Water;
       if(water){
         // Deep body plus a lighter shallow band on the land side, then a couple
@@ -799,7 +849,7 @@ struct Frontend {
           drawArt("hill_face_" + std::to_string(ends) + "_" + std::to_string(band), sx, faceY, sw, nextY - faceY);
         }
       }
-      if (!t.visible) cBlend(sx, sy, sw, southFace ? baseY - sy : sh, argb("#131a2b"), water ? 110 : 118);
+      (void)baseY;
     }
 
     if (editing() && editor->grid) {
@@ -825,6 +875,7 @@ struct Frontend {
       const int w=std::abs(startX-mx),h=std::abs(startY-my);
       if(w>0&&h>0){const std::uint32_t sel=argb("#f0d17b");cFill(x,y,w,1,sel);cFill(x,y+h-1,w,1,sel);cFill(x,y,1,h,sel);cFill(x+w-1,y,1,h,sel);}}
     drawWeather();
+    drawFogOverlay();
   }
   double trainingTime(UnitKind k)const{switch(k){case UnitKind::Villager:return 5;case UnitKind::Warden:return 12;case UnitKind::Spearman:return 6;case UnitKind::Swordsman:return 8;case UnitKind::Archer:return 6.5;case UnitKind::Sunweaver:return 9;case UnitKind::PrismPaladin:return 12;default:return 1;}}
   std::pair<int,int> specFootprint(BuildingKind b)const{return buildingFootprint(b);}
@@ -874,7 +925,7 @@ struct Frontend {
 #endif
     return false;
   }
-  void drawNode(const Node&n){const double z=viewZoom();const int s=std::max(1,static_cast<int>(std::round(3*z)));{const int x=worldX(n.x),y=surfaceY(n.x,n.y);const bool inSight=visible(n.x,n.y);if(n.kind==NodeKind::Tree){
+  void drawNode(const Node&n){const double z=viewZoom();const int s=std::max(1,static_cast<int>(std::round(3*z)));{const int x=worldX(n.x),y=surfaceY(n.x,n.y);constexpr bool inSight=true;if(n.kind==NodeKind::Tree){
 #ifdef RR_HAS_SDL
         std::uint32_t treeHash=static_cast<std::uint32_t>(n.x/TileSize)*1664525u+static_cast<std::uint32_t>(n.y/TileSize)*1013904223u;
         const bool young=(treeHash%6u)==0;const auto sap=artImages.find("sapling");
@@ -908,9 +959,8 @@ struct Frontend {
     for(;it!=props.end()&&it->dy<maxDy;++it){
       const double wx=originX+it->dx*TileSize,wy=originY+it->dy*TileSize;
       if(wx<minX||wx>maxX)continue;
-      const auto&t=game.tileAt(wx,wy);
-      if(!t.seen)continue;
-      const bool inSight=t.visible;
+      if(!fogMask.intersects(propBox(wx,wy),false))continue;
+      constexpr bool inSight=true;
       const int x=worldX(wx),y=surfaceY(wx,wy);
       switch(it->kind){
         case frontier::PropKind::Fence:
