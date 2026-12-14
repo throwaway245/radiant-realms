@@ -810,14 +810,14 @@ void Engine::updateFog(){
   for(auto&t:tiles_)t.visible=false;
   const double vision=weather_==Weather::Rain?.72:weather_==Weather::Snow?.82:1.0;
   for(const auto&u:units_)if(u.faction==Faction::Player){
-    int base=5;switch(u.kind){case UnitKind::Warden:base=8;break;case UnitKind::Spearman:case UnitKind::Swordsman:base=6;break;case UnitKind::Archer:case UnitKind::Sunweaver:case UnitKind::PrismPaladin:base=7;break;case UnitKind::ShadowArcher:case UnitKind::DreadWarlord:base=7;break;case UnitKind::Raider:case UnitKind::OrcBrute:base=6;break;case UnitKind::Villager:break;}
+    int base=6;switch(u.kind){case UnitKind::Warden:base=9;break;case UnitKind::Spearman:case UnitKind::Swordsman:base=7;break;case UnitKind::Archer:case UnitKind::Sunweaver:case UnitKind::PrismPaladin:base=8;break;case UnitKind::ShadowArcher:case UnitKind::DreadWarlord:base=8;break;case UnitKind::Raider:case UnitKind::OrcBrute:base=7;break;case UnitKind::Villager:break;}
     const auto& cell = tileAt(u.x, u.y);
     const int high = cell.elevated() && !cell.slope() ? 2 : 0;
     reveal(u.x,u.y,std::max(2,static_cast<int>(std::lround((base+high)*vision))));
   }
   for(const auto&b:buildings_)if(b.faction==Faction::Player){
-    int base=4;switch(b.kind){case BuildingKind::Keep:base=18+(keepTier_>=2?2:0);break;case BuildingKind::Windmill:case BuildingKind::Barracks:case BuildingKind::ArcheryRange:base=5;break;case BuildingKind::Watchtower:base=10;break;case BuildingKind::SunSanctum:base=6;break;case BuildingKind::StoneWall:base=2;break;default:base=4;break;}
-    if(b.buildProgress<1)base=std::min(base,3);else if(tileAt(b.x, b.y).elevated())base+=2;
+    int base=5;switch(b.kind){case BuildingKind::Keep:base=19+(keepTier_>=2?2:0);break;case BuildingKind::Windmill:case BuildingKind::Barracks:case BuildingKind::ArcheryRange:base=6;break;case BuildingKind::Watchtower:base=11;break;case BuildingKind::SunSanctum:base=7;break;case BuildingKind::StoneWall:base=3;break;default:base=5;break;}
+    if(b.buildProgress<1)base=std::min(base,4);else if(tileAt(b.x, b.y).elevated())base+=2;
     reveal(b.x,b.y,std::max(2,static_cast<int>(std::lround(base*vision))));
   }
 }
