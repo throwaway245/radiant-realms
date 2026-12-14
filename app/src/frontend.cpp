@@ -109,7 +109,8 @@ struct Frontend {
   // every canvas pixel occupies a whole block of real screen pixels (crisp
   // pixel art) and the frame costs one texture upload instead of thousands of
   // immediate-mode draw calls.
-  SDL_Texture* pixelCanvas{}; std::vector<std::uint32_t> pixelBuffer; int canvasW{RenderCanvasW}, canvasH{RenderCanvasH}; double uToCanvas{1.0}, vToCanvas{1.0};
+  SDL_Texture* pixelCanvas{}; std::vector<std::uint32_t> pixelBuffer, fogTexturePixels; int canvasW{RenderCanvasW}, canvasH{RenderCanvasH}; double uToCanvas{1.0}, vToCanvas{1.0};
+  bool fogClipDrawing{}, fogTextureUploaded{};
   int uiW{0}, uiH{0}; double u{1.0}; int uiOffX{0}, uiOffY{0}; bool uiMode{false};
   double viewZ{1}, viewOX{0}, viewOY{0};
   int worldX(double x)const{return static_cast<int>(std::lround(x*viewZ+viewOX));}
@@ -247,6 +248,14 @@ struct Frontend {
     shutdownGraphics();
 #endif
   }
+  struct FogClipScope {
+    Frontend& frontend;
+    bool wasClipping;
+    explicit FogClipScope(Frontend& owner,bool enabled=true) : frontend(owner), wasClipping(owner.fogClipDrawing) {
+      if(enabled)frontend.fogClipDrawing=true;
+    }
+    ~FogClipScope() { frontend.fogClipDrawing = wasClipping; }
+  };
 #ifdef RR_HAS_SDL
   void shutdownGraphics(){gpuCanvas.reset();if(pixelCanvas){SDL_DestroyTexture(pixelCanvas);pixelCanvas=nullptr;}}
   bool loadArt(const char*file,const char*key,bool dim,int cropX=0,int cropY=0,int cropW=0,int cropH=0,bool hearth=false,bool keyedGrass=false){
@@ -351,6 +360,10 @@ struct Frontend {
 #ifdef RR_HAS_SDL
     if(gpuCanvas&&gpuCanvas->ready()){
       if(dstX>=canvasW||dstY>=canvasH||dstX+dstW<=0||dstY+dstH<=0)return true;
+      if(fogClipDrawing){
+        return gpuCanvas->spriteMasked(key,dstX,dstY,dstW,dstH,flip,static_cast<Uint8>(alpha),
+          fogTexturePixels.data(),canvasW,canvasH);
+      }
       return gpuCanvas->sprite(key,dstX,dstY,dstW,dstH,flip,static_cast<Uint8>(alpha));
     }
 #endif
@@ -362,8 +375,9 @@ struct Frontend {
     for(int y=y0;y<y1;++y){
       const std::uint32_t*src=scaled->pixels.data()+static_cast<size_t>(y-dstY)*dstW+(x0-dstX);
       std::uint32_t*dst=pixelBuffer.data()+static_cast<size_t>(y)*canvasW+x0;
-      if(scaled->opaque&&alpha>=255){std::memcpy(dst,src,static_cast<size_t>(x1-x0)*sizeof(std::uint32_t));continue;}
+      if(scaled->opaque&&alpha>=255&&!fogClipDrawing){std::memcpy(dst,src,static_cast<size_t>(x1-x0)*sizeof(std::uint32_t));continue;}
       for(int x=x0;x<x1;++x,++src,++dst){
+        if(fogClipDrawing&&fogged(x,y))continue;
         const std::uint32_t s=*src;const unsigned sa=((s>>24)&255)*static_cast<unsigned>(alpha)/255;if(!sa)continue;
         const unsigned sr=(s>>16)&255,sg=(s>>8)&255,sb=s&255;
         if(sa>=255){*dst=0xff000000u|(sr<<16)|(sg<<8)|sb;continue;}
@@ -393,6 +407,7 @@ struct Frontend {
 #ifdef RR_HAS_SDL
     canvasW=pickCanvasWidth(ViewW,ViewH);canvasH=RenderCanvasH;
     uToCanvas=static_cast<double>(canvasW)/DesignW;vToCanvas=static_cast<double>(canvasH)/DesignH;
+    fogTexturePixels.assign(static_cast<size_t>(canvasW)*canvasH,0);
     if(gpuCanvas&&gpuCanvas->ready()){gpuCanvas->resize(canvasW,canvasH);return;}
     if(display->gpu){
       std::unordered_map<std::string,GpuCanvas::ImageView> views;views.reserve(artImages.size());
@@ -410,6 +425,22 @@ struct Frontend {
 #endif
   }
   static std::uint32_t argb(const char*hex){if(!hex||hex[0]!='#')return 0xff000000u;unsigned r=0,g=0,b=0;std::sscanf(hex,"#%2x%2x%2x",&r,&g,&b);return 0xff000000u|(r<<16)|(g<<8)|b;}
+  bool fogged(int x,int y)const{
+    if(x<0||y<0||x>=canvasW||y>=canvasH)return false;
+    if(fogTexturePixels.size()!=static_cast<size_t>(canvasW)*canvasH)return true;
+    return (fogTexturePixels[static_cast<size_t>(y)*canvasW+x]>>24)!=0;
+  }
+  template<typename DrawRun>
+  void forEachVisibleFogRun(int x0,int y0,int x1,int y1,DrawRun&& drawRun)const{
+    for(int y=y0;y<y1;++y){
+      int runStart=-1;
+      for(int x=x0;x<=x1;++x){
+        const bool visible=x<x1&&!fogged(x,y);
+        if(visible&&runStart<0)runStart=x;
+        else if(!visible&&runStart>=0){drawRun(runStart,y,x-runStart);runStart=-1;}
+      }
+    }
+  }
   void clearPixelCanvas(std::uint32_t colour){
 #ifdef RR_HAS_SDL
     if(gpuCanvas&&gpuCanvas->ready()){gpuCanvas->beginFrame(colour);return;}
@@ -420,9 +451,18 @@ struct Frontend {
     int x0=std::max(0,x),y0=std::max(0,y),x1=std::min(canvasW,x+w),y1=std::min(canvasH,y+h);
     if(x0>=x1||y0>=y1)return;
 #ifdef RR_HAS_SDL
-    if(gpuCanvas&&gpuCanvas->ready()){gpuCanvas->fill(x0,y0,x1-x0,y1-y0,colour);return;}
+    if(gpuCanvas&&gpuCanvas->ready()){
+      if(fogClipDrawing)forEachVisibleFogRun(x0,y0,x1,y1,[&](int runX,int row,int runW){gpuCanvas->fill(runX,row,runW,1,colour);});
+      else gpuCanvas->fill(x0,y0,x1-x0,y1-y0,colour);
+      return;
+    }
 #endif
-    for(int row=y0;row<y1;++row){std::uint32_t*target=pixelBuffer.data()+static_cast<size_t>(row)*canvasW;std::fill(target+x0,target+x1,colour);}
+    if(fogClipDrawing){
+      forEachVisibleFogRun(x0,y0,x1,y1,[&](int runX,int row,int runW){
+        std::uint32_t*target=pixelBuffer.data()+static_cast<size_t>(row)*canvasW;
+        std::fill(target+runX,target+runX+runW,colour);
+      });
+    }else for(int row=y0;row<y1;++row){std::uint32_t*target=pixelBuffer.data()+static_cast<size_t>(row)*canvasW;std::fill(target+x0,target+x1,colour);}
   }
   // Alpha-blended fill; alpha 0-255 scaled by pct/100.
   void cBlend(int x,int y,int w,int h,std::uint32_t colour,int alpha){
@@ -431,14 +471,23 @@ struct Frontend {
     if(x0>=x1||y0>=y1)return;
     if(alpha>=255){cFill(x0,y0,x1-x0,y1-y0,colour);return;}
 #ifdef RR_HAS_SDL
-    if(gpuCanvas&&gpuCanvas->ready()){gpuCanvas->fill(x0,y0,x1-x0,y1-y0,colour,static_cast<Uint8>(std::min(255,alpha)));return;}
+    if(gpuCanvas&&gpuCanvas->ready()){
+      if(fogClipDrawing)forEachVisibleFogRun(x0,y0,x1,y1,[&](int runX,int row,int runW){gpuCanvas->fill(runX,row,runW,1,colour,static_cast<Uint8>(std::min(255,alpha)));});
+      else gpuCanvas->fill(x0,y0,x1-x0,y1-y0,colour,static_cast<Uint8>(std::min(255,alpha)));
+      return;
+    }
 #endif
     const unsigned sr=(colour>>16)&255,sg=(colour>>8)&255,sb=colour&255,sa=static_cast<unsigned>(std::min(255,alpha));
-    for(int row=y0;row<y1;++row){std::uint32_t*target=pixelBuffer.data()+static_cast<size_t>(row)*canvasW+x0;
-      for(int col=x0;col<x1;++col,++target){const std::uint32_t dst=*target;const unsigned dr=(dst>>16)&255,dg=(dst>>8)&255,db=dst&255;
-        *target=0xff000000u|((((sr*sa+dr*(255-sa))/255)&255)<<16)|((((sg*sa+dg*(255-sa))/255)&255)<<8)|(((sb*sa+db*(255-sa))/255)&255);}}
+    const auto blendRun=[&](int runX,int row,int runW){
+      std::uint32_t*target=pixelBuffer.data()+static_cast<size_t>(row)*canvasW+runX;
+      for(int col=0;col<runW;++col,++target){const std::uint32_t dst=*target;const unsigned dr=(dst>>16)&255,dg=(dst>>8)&255,db=dst&255;
+        *target=0xff000000u|((((sr*sa+dr*(255-sa))/255)&255)<<16)|((((sg*sa+dg*(255-sa))/255)&255)<<8)|(((sb*sa+db*(255-sa))/255)&255);}
+    };
+    if(fogClipDrawing)forEachVisibleFogRun(x0,y0,x1,y1,blendRun);
+    else for(int row=y0;row<y1;++row)blendRun(x0,row,x1-x0);
   }
   void cSet(int x,int y,std::uint32_t colour){if(x<0||y<0||x>=canvasW||y>=canvasH)return;
+    if(fogClipDrawing&&fogged(x,y))return;
 #ifdef RR_HAS_SDL
     if(gpuCanvas&&gpuCanvas->ready()){gpuCanvas->fill(x,y,1,1,colour);return;}
 #endif
@@ -701,18 +750,42 @@ struct Frontend {
   bool onMinimap(int x,int y)const{const int mapW=196,mapH=104,px=uiW-mapW-24,py=HeaderH+118;return x>=px-2&&x<px+mapW+2&&y>=py-2&&y<py+mapH+2;}
   void panFromMinimap(int x,int y){const int mapW=196,mapH=104,px=uiW-mapW-24,py=HeaderH+118;const double wx=(x-px)*game.width()*TileSize/mapW,wy=(y-py)*game.height()*TileSize/mapH;const double z=viewZoom();camX=wx-ViewW/(2*z);camY=wy-ViewH/(2*z);clampCamera();}
   const Building* selectedBuilding()const{for(const auto&b:game.buildings())if(b.id==game.selectedBuildingId())return &b;return nullptr;}
-  void drawBuildingRange(){const auto*b=selectedBuilding();if(!b||!visible(*b))return;double range=b->kind==BuildingKind::Watchtower?275:b->kind==BuildingKind::Stronghold?255:b->kind==BuildingKind::EnemyTower?250:0;if(range<=0)return;
+  void drawBuildingRange(){const auto*b=selectedBuilding();if(!b||!visible(*b))return;FogClipScope clip(*this,b->faction==Faction::Enemy);double range=b->kind==BuildingKind::Watchtower?275:b->kind==BuildingKind::Stronghold?255:b->kind==BuildingKind::EnemyTower?250:0;if(range<=0)return;
     if(game.tileAt(b->x, b->y).elevated())range+=48;
     const double z=viewZoom();
     const int r=static_cast<int>(range*z);
     cDashedEllipse(worldX(b->x),surfaceY(b->x,b->y),r,r,argb("#d9c86b"),std::max(1,static_cast<int>(std::round(2*z))));}
-  void drawBuildingSelection(){const auto*b=selectedBuilding();if(!b||!visible(*b))return;const double z=viewZoom();const int cx=worldX(b->x),cy=surfaceY(b->x,b->y),hx=static_cast<int>(b->width*TileSize*z/2),hy=static_cast<int>(b->height*TileSize*z/2);const char*shade=b->faction==Faction::Player?"#f8e5a9":"#d86b6a";for(int dx:{-1,1})for(int dy:{-1,1}){const int x=cx+dx*hx,y=cy+dy*hy;line(x+(dx>0?-15:0),y,x+(dx>0?1:16),y,shade);line(x,y+(dy>0?-11:0),x,y+(dy>0?1:12),shade);}if(b->rallySet&&game.canSetRallyPoint(b->id)){const int startX=worldX(b->x),startY=surfaceY(b->x,b->y,b->height*TileSize*.5+8),targetX=worldX(b->rallyX),targetY=surfaceY(b->rallyX,b->rallyY);cLine(startX,startY,targetX,targetY,argb("#d9b976"),std::max(1,static_cast<int>(z)));const int radius=std::max(5,static_cast<int>(11*z));cEllipse(targetX,targetY,radius,radius/2+2,argb("#f0d48a"),false,std::max(1,static_cast<int>(z)));cEllipse(targetX,targetY,std::max(2,radius/3),std::max(2,radius/6),argb("#f0d48a"),true);}}
-  void drawGroundEffects(){const double z=viewZoom();for(const auto&e:game.groundEffects())if(visible(e.x,e.y)){const double progress=1.0-e.life/std::max(.001,e.maxLife),scale=e.kind==GroundEffectKind::SolarFlare?.72+.28*progress:.4+.7*progress;
-    const int rx=std::max(2,static_cast<int>(std::round(e.radius*scale*z))),ry=e.kind==GroundEffectKind::SolarFlare?rx:std::max(2,static_cast<int>(std::round(e.radius*.65*scale*z)));
-    cEllipse(worldX(e.x),surfaceY(e.x,e.y),rx,ry,argb(e.color.c_str()),false,std::max(1,static_cast<int>(std::round((e.kind==GroundEffectKind::SolarFlare?4:3)*z))));
-    if(e.kind==GroundEffectKind::SolarFlare){const int x=worldX(e.x),y=surfaceY(e.x,e.y),arm=static_cast<int>(7*z);line(x-arm,y,x+arm,y,"#fff4c4");line(x,y-arm,x,y+arm,"#fff4c4");}}}
-  void drawProjectiles(){const double z=viewZoom();for(const auto&p:game.projectiles())if(visible(p.x,p.y)){const int x=worldX(p.x),y=surfaceY(p.x,p.y);const char*shade=p.kind==UnitKind::Sunweaver?"#d6a7ff":p.faction==Faction::Enemy?"#d9827c":"#f5df9a";if(p.kind==UnitKind::Sunweaver){circle(x,y,std::max(4,static_cast<int>(5*z)),"#553b75","#342b3d");circle(x,y,std::max(2,static_cast<int>(3*z)),"#f3d8ff","#a989cf");}else{const double dx=p.targetX-p.x,dy=p.targetY-p.y,len=std::max(1.0,std::hypot(dx,dy)),ux=dx/len,uy=dy/len,px=-uy,py=ux;const int tailX=x-static_cast<int>(ux*7*z),tailY=y-static_cast<int>(uy*7*z),tipX=x+static_cast<int>(ux*3*z),tipY=y+static_cast<int>(uy*3*z);line(tailX+static_cast<int>(px*2*z),tailY+static_cast<int>(py*2*z),tipX+static_cast<int>(px*2*z),tipY+static_cast<int>(py*2*z),"#393239");line(tailX,tailY,tipX,tipY,shade);line(tipX,tipY,tipX-static_cast<int>((ux+px*.8)*4*z),tipY-static_cast<int>((uy+py*.8)*4*z),"#f0e2c1");line(tipX,tipY,tipX-static_cast<int>((ux-px*.8)*4*z),tipY-static_cast<int>((uy-py*.8)*4*z),shade);}}}
-  void drawEffects(){const double z=viewZoom();for(const auto&p:game.particles())if(visible(p.x,p.y)){const int x=worldX(p.x),y=surfaceY(p.x,p.y,-p.z),size=std::max(1,static_cast<int>(std::round(p.size*z)));rect(x-1,y-1,size+2,size+2,"#28262d");rect(x,y,size,size,p.color.c_str());}for(const auto&t:game.floatingTexts())if(visible(t.x,t.y+20)){const int x=worldX(t.x),y=surfaceY(t.x,t.y);text(x+1,y+1,t.text,"#28262d");text(x,y,t.text,t.color.c_str());}}
+  void drawBuildingSelection(){const auto*b=selectedBuilding();if(!b||!visible(*b))return;FogClipScope clip(*this,b->faction==Faction::Enemy);const double z=viewZoom();const int cx=worldX(b->x),cy=surfaceY(b->x,b->y),hx=static_cast<int>(b->width*TileSize*z/2),hy=static_cast<int>(b->height*TileSize*z/2);const char*shade=b->faction==Faction::Player?"#f8e5a9":"#d86b6a";for(int dx:{-1,1})for(int dy:{-1,1}){const int x=cx+dx*hx,y=cy+dy*hy;line(x+(dx>0?-15:0),y,x+(dx>0?1:16),y,shade);line(x,y+(dy>0?-11:0),x,y+(dy>0?1:12),shade);}if(b->rallySet&&game.canSetRallyPoint(b->id)){const int startX=worldX(b->x),startY=surfaceY(b->x,b->y,b->height*TileSize*.5+8),targetX=worldX(b->rallyX),targetY=surfaceY(b->rallyX,b->rallyY);cLine(startX,startY,targetX,targetY,argb("#d9b976"),std::max(1,static_cast<int>(z)));const int radius=std::max(5,static_cast<int>(11*z));cEllipse(targetX,targetY,radius,radius/2+2,argb("#f0d48a"),false,std::max(1,static_cast<int>(z)));cEllipse(targetX,targetY,std::max(2,radius/3),std::max(2,radius/6),argb("#f0d48a"),true);}}
+  void drawGroundEffects(){
+    const double z=viewZoom();
+    for(const auto&e:game.groundEffects())if(visible(e.x,e.y)){
+      FogClipScope clip(*this);
+      const double progress=1.0-e.life/std::max(.001,e.maxLife),scale=e.kind==GroundEffectKind::SolarFlare?.72+.28*progress:.4+.7*progress;
+      const int rx=std::max(2,static_cast<int>(std::round(e.radius*scale*z))),ry=e.kind==GroundEffectKind::SolarFlare?rx:std::max(2,static_cast<int>(std::round(e.radius*.65*scale*z)));
+      cEllipse(worldX(e.x),surfaceY(e.x,e.y),rx,ry,argb(e.color.c_str()),false,std::max(1,static_cast<int>(std::round((e.kind==GroundEffectKind::SolarFlare?4:3)*z))));
+      if(e.kind==GroundEffectKind::SolarFlare){const int x=worldX(e.x),y=surfaceY(e.x,e.y),arm=static_cast<int>(7*z);line(x-arm,y,x+arm,y,"#fff4c4");line(x,y-arm,x,y+arm,"#fff4c4");}
+    }
+  }
+  void drawProjectiles(){
+    const double z=viewZoom();
+    for(const auto&p:game.projectiles())if(visible(p.x,p.y)){
+      FogClipScope clip(*this);
+      const int x=worldX(p.x),y=surfaceY(p.x,p.y);const char*shade=p.kind==UnitKind::Sunweaver?"#d6a7ff":p.faction==Faction::Enemy?"#d9827c":"#f5df9a";
+      if(p.kind==UnitKind::Sunweaver){circle(x,y,std::max(4,static_cast<int>(5*z)),"#553b75","#342b3d");circle(x,y,std::max(2,static_cast<int>(3*z)),"#f3d8ff","#a989cf");}
+      else{const double dx=p.targetX-p.x,dy=p.targetY-p.y,len=std::max(1.0,std::hypot(dx,dy)),ux=dx/len,uy=dy/len,px=-uy,py=ux;const int tailX=x-static_cast<int>(ux*7*z),tailY=y-static_cast<int>(uy*7*z),tipX=x+static_cast<int>(ux*3*z),tipY=y+static_cast<int>(uy*3*z);line(tailX+static_cast<int>(px*2*z),tailY+static_cast<int>(py*2*z),tipX+static_cast<int>(px*2*z),tipY+static_cast<int>(py*2*z),"#393239");line(tailX,tailY,tipX,tipY,shade);line(tipX,tipY,tipX-static_cast<int>((ux+px*.8)*4*z),tipY-static_cast<int>((uy+py*.8)*4*z),"#f0e2c1");line(tipX,tipY,tipX-static_cast<int>((ux-px*.8)*4*z),tipY-static_cast<int>((uy-py*.8)*4*z),shade);}
+    }
+  }
+  void drawEffects(){
+    const double z=viewZoom();
+    for(const auto&p:game.particles())if(visible(p.x,p.y)){
+      FogClipScope clip(*this);
+      const int x=worldX(p.x),y=surfaceY(p.x,p.y,-p.z),size=std::max(1,static_cast<int>(std::round(p.size*z)));rect(x-1,y-1,size+2,size+2,"#28262d");rect(x,y,size,size,p.color.c_str());
+    }
+    for(const auto&t:game.floatingTexts())if(visible(t.x,t.y+20)){
+      FogClipScope clip(*this);
+      const int x=worldX(t.x),y=surfaceY(t.x,t.y);text(x+1,y+1,t.text,"#28262d");text(x,y,t.text,t.color.c_str());
+    }
+  }
   // ---------------------------------------------------------------------
   // Depth-sorted scene. Nodes, buildings and units used to be drawn in ~60
   // horizontal strips, which multiplied every scan over the entity lists by the
@@ -755,8 +828,18 @@ struct Frontend {
       while(propLayer<512&&propBucketY(propLayer)<item.sortY){drawFrontierProps(propBucketY(propLayer),propBucketY(propLayer+1));++propLayer;}
       switch(item.kind){
         case SceneKind::Node:drawNode(*static_cast<const Node*>(item.item));break;
-        case SceneKind::Building:drawBuilding(*static_cast<const Building*>(item.item));break;
-        case SceneKind::Unit:drawUnit(*static_cast<const Unit*>(item.item));break;
+        case SceneKind::Building:{
+          const auto&building=*static_cast<const Building*>(item.item);
+          if(building.faction==Faction::Enemy){FogClipScope clip(*this);drawBuilding(building);}
+          else drawBuilding(building);
+          break;
+        }
+        case SceneKind::Unit:{
+          const auto&unit=*static_cast<const Unit*>(item.item);
+          if(unit.faction==Faction::Enemy){FogClipScope clip(*this);drawUnit(unit);}
+          else drawUnit(unit);
+          break;
+        }
         case SceneKind::Decoration:drawDecoration(*static_cast<const Decoration*>(item.item), z);break;
       }
     }
@@ -767,25 +850,79 @@ struct Frontend {
   double propBucketY(int layer)const{return layer*PropBucket;}
   int propLayerFor(double worldY)const{return static_cast<int>(std::floor(worldY/PropBucket));}
   static constexpr double propBucketHeight(){return PropBucket;}
-  // Draw after the scene so both static and friendly sprites are clipped at fog edges.
-  void drawFogOverlay(int left,int top,int right,int bottom){
-    for(int ty=top;ty<bottom;++ty)for(int tx=left;tx<right;++tx){
-      const auto&t=game.tile(tx,ty);
-      if(t.visible&&t.terrain!=Terrain::Void)continue;
-      const auto row=hills::span(game,tx,ty);
-      const int sx=worldX(tx*TileSize),sy=worldY(row.top);
-      const int sw=worldX((tx+1)*TileSize)-sx;
-      if(!t.seen||t.terrain==Terrain::Void){
-        const int groundY=worldY((ty+1)*TileSize);
-        rectPx(sx,sy,sw,groundY-sy,"#080a10");
-        continue;
+  void fogBlendPixel(int x,int y,std::uint32_t color,unsigned alpha){
+    if(x<0||y<0||x>=canvasW||y>=canvasH||alpha==0)return;
+    const size_t index=static_cast<size_t>(y)*canvasW+x;
+    const std::uint32_t dst=fogTexturePixels[index];
+    const unsigned dstA=dst>>24,inv=255-alpha;
+    const unsigned outA=alpha+(dstA*inv+127)/255;
+    const auto channel=[&](unsigned shift){
+      const unsigned src=(color>>shift)&255,d=(dst>>shift)&255;
+      return (src*alpha+(d*dstA*inv+127)/255+outA/2)/outA;
+    };
+    fogTexturePixels[index]=(outA<<24)|(channel(16)<<16)|(channel(8)<<8)|channel(0);
+  }
+  void fillFogTexture(int x,int y,int w,int h,std::uint32_t color,unsigned alpha){
+    const int x0=std::max(0,x),y0=std::max(0,y),x1=std::min(canvasW,x+w),y1=std::min(canvasH,y+h);
+    for(int row=y0;row<y1;++row)for(int col=x0;col<x1;++col)fogBlendPixel(col,row,color,alpha);
+  }
+  // Build the full-canvas fog layer before scene objects need its alpha mask.
+  void buildFogTexture(int left,int top,int right,int bottom){
+    std::fill(fogTexturePixels.begin(),fogTexturePixels.end(),0);
+    fogTextureUploaded=false;
+    if(!editing()){
+      for(int ty=top;ty<bottom;++ty)for(int tx=left;tx<right;++tx){
+        const auto&t=game.tile(tx,ty);
+        if(t.visible&&t.terrain!=Terrain::Void)continue;
+        const auto row=hills::span(game,tx,ty);
+        const int sx=worldX(tx*TileSize),sy=worldY(row.top);
+        const int sw=worldX((tx+1)*TileSize)-sx;
+        if(!t.seen||t.terrain==Terrain::Void){
+          const int groundY=worldY((ty+1)*TileSize);
+          fillFogTexture(sx,sy,sw,groundY-sy,0xff080a10u,255);
+          continue;
+        }
+        const auto&south=game.tile(tx,ty+1);
+        const int wallHeight=hills::faceHeight(t,south);
+        const bool southFace=(hills::rim(game,tx,ty)&hills::South)&&wallHeight>0;
+        const int baseY=worldY((ty+1)*TileSize-hills::edgeLift(south,t));
+        const int sh=worldY(row.bottom)-sy;
+        fillFogTexture(sx,sy,sw,southFace?baseY-sy:sh,0xff131a2bu,t.terrain==Terrain::Water?110:118);
       }
-      const auto&south=game.tile(tx,ty+1);
-      const int wallHeight=hills::faceHeight(t,south);
-      const bool southFace=(hills::rim(game,tx,ty)&hills::South)&&wallHeight>0;
-      const int baseY=worldY((ty+1)*TileSize-hills::edgeLift(south,t));
-      const int sh=worldY(row.bottom)-sy;
-      cBlend(sx,sy,sw,southFace?baseY-sy:sh,argb("#131a2b"),t.terrain==Terrain::Water?110:118);
+    }
+#ifdef RR_HAS_SDL
+    if(gpuCanvas&&gpuCanvas->ready())fogTextureUploaded=gpuCanvas->uploadFogTexture(fogTexturePixels.data());
+#endif
+  }
+  void drawFogTexture(){
+#ifdef RR_HAS_SDL
+    if(gpuCanvas&&gpuCanvas->ready()){
+      if(fogTextureUploaded){gpuCanvas->fogOverlay();return;}
+      SDL_Log("Could not upload the fog texture: %s",SDL_GetError());
+      for(int y=0;y<canvasH;++y){
+        int x=0;
+        while(x<canvasW){
+          const std::uint32_t fog=fogTexturePixels[static_cast<size_t>(y)*canvasW+x];
+          if((fog>>24)==0){++x;continue;}
+          int end=x+1;
+          while(end<canvasW&&fogTexturePixels[static_cast<size_t>(y)*canvasW+end]==fog)++end;
+          cBlend(x,y,end-x,1,fog|0xff000000u,static_cast<int>(fog>>24));
+          x=end;
+        }
+      }
+      return;
+    }
+#endif
+    if(pixelBuffer.size()!=fogTexturePixels.size())return;
+    for(size_t i=0;i<fogTexturePixels.size();++i){
+      const std::uint32_t fog=fogTexturePixels[i];const unsigned alpha=fog>>24;
+      if(alpha==0)continue;
+      if(alpha==255){pixelBuffer[i]=0xff000000u|(fog&0x00ffffffu);continue;}
+      const std::uint32_t dst=pixelBuffer[i];const unsigned inv=255-alpha;
+      const unsigned sr=(fog>>16)&255,sg=(fog>>8)&255,sb=fog&255;
+      const unsigned dr=(dst>>16)&255,dg=(dst>>8)&255,db=dst&255;
+      pixelBuffer[i]=0xff000000u|((((sr*alpha+dr*inv)/255)&255)<<16)|
+        ((((sg*alpha+dg*inv)/255)&255)<<8)|(((sb*alpha+db*inv)/255)&255);
     }
   }
   void drawWorld(){
@@ -875,6 +1012,7 @@ struct Frontend {
         cBlend(sx, sy, 1, worldY(row.bottom) - sy, 0xff102039, 40);
       }
     }
+    buildFogTexture(left,top,right,bottom);
     drawBuildingRange();drawGroundEffects();
     drawSortedScene(z);
     drawBuildingSelection();drawProjectiles();drawEffects();
@@ -889,7 +1027,7 @@ struct Frontend {
       const int w=std::abs(startX-mx),h=std::abs(startY-my);
       if(w>0&&h>0){const std::uint32_t sel=argb("#f0d17b");cFill(x,y,w,1,sel);cFill(x,y+h-1,w,1,sel);cFill(x,y,1,h,sel);cFill(x+w-1,y,1,h,sel);}}
     drawWeather();
-    drawFogOverlay(left,top,right,bottom);
+    drawFogTexture();
   }
   double trainingTime(UnitKind k)const{switch(k){case UnitKind::Villager:return 5;case UnitKind::Warden:return 12;case UnitKind::Spearman:return 6;case UnitKind::Swordsman:return 8;case UnitKind::Archer:return 6.5;case UnitKind::Sunweaver:return 9;case UnitKind::PrismPaladin:return 12;default:return 1;}}
   std::pair<int,int> specFootprint(BuildingKind b)const{return buildingFootprint(b);}
@@ -966,6 +1104,7 @@ struct Frontend {
         rect(x+3*s,y-15*s,3*s,2*s,"#c18a48");
         rect(x+5*s,y-7*s,3*s,2*s,"#efc56d");
         if(inSight&&static_cast<int>(game.elapsed()*4+n.x/TileSize)%5==0){
+          FogClipScope clip(*this);
           const int glitter=std::max(2,static_cast<int>(2*z));
           rect(x-static_cast<int>(3*z),y-static_cast<int>(18*z),glitter,glitter,"#fff1be");
         }
@@ -1031,6 +1170,7 @@ struct Frontend {
           rect(x-2*s,y-13*s,4*s,13*s,"#80563f","#342c32");
           rect(x-4*s,y-16*s,8*s,4*s,"#c46845","#49343a");
           if(inSight){
+            FogClipScope clip(*this);
             const int f=((flicker+static_cast<int>(it->dx*3))&1);
             rect(x-2*s,y-(19+f)*s,4*s,(4+f)*s,"#ffe182");
             rect(x-1*s,y-(21+f)*s,2*s,2*s,"#fff6c8");
@@ -1041,6 +1181,7 @@ struct Frontend {
           rect(x-3*s,y-12*s,6*s,12*s,"#4b3b49","#241e27");
           rect(x-5*s,y-15*s,10*s,4*s,"#7b4250","#241e27");
           if(inSight){
+            FogClipScope clip(*this);
             const int f=((flicker+static_cast<int>(it->dy*5))&1);
             rect(x-3*s,y-(18+f)*s,6*s,(4+f)*s,"#e3634b");
             rect(x-1*s,y-(20+f)*s,2*s,3*s,"#f8c668");
@@ -1102,7 +1243,7 @@ struct Frontend {
           shadowEllipse(x,y+2*s,16*s,6*s,"#34343a");
           rect(x-5*s,y-18*s,10*s,19*s,"#7d8388","#2e3138");
           rect(x-3*s,y-21*s,6*s,4*s,"#a7aca8","#2e3138");
-          if(inSight)rect(x-1*s,y-13*s,2*s,6*s,"#84c7c0");
+          if(inSight){FogClipScope clip(*this);rect(x-1*s,y-13*s,2*s,6*s,"#84c7c0");}
           break;
         }
         case frontier::PropKind::StoneWell: {
