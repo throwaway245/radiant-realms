@@ -46,42 +46,45 @@ def figure(w,h,mode='idle',phase=0):
  # A profile silhouette: brim projects to the right, single eye/nose face right.
  if mode=='idle': ox,oy=2,2; stride=0; bob=(1 if phase in (1,2,7,8) else 0)
  elif mode=='walk': ox,oy=8,4; stride=[-2,-1,0,1,2,1,0,-1][phase]; bob=[0,1,2,1,0,1,2,1][phase]//2
- else: ox,oy=2,2; stride=0; bob=0
+ else: ox,oy=12,2; stride=0; bob=0
  oy+=bob
- # Hat, low broad brim and rounded crown, asymmetric toward facing direction.
- g.rect(ox+2,oy+1,ox+9,oy+2,HATD)
- g.rect(ox+3,oy,ox+8,oy+1,HAT)
- g.rect(ox+4,oy,ox+7,oy,HATL)
- g.rect(ox+6,oy+2,ox+11,oy+2,HAT)
- # Head, cheek and nose facing right.
- g.rect(ox+4,oy+3,ox+9,oy+7,SKIN)
- g.rect(ox+8,oy+5,ox+11,oy+6,SKIN)
- g.dot(ox+6,oy+4,HAIR)             # visible single eye
- g.dot(ox+10,oy+5,SKIND)           # nose/cheek shadow
- g.rect(ox+3,oy+3,ox+4,oy+6,HAIR) # back hair under hat
- # Neck and tunic: visible front edge to the right with gold collar.
- g.rect(ox+6,oy+7,ox+8,oy+8,SKIN)
- g.rect(ox+3,oy+8,ox+9,oy+15,TUNIC)
- g.rect(ox+3,oy+8,ox+4,oy+14,TUNICL)
- g.rect(ox+8,oy+9,ox+9,oy+14,TUNICS)
- g.rect(ox+7,oy+8,ox+9,oy+8,GOLD)
- g.rect(ox+4,oy+14,ox+9,oy+14,BELT);g.dot(ox+8,oy+14,BUCKLE)
- # Near arm, hanging or actively holding tool; sleeve and hand have profile shape.
+ # Familiar straw hat silhouette: broad brim, softly stepped crown, light band.
+ g.rect(ox+2,oy+2,ox+12,oy+3,HATD)
+ g.rect(ox+3,oy+1,ox+11,oy+2,HAT)
+ g.rect(ox+4,oy,ox+9,oy+1,HAT)
+ g.rect(ox+5,oy,ox+8,oy,HATL)
+ g.rect(ox+9,oy+2,ox+13,oy+2,HATL)
+ # Round chibi head; nose and one readable eye point to the right.
+ g.rect(ox+4,oy+4,ox+10,oy+8,SKIN)
+ g.rect(ox+9,oy+6,ox+12,oy+7,SKIN)
+ g.rect(ox+5,oy+8,ox+9,oy+8,SKIN)
+ g.dot(ox+8,oy+5,HAIR)             # visible profile eye
+ g.dot(ox+11,oy+6,SKIND)           # nose
+ g.dot(ox+9,oy+7,SKINL)            # cheek highlight
+ g.rect(ox+3,oy+4,ox+4,oy+7,HAIR) # hair at back of head
+ # Broad little tunic, collar, belt and buckle; dimensions echo original citizen.
+ g.rect(ox+5,oy+8,ox+8,oy+9,SKIN)
+ g.rect(ox+3,oy+9,ox+11,oy+16,TUNIC)
+ g.rect(ox+3,oy+10,ox+4,oy+15,TUNICL)
+ g.rect(ox+9,oy+10,ox+11,oy+15,TUNICS)
+ g.rect(ox+6,oy+9,ox+10,oy+9,GOLD)
+ g.rect(ox+4,oy+15,ox+11,oy+15,BELT);g.rect(ox+9,oy+15,ox+10,oy+15,BUCKLE)
+ # Forearm and hand on the visible, facing side.
  if mode=='mine':
-  g.rect(ox+8,oy+9,ox+10,oy+10,TUNICS)
-  g.rect(ox+9,oy+10,ox+10,oy+13,SKIN);g.dot(ox+10,oy+13,SKINL)
+  g.rect(ox+9,oy+10,ox+11,oy+11,TUNICS)
+  g.rect(ox+10,oy+11,ox+11,oy+14,SKIN);g.dot(ox+11,oy+14,SKINL)
  else:
-  arm_y=oy+10+(stride//2 if mode=='walk' else 0)
-  g.rect(ox+8,arm_y,ox+9,arm_y+2,TUNICS)
-  g.rect(ox+9,arm_y+2,ox+10,arm_y+4,SKIN);g.dot(ox+10,arm_y+4,SKINL)
- # Side-on trousers and boots: alternating stride; both feet rest on ground row.
- leg_y=oy+15
- for j,dx in enumerate((0,4)):
+  arm_y=oy+11+(stride//2 if mode=='walk' else 0)
+  g.rect(ox+10,arm_y,ox+11,arm_y+2,TUNICS)
+  g.rect(ox+11,arm_y+2,ox+12,arm_y+4,SKIN);g.dot(ox+12,arm_y+4,SKINL)
+ # Stocky blue breeches and broad boots, stepped like the source sprite.
+ leg_y=oy+16
+ for j,dx in enumerate((0,5)):
   shift=(stride if j==0 else -stride) if mode=='walk' else 0
   lift=(1 if mode=='walk' and ((phase in (2,3) and j==0) or (phase in (6,7) and j==1)) else 0)
-  x=ox+3+dx+shift
-  g.rect(x,leg_y-lift,x+2,leg_y+2-lift,PANTS)
-  g.dot(x+2,leg_y-lift,PANTSD)
+  x=ox+4+dx+shift
+  g.rect(x,leg_y-lift,x+3,leg_y+2-lift,PANTS)
+  g.rect(x+2,leg_y-lift,x+3,leg_y,PANTSD)
   by=min(floor-1,leg_y+3-lift)
   g.rect(x+shift//2,by,x+3+shift//2,floor-1,BOOT)
  # Pickaxe is always on the facing/right side, visibly held in the right hand.
