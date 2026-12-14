@@ -1,285 +1,112 @@
 #!/usr/bin/env python3
-"""Build a Radiant Realms villager/citizen sprite sheet.
+"""Build right-facing Arc Lands-inspired villager animation strips.
 
-Art rules (from docs/PROJECT.md):
-- Arc Lands style: pixel art, small prominent palette, top-down front view at a
-  45 degree vertical angle (NOT isometric).
-- Thick dark outline, single colour, ~2px, on all sides except the side that
-  touches the ground.
-- Entire game palette is Ekko-64 (https://lospec.com/palette-list/ekko-64).
-
-Output (matching app/src/frontend.cpp loader grids):
-- villager_idle.png : 11 frames of 19x27  -> 209x27
-- villager_walk.png :  8 frames of 32x30  -> 256x30
-- villager_mine.png :  8 frames of 51x28  -> 408x28
-- villager_spritesheet.png : dark-background preview of all strips.
+All figures are in right-facing profile, with the same 45-degree top-down
+front-plane read as the game's characters. The strips match frontend.cpp grids:
+idle 11x19x27, walk 8x32x30, mine 8x51x28. All painted colors belong to
+Ekko-64; outlines are #0d0d0f, two pixels except at ground contact.
 """
-from PIL import Image, ImageDraw, ImageFont
-
-# ---- Ekko-64 palette (exact hex from lospec) -------------------------------
-EKKO64 = [
-    "#fffffa","#e5e3e3","#bab2b6","#948690","#6b606e","#504254","#322b3b",
-    "#1e1b27","#0d0d0f","#4f4540","#695e57","#9a8d7a","#d5c9ab","#fbf2d0",
-    "#b5ae91","#83816c","#5a5c58","#383849","#94a285","#738369","#546851",
-    "#374c46","#2a3941","#242832","#c0d9d9","#789aac","#567183","#3e515e",
-    "#f5db93","#d9b56f","#bb9256","#9c7444","#795636","#553b2c","#362a29",
-    "#262026","#38222d","#542434","#752b39","#96413d","#b56246","#d88e4f",
-    "#efc15f","#c2b752","#a0a34b","#7e8940","#5e7745","#3d654d","#517f4e",
-    "#719d50","#97bd56","#2d416e","#3b6992","#518da3","#83c5cf","#befbfb",
-    "#242849","#372b54","#4d3454","#67455f","#866170","#ad827f","#e7b19e",
-    "#f2d3b5",
-]
-def rgb(hexs):
-    h = hexs.lstrip("#")
-    return (int(h[0:2],16), int(h[2:4],16), int(h[4:6],16))
-
-# Named colours used by the villager
-OUT     = rgb(EKKO64[8])    # #0d0d0f  outline (single dark colour)
-HAT     = rgb(EKKO64[30])   # #bb9256  straw hat
-HAT_D   = rgb(EKKO64[31])   # #9c7444  hat shadow
-HAT_L   = rgb(EKKO64[29])   # #d9b56f  hat light
-SKIN    = rgb(EKKO64[62])   # #e7b19e
-SKIN_L  = rgb(EKKO64[63])   # #f2d3b5
-SKIN_D  = rgb(EKKO64[61])   # #ad827f
-HAIR    = rgb(EKKO64[33])   # #553b2c
-TUNIC   = rgb(EKKO64[46])   # #5e7745  green tunic
-TUNIC_D = rgb(EKKO64[47])   # #3d654d  tunic shadow
-TUNIC_L = rgb(EKKO64[49])   # #719d50  tunic light
-COLLAR  = rgb(EKKO64[29])   # #d9b56f  gold trim
-BELT    = rgb(EKKO64[33])   # #553b2c
-BUCKLE  = rgb(EKKO64[28])   # #f5db93
-PANTS   = rgb(EKKO64[51])   # #2d416e  blue
-PANTS_D = rgb(EKKO64[56])   # #242849  pants shadow
-BOOTS   = rgb(EKKO64[34])   # #362a29
-TOOL_H  = rgb(EKKO64[31])   # #9c7444  wood handle
-TOOL_M  = rgb(EKKO64[26])   # #567183  metal/stone head
-TOOL_L  = rgb(EKKO64[25])   # #789aac  metal highlight
-
-# ---- tiny pixel-grid painter -------------------------------------------------
-class Grid:
-    def __init__(self, w, h):
-        self.w, self.h = w, h
-        self.px = {}
-    def set(self, x, y, c):
-        if 0 <= x < self.w and 0 <= y < self.h and c is not None:
-            self.px[(x, y)] = c
-    def rect(self, x0, y0, x1, y1, c):
-        for y in range(y0, y1 + 1):
-            for x in range(x0, x1 + 1):
-                self.set(x, y, c)
-    def horiz(self, y, x0, x1, c):
-        for x in range(x0, x1 + 1):
-            self.set(x, y, c)
-    def vert(self, x, y0, y1, c):
-        for y in range(y0, y1 + 1):
-            self.set(x, y, c)
-
-def add_outline(g, thickness=2, ground_row=None):
-    """Dilate the silhouette by `thickness` px in all directions, painting the
-    outline colour, except on the bottom ground row."""
-    cur = set(g.px.keys())
-    for _ in range(thickness):
-        nxt = set(cur)
-        for (x, y) in cur:
-            for dx in (-1, 0, 1):
-                for dy in (-1, 0, 1):
-                    nx, ny = x + dx, y + dy
-                    if (nx, ny) in g.px:
-                        continue
-                    if not (0 <= nx < g.w and 0 <= ny < g.h):
-                        continue
-                    if ground_row is not None and ny == ground_row:
-                        continue
-                    g.px[(nx, ny)] = OUT
-                    nxt.add((nx, ny))
-        cur = nxt
-
-def to_image(g, bg=None):
-    img = Image.new("RGBA", (g.w, g.h), (0, 0, 0, 0) if bg is None else bg)
-    px = img.load()
-    for (x, y), c in g.px.items():
-        px[x, y] = (c[0], c[1], c[2], 255)
-    return img
-
-# ---- character parts (drawn into a frame at offset ox,oy) --------------------
-def draw_head(g, ox, oy, yoff=0):
-    oy = oy + yoff
-    # straw hat
-    g.rect(ox + 4, oy + 0, ox + 10, oy + 0, HAT_L)   # hat top highlight
-    g.rect(ox + 3, oy + 1, ox + 11, oy + 1, HAT)
-    g.horiz(oy + 2, ox + 2, ox + 12, HAT_D)          # brim shadow
-    g.horiz(oy + 3, ox + 2, ox + 12, HAT_D)
-    g.horiz(oy + 2, ox + 4, ox + 10, HAT)           # brim top
-    # face
-    g.rect(ox + 4, oy + 4, ox + 10, oy + 4, SKIN)
-    g.rect(ox + 4, oy + 5, ox + 10, oy + 6, SKIN)
-    g.rect(ox + 5, oy + 7, ox + 9, oy + 7, SKIN)
-    # sideburns
-    g.set(ox + 3, oy + 4, HAIR); g.set(ox + 3, oy + 5, HAIR)
-    g.set(ox + 11, oy + 4, HAIR); g.set(ox + 11, oy + 5, HAIR)
-    # eye sockets (dark)
-    g.set(ox + 5, oy + 5, OUT)
-    g.set(ox + 9, oy + 5, OUT)
-    # cheeks / nose shadow
-    g.set(ox + 7, oy + 6, SKIN_D)
-
-def draw_head_blink(g, ox, oy, yoff=0):
-    draw_head(g, ox, oy, yoff)
-    # close eyes -> a skin line, no dark dots
-    g.set(ox + 5, oy + 5 + yoff, SKIN_D)
-    g.set(ox + 9, oy + 5 + yoff, SKIN_D)
-
-def draw_torso(g, ox, oy, yoff=0):
-    oy = oy + yoff
-    # shoulders + collar
-    g.horiz(oy + 8, ox + 3, ox + 11, TUNIC_L)
-    g.rect(ox + 5, oy + 8, ox + 9, oy + 8, COLLAR)
-    # tunic body
-    g.rect(ox + 3, oy + 9, ox + 11, oy + 13, TUNIC)
-    g.rect(ox + 9, oy + 9, ox + 11, oy + 13, TUNIC_D)   # right-side shadow
-    g.set(ox + 3, oy + 9, TUNIC_L)
-    g.rect(ox + 4, oy + 14, ox + 10, oy + 15, TUNIC)    # lower tunic / hips
-    # belt
-    g.horiz(oy + 14, ox + 3, ox + 11, BELT)
-    g.set(ox + 7, oy + 14, BUCKLE)
-
-def draw_arm_left(g, ox, oy, swing=0, yoff=0):
-    """character-left arm (viewer right). swing: vertical offset of hand."""
-    oy = oy + yoff
-    x = ox + 12
-    g.rect(x, oy + 9, x, oy + 10, TUNIC)        # sleeve
-    g.rect(x, oy + 11, x, oy + 13 + swing, SKIN)  # arm
-    g.set(x, oy + 13 + swing, SKIN_L)            # hand
-
-def draw_arm_right(g, ox, oy, swing=0, yoff=0):
-    oy = oy + yoff
-    x = ox + 2
-    g.rect(x, oy + 9, x, oy + 10, TUNIC)
-    g.rect(x, oy + 11, x, oy + 13 + swing, SKIN)
-    g.set(x, oy + 13 + swing, SKIN_L)
-
-def draw_leg(g, ox, oy, cx, lift=0, fwd=0):
-    """one leg centred at column cx, lift raises foot, fwd shifts foot x."""
-    top = oy + 16 - lift
-    g.rect(cx - 1, top, cx + 1, top + 2, PANTS)
-    g.set(cx + 1, top, PANTS_D)
-    g.rect(cx - 1 + fwd, top + 3, cx + 1 + fwd, top + 7, BOOTS)  # boot
-
-# ---- full character builders ------------------------------------------------
-def build_idle(idx):
-    W, H = 19, 27
-    g = Grid(W, H)
-    ox = 2
-    oy = 2                      # feet land on H-2 (ground contact row)
-    ub = -1 if (idx % 2 == 0) else 0   # gentle 2-frame body bob
-    if idx == 5:
-        draw_head_blink(g, ox, oy, ub)
-    else:
-        draw_head(g, ox, oy, ub)
-    draw_torso(g, ox, oy, ub)
-    draw_arm_left(g, ox, oy, 0, ub)
-    draw_arm_right(g, ox, oy, 0, ub)
-    draw_leg(g, ox, oy, cx=ox + 5)   # left leg
-    draw_leg(g, ox, oy, cx=ox + 9)   # right leg
-    add_outline(g, 2, ground_row=H - 1)
-    return to_image(g)
-
-def build_walk(idx):
-    W, H = 32, 30
-    g = Grid(W, H)
-    ox = 8                # torso centred-ish; stride extends within 32px
-    oy = H - 25           # = 5, feet on ground row
-    draw_head(g, ox, oy)
-    draw_torso(g, ox, oy)
-    # arm swing opposite to legs
-    lswing = 1 if (idx % 2 == 0) else 0
-    rswing = 0 if (idx % 2 == 0) else 1
-    draw_arm_left(g, ox, oy, lswing)
-    draw_arm_right(g, ox, oy, rswing)
-    # 8-phase stride
-    l_fwd = [0, 1, 2, 2, 1, 0, -1, -1][idx]
-    r_fwd = [0, -1, -1, 0, 1, 2, 2, 1][idx]
-    l_lift = [0, 0, 0, 1, 0, 0, 0, 0][idx]
-    r_lift = [0, 0, 0, 0, 0, 0, 0, 1][idx]
-    draw_leg(g, ox, oy, cx=ox + 5, lift=l_lift, fwd=l_fwd)
-    draw_leg(g, ox, oy, cx=ox + 9, lift=r_lift, fwd=r_fwd)
-    add_outline(g, 2, ground_row=H - 1)
-    return to_image(g)
-
-def draw_pickaxe(g, ox, oy, ang):
-    """Pickaxe held in the right-side hand (viewer right), swung from raised
-    up-right (ang 0) down to a chop near the ground (ang 1)."""
-    import math
-    hx, hy = ox + 12, oy + 14          # right-side hand
-    a = math.radians(40 - ang * 85)    # 40deg up-right -> -45deg down-right
-    L = 12
-    for t in range(L + 1):
-        x = hx + int(round(math.cos(a) * t))
-        y = hy + int(round(-math.sin(a) * t))
-        g.set(x, y, TOOL_H)
-    ex = hx + int(round(math.cos(a) * L))
-    ey = hy + int(round(-math.sin(a) * L))
-    g.horiz(ey, ex - 2, ex + 2, TOOL_M)          # metal head
-    g.set(ex - 2, ey, TOOL_L); g.set(ex + 2, ey, TOOL_L)
-    g.set(ex, ey - 1, TOOL_L)
-
-def build_mine(idx):
-    W, H = 51, 28
-    g = Grid(W, H)
-    ang = idx / 7.0            # 0..1 swing
-    ox, oy = 2, H - 25         # = 3, feet on ground row
-    draw_head(g, ox, oy)
-    draw_torso(g, ox, oy)
-    draw_arm_right(g, ox, oy, swing=0)   # viewer-left arm at side
-    draw_arm_left(g, ox, oy, swing=1)    # viewer-right arm raised to hold tool
-    draw_leg(g, ox, oy, cx=ox + 4, fwd=-1)
-    draw_leg(g, ox, oy, cx=ox + 10, fwd=1)
-    draw_pickaxe(g, ox, oy, ang)
-    add_outline(g, 2, ground_row=H - 1)
-    return to_image(g)
-
-# ---- assemble strips --------------------------------------------------------
-def make_strip(frames, fw, fh):
-    strip = Image.new("RGBA", (fw * len(frames), fh), (0, 0, 0, 0))
-    for i, f in enumerate(frames):
-        strip.paste(f, (i * fw, 0))
-    return strip
-
-idle = [build_idle(i) for i in range(11)]
-walk = [build_walk(i) for i in range(8)]
-mine = [build_mine(i) for i in range(8)]
-
-idle_s = make_strip(idle, 19, 27)
-walk_s = make_strip(walk, 32, 30)
-mine_s = make_strip(mine, 51, 28)
-
+from PIL import Image, ImageDraw
 import os
-base = os.path.dirname(os.path.abspath(__file__))
-idle_s.save(os.path.join(base, "villager_idle.png"))
-walk_s.save(os.path.join(base, "villager_walk.png"))
-mine_s.save(os.path.join(base, "villager_mine.png"))
 
-# ---- combined preview sheet (dark background, labelled) ---------------------
-def label(img, text):
-    d = ImageDraw.Draw(img)
-    try:
-        fnt = ImageFont.load_default()
-    except Exception:
-        fnt = None
-    d.text((4, 2), text, fill=(230, 230, 230, 255), font=fnt)
+# Ekko-64 palette (Lospec), exact hex values.
+PAL = ['#fffffa','#e5e3e3','#bab2b6','#948690','#6b606e','#504254','#322b3b','#1e1b27','#0d0d0f','#4f4540','#695e57','#9a8d7a','#d5c9ab','#fbf2d0','#b5ae91','#83816c','#5a5c58','#383849','#94a285','#738369','#546851','#374c46','#2a3941','#242832','#c0d9d9','#789aac','#567183','#3e515e','#f5db93','#d9b56f','#bb9256','#9c7444','#795636','#553b2c','#362a29','#262026','#38222d','#542434','#752b39','#96413d','#b56246','#d88e4f','#efc15f','#c2b752','#a0a34b','#7e8940','#5e7745','#3d654d','#517f4e','#719d50','#97bd56','#2d416e','#3b6992','#518da3','#83c5cf','#befbfb','#242849','#372b54','#4d3454','#67455f','#866170','#ad827f','#e7b19e','#f2d3b5']
+def c(i): return tuple(bytes.fromhex(PAL[i][1:]))
+OUT=c(8); HAT=c(30); HATD=c(31); HATL=c(29); SKIN=c(62); SKINL=c(63); SKIND=c(61); HAIR=c(33)
+TUNIC=c(46); TUNICS=c(47); TUNICL=c(49); GOLD=c(29); BELT=c(33); BUCKLE=c(28)
+PANTS=c(51); PANTSD=c(56); BOOT=c(34); WOOD=c(31); METAL=c(26); METALL=c(25)
+class Canvas:
+ def __init__(self,w,h): self.w=w; self.h=h; self.p={}
+ def dot(self,x,y,col):
+  if 0<=x<self.w and 0<=y<self.h: self.p[x,y]=col
+ def rect(self,x0,y0,x1,y1,col):
+  for y in range(y0,y1+1):
+   for x in range(x0,x1+1): self.dot(x,y,col)
+ def line(self,x0,y0,x1,y1,col):
+  n=max(abs(x1-x0),abs(y1-y0),1)
+  for i in range(n+1): self.dot(round(x0+(x1-x0)*i/n),round(y0+(y1-y0)*i/n),col)
+ def outline(self):
+  solid=set(self.p)
+  for _ in range(2):
+   rim=set()
+   for x,y in solid:
+    for dx in (-1,0,1):
+     for dy in (-1,0,1):
+      q=(x+dx,y+dy)
+      if q not in self.p and 0<=q[0]<self.w and 0<=q[1]<self.h and q[1]!=self.h-1: rim.add(q)
+   for q in rim:self.p[q]=OUT
+   solid |= rim
+ def image(self):
+  im=Image.new('RGBA',(self.w,self.h),(0,0,0,0)); p=im.load()
+  for (x,y),col in self.p.items():p[x,y]=(*col,255)
+  return im
 
-pad = 6
-label_h = 16
-row_w = max(idle_s.width, walk_s.width, mine_s.width)
-total_w = row_w + pad * 2
-total_h = label_h * 3 + (27 + pad) + (30 + pad) + (28 + pad)
-sheet = Image.new("RGBA", (total_w, total_h), rgb(EKKO64[7]) + (255,))  # #1e1b27
-sheet.paste(idle_s, (pad, label_h))
-sheet.paste(walk_s, (pad, label_h + 27 + pad))
-sheet.paste(mine_s, (pad, label_h + 27 + pad + 30 + pad))
-label(sheet, "IDLE  (11 x 19x27)")
-label(sheet.crop((0, label_h + 27 + pad - label_h, total_w, label_h + 27 + pad)),
-      "WALK  (8 x 32x30)")
-sheet.save(os.path.join(base, "villager_spritesheet.png"))
-print("idle", idle_s.size, "walk", walk_s.size, "mine", mine_s.size)
-print("Done.")
+def figure(w,h,mode='idle',phase=0):
+ g=Canvas(w,h); floor=h-1
+ # A profile silhouette: brim projects to the right, single eye/nose face right.
+ if mode=='idle': ox,oy=2,2; stride=0; bob=(1 if phase in (1,2,7,8) else 0)
+ elif mode=='walk': ox,oy=8,4; stride=[-2,-1,0,1,2,1,0,-1][phase]; bob=[0,1,2,1,0,1,2,1][phase]//2
+ else: ox,oy=2,2; stride=0; bob=0
+ oy+=bob
+ # Hat, low broad brim and rounded crown, asymmetric toward facing direction.
+ g.rect(ox+2,oy+1,ox+9,oy+2,HATD)
+ g.rect(ox+3,oy,ox+8,oy+1,HAT)
+ g.rect(ox+4,oy,ox+7,oy,HATL)
+ g.rect(ox+6,oy+2,ox+11,oy+2,HAT)
+ # Head, cheek and nose facing right.
+ g.rect(ox+4,oy+3,ox+9,oy+7,SKIN)
+ g.rect(ox+8,oy+5,ox+11,oy+6,SKIN)
+ g.dot(ox+6,oy+4,HAIR)             # visible single eye
+ g.dot(ox+10,oy+5,SKIND)           # nose/cheek shadow
+ g.rect(ox+3,oy+3,ox+4,oy+6,HAIR) # back hair under hat
+ # Neck and tunic: visible front edge to the right with gold collar.
+ g.rect(ox+6,oy+7,ox+8,oy+8,SKIN)
+ g.rect(ox+3,oy+8,ox+9,oy+15,TUNIC)
+ g.rect(ox+3,oy+8,ox+4,oy+14,TUNICL)
+ g.rect(ox+8,oy+9,ox+9,oy+14,TUNICS)
+ g.rect(ox+7,oy+8,ox+9,oy+8,GOLD)
+ g.rect(ox+4,oy+14,ox+9,oy+14,BELT);g.dot(ox+8,oy+14,BUCKLE)
+ # Near arm, hanging or actively holding tool; sleeve and hand have profile shape.
+ if mode=='mine':
+  g.rect(ox+8,oy+9,ox+10,oy+10,TUNICS)
+  g.rect(ox+9,oy+10,ox+10,oy+13,SKIN);g.dot(ox+10,oy+13,SKINL)
+ else:
+  arm_y=oy+10+(stride//2 if mode=='walk' else 0)
+  g.rect(ox+8,arm_y,ox+9,arm_y+2,TUNICS)
+  g.rect(ox+9,arm_y+2,ox+10,arm_y+4,SKIN);g.dot(ox+10,arm_y+4,SKINL)
+ # Side-on trousers and boots: alternating stride; both feet rest on ground row.
+ leg_y=oy+15
+ for j,dx in enumerate((0,4)):
+  shift=(stride if j==0 else -stride) if mode=='walk' else 0
+  lift=(1 if mode=='walk' and ((phase in (2,3) and j==0) or (phase in (6,7) and j==1)) else 0)
+  x=ox+3+dx+shift
+  g.rect(x,leg_y-lift,x+2,leg_y+2-lift,PANTS)
+  g.dot(x+2,leg_y-lift,PANTSD)
+  by=min(floor-1,leg_y+3-lift)
+  g.rect(x+shift//2,by,x+3+shift//2,floor-1,BOOT)
+ # Pickaxe is always on the facing/right side, visibly held in the right hand.
+ if mode=='mine':
+  # Follow an overhead-to-chop arc, staying in the oversized mine frame.
+  a=[-1,-2,-3,-2,-1,0,1,2][phase]
+  hx=ox+10; hy=oy+12
+  endx=hx+16; endy=hy+a*3
+  g.line(hx,hy,endx,endy,WOOD)
+  g.line(endx-3,endy-2,endx+3,endy+2,METAL)
+  g.dot(endx+3,endy+2,METALL);g.dot(endx-3,endy-2,METALL)
+ g.outline()
+ return g.image()
+
+def strip(frames,w,h):
+ out=Image.new('RGBA',(w*len(frames),h),(0,0,0,0))
+ for i,im in enumerate(frames):out.alpha_composite(im,(i*w,0))
+ return out
+idle=strip([figure(19,27,'idle',i) for i in range(11)],19,27)
+walk=strip([figure(32,30,'walk',i) for i in range(8)],32,30)
+mine=strip([figure(51,28,'mine',i) for i in range(8)],51,28)
+base=os.path.dirname(os.path.abspath(__file__))
+idle.save(os.path.join(base,'villager_idle.png'));walk.save(os.path.join(base,'villager_walk.png'));mine.save(os.path.join(base,'villager_mine.png'))
+# preview with all frames, nearest-neighbor visual review is easy in image viewer
+preview=Image.new('RGBA',(414,111),(30,27,39,255))
+for y,im in ((8,idle),(39,walk),(73,mine)):preview.alpha_composite(im,(3,y))
+preview.save(os.path.join(base,'villager_spritesheet.png'))
+print('generated right-facing profile strips:',idle.size,walk.size,mine.size)
