@@ -23,7 +23,7 @@ In previously explored areas of the level, enemy troops and buildings are not vi
 
 The world is made up of terrain tiles and there is this inherent notion of things in the world being a roughly some multiple of the tile size in size. E.g. a stone wall might be 1 tile thick.
 A troop might be 1 tile wide and 2 tiles high.
-However, when it comes to world positions, positions are continuous, there is no grid, or regions. Troops can be at any location, and troops and buildings have hitboxes.
+However, when it comes to world positions, positions are continuous, there is no grid, or regions. Troops can be at any location, and troops and buildings have hitboxes (troops should therefore navigate around buildings and around other troops).
 Buildings can only be placed aligned with the grid tiles, as long as the position is not obstructed by terrain or by other buildings. Smaller props or small nature decorations are not placed grid aligned and can instead be positioned continously onto the world map/level.
 
 Any world/map/level is a very large circle. Large enough to contain many kingdoms. The level size can very depending on the level though. The 2D camera can only ever see a small rectangular region of the world. The out of bounds section of the level (outside of the circular world map) appears black just like its always in the fog of war.
