@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
-"""Build right-facing Arc Lands-inspired villager animation strips.
+"""Build right-facing villager animation strips using Arc Lands citizens as reference.
 
-All figures are in right-facing profile, with the same 45-degree top-down
-front-plane read as the game's characters. The strips match frontend.cpp grids:
+Visual reference source: the original citizen_idle.png, citizen_walk.png, and
+citizen_mine.png strips in app/assets/arclands/Characters/. Do not use the
+removed synthetic reference_villager image. Preserve the source character's
+proportions, palette choices, and pixel-outline language. Strips match the loader grids:
 idle 11x19x27, walk 8x32x30, mine 8x51x28. All painted colors belong to
 Ekko-64; outlines are #0d0d0f, two pixels except at ground contact.
 """
