@@ -348,7 +348,7 @@ bool GpuCanvas::spriteMasked(const std::string& key, int x, int y, int width, in
   return true;
 }
 
-bool GpuCanvas::present(SDL_Window* window) {
+bool GpuCanvas::present(SDL_Window* window, std::uint32_t letterboxColor) {
   if (!ready_ || !window) return false;
   SDL_GPUCommandBuffer* command = SDL_AcquireGPUCommandBuffer(device_);
   if (!command) return false;
@@ -394,7 +394,10 @@ bool GpuCanvas::present(SDL_Window* window) {
   // image with a nearest filter into a centered 16:9 viewport on the window.
   SDL_GPUColorTargetInfo outputTarget{};
   outputTarget.texture = swapchain;
-  outputTarget.clear_color = {8.0f / 255.0f, 10.0f / 255.0f, 16.0f / 255.0f, 1.0f};
+  outputTarget.clear_color = {static_cast<float>((letterboxColor >> 16) & 255) / 255.0f,
+                              static_cast<float>((letterboxColor >> 8) & 255) / 255.0f,
+                              static_cast<float>(letterboxColor & 255) / 255.0f,
+                              static_cast<float>((letterboxColor >> 24) & 255) / 255.0f};
   outputTarget.load_op = SDL_GPU_LOADOP_CLEAR; outputTarget.store_op = SDL_GPU_STOREOP_STORE;
   SDL_GPURenderPass* output = SDL_BeginGPURenderPass(command, &outputTarget, 1, nullptr);
   if (!output) { SDL_CancelGPUCommandBuffer(command); return false; }
