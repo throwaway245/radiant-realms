@@ -25,6 +25,11 @@ public:
   void fill(int x, int y, int width, int height, std::uint32_t argb, Uint8 opacity = 255);
   bool sprite(const std::string& key, int x, int y, int width, int height,
               bool flip = false, Uint8 opacity = 255);
+  // Canvas-sized ARGB layer holding the frame's fog. While set, fill() and
+  // sprite() emit geometry only for pixels whose fog alpha is exactly zero, so
+  // a fog-hidden object is cut per pixel instead of merely covered afterwards.
+  void setFogMask(const std::uint32_t* argb, int width, int height);
+  void clearFogMask();
   bool present(SDL_Window* window);
   void shutdown();
   bool ready() const { return ready_; }
@@ -39,6 +44,7 @@ private:
   bool createCanvasTarget();
   bool createPresentationBuffer();
   bool ensureVertexCapacity(std::size_t vertices);
+  bool fogMaskActive() const;
   void appendQuad(float x0, float y0, float x1, float y1,
                   float u0, float v0, float u1, float v1,
                   std::uint32_t argb, Uint8 opacity);
@@ -57,6 +63,8 @@ private:
   std::uint32_t clearColor_{0xff10151b};
   bool ready_{};
   FillMerge lastFill_{};
+  const std::uint32_t* fogMask_{};
+  int fogMaskWidth_{}, fogMaskHeight_{};
   std::unordered_map<std::string, AtlasRect> atlasRects_;
   std::vector<Vertex> vertices_;
 };
