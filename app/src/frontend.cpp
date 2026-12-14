@@ -110,6 +110,13 @@ struct Frontend {
   // pixel art) and the frame costs one texture upload instead of thousands of
   // immediate-mode draw calls.
   SDL_Texture* pixelCanvas{}; std::vector<std::uint32_t> pixelBuffer; int canvasW{RenderCanvasW}, canvasH{RenderCanvasH}; double uToCanvas{1.0}, vToCanvas{1.0};
+  // Canvas-sized RGBA fog texture for the current frame: level 2 (unexplored)
+  // fog is opaque, level 1 (explored, currently unseen) keeps its translucent
+  // overlay alpha, and pixels with zero alpha are currently visible. It is
+  // rebuilt before the scene so fog-hidden objects can be clipped pixel by
+  // pixel, then composited over the finished world.
+  std::vector<std::uint32_t> fogLayer;
+  bool fogMasked_{};
   int uiW{0}, uiH{0}; double u{1.0}; int uiOffX{0}, uiOffY{0}; bool uiMode{false};
   double viewZ{1}, viewOX{0}, viewOY{0};
   int worldX(double x)const{return static_cast<int>(std::lround(x*viewZ+viewOX));}
@@ -362,8 +369,9 @@ struct Frontend {
     for(int y=y0;y<y1;++y){
       const std::uint32_t*src=scaled->pixels.data()+static_cast<size_t>(y-dstY)*dstW+(x0-dstX);
       std::uint32_t*dst=pixelBuffer.data()+static_cast<size_t>(y)*canvasW+x0;
-      if(scaled->opaque&&alpha>=255){std::memcpy(dst,src,static_cast<size_t>(x1-x0)*sizeof(std::uint32_t));continue;}
+      if(!fogMasked_&&scaled->opaque&&alpha>=255){std::memcpy(dst,src,static_cast<size_t>(x1-x0)*sizeof(std::uint32_t));continue;}
       for(int x=x0;x<x1;++x,++src,++dst){
+        if(fogMasked_&&(fogLayer[static_cast<size_t>(y)*canvasW+x]>>24))continue;
         const std::uint32_t s=*src;const unsigned sa=((s>>24)&255)*static_cast<unsigned>(alpha)/255;if(!sa)continue;
         const unsigned sr=(s>>16)&255,sg=(s>>8)&255,sb=s&255;
         if(sa>=255){*dst=0xff000000u|(sr<<16)|(sg<<8)|sb;continue;}
@@ -393,6 +401,8 @@ struct Frontend {
 #ifdef RR_HAS_SDL
     canvasW=pickCanvasWidth(ViewW,ViewH);canvasH=RenderCanvasH;
     uToCanvas=static_cast<double>(canvasW)/DesignW;vToCanvas=static_cast<double>(canvasH)/DesignH;
+    fogLayer.assign(static_cast<std::size_t>(canvasW)*canvasH,0u);
+    fogMasked_=false;
     if(gpuCanvas&&gpuCanvas->ready()){gpuCanvas->resize(canvasW,canvasH);return;}
     if(display->gpu){
       std::unordered_map<std::string,GpuCanvas::ImageView> views;views.reserve(artImages.size());
@@ -409,6 +419,31 @@ struct Frontend {
     if(pixelCanvas){SDL_SetTextureScaleMode(pixelCanvas,SDL_SCALEMODE_NEAREST);SDL_SetTextureBlendMode(pixelCanvas,SDL_BLENDMODE_NONE);}else std::cerr<<"pixel canvas: "<<SDL_GetError()<<"\n";
 #endif
   }
+  // The fog layer is rendered before the scene into a canvas-sized RGBA buffer,
+  // the software-canvas equivalent of a fog texture. Its alpha is zero exactly
+  // on currently visible world pixels; level 1 fog keeps its translucent overlay
+  // alpha and level 2 fog is opaque. Fog-hidden drawing only tests whether alpha
+  // is zero, never how dark the resulting overlay is.
+  void setFogSensitive(bool sensitive){
+    fogMasked_=sensitive;
+#ifdef RR_HAS_SDL
+    if(gpuCanvas&&gpuCanvas->ready()){
+      if(sensitive)gpuCanvas->setFogMask(fogLayer.data(),canvasW,canvasH);
+      else gpuCanvas->clearFogMask();
+    }
+#endif
+  }
+  // RAII marker for enemy buildings/units and dynamic world effects: every
+  // primitive they emit is clipped per pixel against the fog layer.
+  struct FogSensitiveScope{
+    Frontend*owner_{};bool changed_{};
+    FogSensitiveScope(Frontend*owner,bool enabled):owner_(owner),changed_(enabled&&!owner->fogMasked_){
+      if(changed_)owner_->setFogSensitive(true);
+    }
+    ~FogSensitiveScope(){if(changed_)owner_->setFogSensitive(false);}
+    FogSensitiveScope(const FogSensitiveScope&)=delete;
+    FogSensitiveScope&operator=(const FogSensitiveScope&)=delete;
+  };
   static std::uint32_t argb(const char*hex){if(!hex||hex[0]!='#')return 0xff000000u;unsigned r=0,g=0,b=0;std::sscanf(hex,"#%2x%2x%2x",&r,&g,&b);return 0xff000000u|(r<<16)|(g<<8)|b;}
   void clearPixelCanvas(std::uint32_t colour){
 #ifdef RR_HAS_SDL
@@ -422,6 +457,20 @@ struct Frontend {
 #ifdef RR_HAS_SDL
     if(gpuCanvas&&gpuCanvas->ready()){gpuCanvas->fill(x0,y0,x1-x0,y1-y0,colour);return;}
 #endif
+    if(fogMasked_){
+      for(int row=y0;row<y1;++row){
+        const std::uint32_t*fog=fogLayer.data()+static_cast<size_t>(row)*canvasW;
+        std::uint32_t*target=pixelBuffer.data()+static_cast<size_t>(row)*canvasW;
+        int col=x0;
+        while(col<x1){
+          while(col<x1&&(fog[col]>>24))++col;
+          const int start=col;
+          while(col<x1&&!(fog[col]>>24))++col;
+          if(start<col)std::fill(target+start,target+col,colour);
+        }
+      }
+      return;
+    }
     for(int row=y0;row<y1;++row){std::uint32_t*target=pixelBuffer.data()+static_cast<size_t>(row)*canvasW;std::fill(target+x0,target+x1,colour);}
   }
   // Alpha-blended fill; alpha 0-255 scaled by pct/100.
@@ -434,11 +483,15 @@ struct Frontend {
     if(gpuCanvas&&gpuCanvas->ready()){gpuCanvas->fill(x0,y0,x1-x0,y1-y0,colour,static_cast<Uint8>(std::min(255,alpha)));return;}
 #endif
     const unsigned sr=(colour>>16)&255,sg=(colour>>8)&255,sb=colour&255,sa=static_cast<unsigned>(std::min(255,alpha));
-    for(int row=y0;row<y1;++row){std::uint32_t*target=pixelBuffer.data()+static_cast<size_t>(row)*canvasW+x0;
-      for(int col=x0;col<x1;++col,++target){const std::uint32_t dst=*target;const unsigned dr=(dst>>16)&255,dg=(dst>>8)&255,db=dst&255;
-        *target=0xff000000u|((((sr*sa+dr*(255-sa))/255)&255)<<16)|((((sg*sa+dg*(255-sa))/255)&255)<<8)|(((sb*sa+db*(255-sa))/255)&255);}}
+    for(int row=y0;row<y1;++row){
+      const std::uint32_t*fog=fogMasked_?fogLayer.data()+static_cast<size_t>(row)*canvasW:nullptr;
+      std::uint32_t*target=pixelBuffer.data()+static_cast<size_t>(row)*canvasW;
+      for(int col=x0;col<x1;++col){if(fog&&(fog[col]>>24))continue;const std::uint32_t old=target[col];const unsigned dr=(old>>16)&255,dg=(old>>8)&255,db=old&255;
+        target[col]=0xff000000u|((((sr*sa+dr*(255-sa))/255)&255)<<16)|((((sg*sa+dg*(255-sa))/255)&255)<<8)|(((sb*sa+db*(255-sa))/255)&255);}
+    }
   }
   void cSet(int x,int y,std::uint32_t colour){if(x<0||y<0||x>=canvasW||y>=canvasH)return;
+    if(fogMasked_&&(fogLayer[static_cast<size_t>(y)*canvasW+x]>>24))return;
 #ifdef RR_HAS_SDL
     if(gpuCanvas&&gpuCanvas->ready()){gpuCanvas->fill(x,y,1,1,colour);return;}
 #endif
@@ -707,12 +760,12 @@ struct Frontend {
     const int r=static_cast<int>(range*z);
     cDashedEllipse(worldX(b->x),surfaceY(b->x,b->y),r,r,argb("#d9c86b"),std::max(1,static_cast<int>(std::round(2*z))));}
   void drawBuildingSelection(){const auto*b=selectedBuilding();if(!b||!visible(*b))return;const double z=viewZoom();const int cx=worldX(b->x),cy=surfaceY(b->x,b->y),hx=static_cast<int>(b->width*TileSize*z/2),hy=static_cast<int>(b->height*TileSize*z/2);const char*shade=b->faction==Faction::Player?"#f8e5a9":"#d86b6a";for(int dx:{-1,1})for(int dy:{-1,1}){const int x=cx+dx*hx,y=cy+dy*hy;line(x+(dx>0?-15:0),y,x+(dx>0?1:16),y,shade);line(x,y+(dy>0?-11:0),x,y+(dy>0?1:12),shade);}if(b->rallySet&&game.canSetRallyPoint(b->id)){const int startX=worldX(b->x),startY=surfaceY(b->x,b->y,b->height*TileSize*.5+8),targetX=worldX(b->rallyX),targetY=surfaceY(b->rallyX,b->rallyY);cLine(startX,startY,targetX,targetY,argb("#d9b976"),std::max(1,static_cast<int>(z)));const int radius=std::max(5,static_cast<int>(11*z));cEllipse(targetX,targetY,radius,radius/2+2,argb("#f0d48a"),false,std::max(1,static_cast<int>(z)));cEllipse(targetX,targetY,std::max(2,radius/3),std::max(2,radius/6),argb("#f0d48a"),true);}}
-  void drawGroundEffects(){const double z=viewZoom();for(const auto&e:game.groundEffects())if(visible(e.x,e.y)){const double progress=1.0-e.life/std::max(.001,e.maxLife),scale=e.kind==GroundEffectKind::SolarFlare?.72+.28*progress:.4+.7*progress;
+  void drawGroundEffects(){const double z=viewZoom();for(const auto&e:game.groundEffects()){const double progress=1.0-e.life/std::max(.001,e.maxLife),scale=e.kind==GroundEffectKind::SolarFlare?.72+.28*progress:.4+.7*progress;
     const int rx=std::max(2,static_cast<int>(std::round(e.radius*scale*z))),ry=e.kind==GroundEffectKind::SolarFlare?rx:std::max(2,static_cast<int>(std::round(e.radius*.65*scale*z)));
     cEllipse(worldX(e.x),surfaceY(e.x,e.y),rx,ry,argb(e.color.c_str()),false,std::max(1,static_cast<int>(std::round((e.kind==GroundEffectKind::SolarFlare?4:3)*z))));
     if(e.kind==GroundEffectKind::SolarFlare){const int x=worldX(e.x),y=surfaceY(e.x,e.y),arm=static_cast<int>(7*z);line(x-arm,y,x+arm,y,"#fff4c4");line(x,y-arm,x,y+arm,"#fff4c4");}}}
-  void drawProjectiles(){const double z=viewZoom();for(const auto&p:game.projectiles())if(visible(p.x,p.y)){const int x=worldX(p.x),y=surfaceY(p.x,p.y);const char*shade=p.kind==UnitKind::Sunweaver?"#d6a7ff":p.faction==Faction::Enemy?"#d9827c":"#f5df9a";if(p.kind==UnitKind::Sunweaver){circle(x,y,std::max(4,static_cast<int>(5*z)),"#553b75","#342b3d");circle(x,y,std::max(2,static_cast<int>(3*z)),"#f3d8ff","#a989cf");}else{const double dx=p.targetX-p.x,dy=p.targetY-p.y,len=std::max(1.0,std::hypot(dx,dy)),ux=dx/len,uy=dy/len,px=-uy,py=ux;const int tailX=x-static_cast<int>(ux*7*z),tailY=y-static_cast<int>(uy*7*z),tipX=x+static_cast<int>(ux*3*z),tipY=y+static_cast<int>(uy*3*z);line(tailX+static_cast<int>(px*2*z),tailY+static_cast<int>(py*2*z),tipX+static_cast<int>(px*2*z),tipY+static_cast<int>(py*2*z),"#393239");line(tailX,tailY,tipX,tipY,shade);line(tipX,tipY,tipX-static_cast<int>((ux+px*.8)*4*z),tipY-static_cast<int>((uy+py*.8)*4*z),"#f0e2c1");line(tipX,tipY,tipX-static_cast<int>((ux-px*.8)*4*z),tipY-static_cast<int>((uy-py*.8)*4*z),shade);}}}
-  void drawEffects(){const double z=viewZoom();for(const auto&p:game.particles())if(visible(p.x,p.y)){const int x=worldX(p.x),y=surfaceY(p.x,p.y,-p.z),size=std::max(1,static_cast<int>(std::round(p.size*z)));rect(x-1,y-1,size+2,size+2,"#28262d");rect(x,y,size,size,p.color.c_str());}for(const auto&t:game.floatingTexts())if(visible(t.x,t.y+20)){const int x=worldX(t.x),y=surfaceY(t.x,t.y);text(x+1,y+1,t.text,"#28262d");text(x,y,t.text,t.color.c_str());}}
+  void drawProjectiles(){const double z=viewZoom();for(const auto&p:game.projectiles()){const int x=worldX(p.x),y=surfaceY(p.x,p.y);const char*shade=p.kind==UnitKind::Sunweaver?"#d6a7ff":p.faction==Faction::Enemy?"#d9827c":"#f5df9a";if(p.kind==UnitKind::Sunweaver){circle(x,y,std::max(4,static_cast<int>(5*z)),"#553b75","#342b3d");circle(x,y,std::max(2,static_cast<int>(3*z)),"#f3d8ff","#a989cf");}else{const double dx=p.targetX-p.x,dy=p.targetY-p.y,len=std::max(1.0,std::hypot(dx,dy)),ux=dx/len,uy=dy/len,px=-uy,py=ux;const int tailX=x-static_cast<int>(ux*7*z),tailY=y-static_cast<int>(uy*7*z),tipX=x+static_cast<int>(ux*3*z),tipY=y+static_cast<int>(uy*3*z);line(tailX+static_cast<int>(px*2*z),tailY+static_cast<int>(py*2*z),tipX+static_cast<int>(px*2*z),tipY+static_cast<int>(py*2*z),"#393239");line(tailX,tailY,tipX,tipY,shade);line(tipX,tipY,tipX-static_cast<int>((ux+px*.8)*4*z),tipY-static_cast<int>((uy+py*.8)*4*z),"#f0e2c1");line(tipX,tipY,tipX-static_cast<int>((ux-px*.8)*4*z),tipY-static_cast<int>((uy-py*.8)*4*z),shade);}}}
+  void drawEffects(){const double z=viewZoom();for(const auto&p:game.particles()){const int x=worldX(p.x),y=surfaceY(p.x,p.y,-p.z),size=std::max(1,static_cast<int>(std::round(p.size*z)));rect(x-1,y-1,size+2,size+2,"#28262d");rect(x,y,size,size,p.color.c_str());}for(const auto&t:game.floatingTexts()){const int x=worldX(t.x),y=surfaceY(t.x,t.y);text(x+1,y+1,t.text,"#28262d");text(x,y,t.text,t.color.c_str());}}
   // ---------------------------------------------------------------------
   // Depth-sorted scene. Nodes, buildings and units used to be drawn in ~60
   // horizontal strips, which multiplied every scan over the entity lists by the
@@ -740,12 +793,12 @@ struct Frontend {
     for(const auto&b:game.buildings()){
       const double sortY=hills::surfaceY(game,b.x,b.y)+b.height*TileSize*.5-4;
       if(b.x<left||b.x>right||sortY<top||sortY>bottom)continue;
-      if(b.faction==Faction::Enemy&&!visible(b))continue;
+      // Hostile buildings are collected even when they straddle fog; their
+      // draw call below masks them per pixel through the fog layer instead.
       items.push_back({sortY,&b,SceneKind::Building});
     }
     for(const auto&u:game.units()){
       if(u.x<left||u.x>right||u.y<top||u.y>bottom)continue;
-      if(u.faction==Faction::Enemy&&!visible(u.x,u.y))continue;
       items.push_back({hills::surfaceY(game,u.x,u.y),&u,SceneKind::Unit});
     }
     std::sort(items.begin(),items.end(),[](const SceneItem&a,const SceneItem&b){return a.sortY<b.sortY;});
@@ -753,6 +806,13 @@ struct Frontend {
     int propLayer=game.authored() ? 512 : propLayerFor(camY-propBucketHeight());
     for(const auto&item:items){
       while(propLayer<512&&propBucketY(propLayer)<item.sortY){drawFrontierProps(propBucketY(propLayer),propBucketY(propLayer+1));++propLayer;}
+      // Enemy buildings and troops are the world's hidden dynamic objects:
+      // clip every pixel they draw against the fog layer while leaving static
+      // scenery and friendly objects to be dimmed by the overlay as before.
+      bool fogSensitive=false;
+      if(item.kind==SceneKind::Building)fogSensitive=static_cast<const Building*>(item.item)->faction==Faction::Enemy;
+      else if(item.kind==SceneKind::Unit)fogSensitive=static_cast<const Unit*>(item.item)->faction==Faction::Enemy;
+      FogSensitiveScope fogged(this,fogSensitive);
       switch(item.kind){
         case SceneKind::Node:drawNode(*static_cast<const Node*>(item.item));break;
         case SceneKind::Building:drawBuilding(*static_cast<const Building*>(item.item));break;
@@ -767,8 +827,34 @@ struct Frontend {
   double propBucketY(int layer)const{return layer*PropBucket;}
   int propLayerFor(double worldY)const{return static_cast<int>(std::floor(worldY/PropBucket));}
   static constexpr double propBucketHeight(){return PropBucket;}
-  // Draw after the scene so both static and friendly sprites are clipped at fog edges.
-  void drawFogOverlay(int left,int top,int right,int bottom){
+  // Paint both fog levels into the canvas-sized fog layer before the scene is
+  // drawn. Keeping the layer around lets hidden objects test every destination
+  // pixel against its alpha while they are drawn.
+  void fogLayerFill(int x,int y,int w,int h,std::uint32_t colour,int alpha){
+    if(alpha<=0||w<=0||h<=0||fogLayer.empty())return;
+    const int x0=std::max(0,x),y0=std::max(0,y),x1=std::min(canvasW,x+w),y1=std::min(canvasH,y+h);
+    if(x0>=x1||y0>=y1)return;
+    const unsigned sa=static_cast<unsigned>(std::min(255,alpha));
+    const unsigned sr=(colour>>16)&255u,sg=(colour>>8)&255u,sb=colour&255u;
+    for(int row=y0;row<y1;++row){
+      std::uint32_t*dst=fogLayer.data()+static_cast<size_t>(row)*canvasW;
+      if(sa>=255){for(int col=x0;col<x1;++col)dst[col]=0xff000000u|(sr<<16)|(sg<<8)|sb;continue;}
+      for(int col=x0;col<x1;++col){
+        const std::uint32_t old=dst[col];const unsigned da=old>>24;
+        if(!da){dst[col]=(sa<<24)|(sr<<16)|(sg<<8)|sb;continue;}
+        // Straight-alpha source-over: the layer's alpha stays exactly zero on
+        // visible ground and overlapping fog tiles accumulate opacity.
+        const unsigned dw=da*(255u-sa)/255u,outA=std::min(255u,sa+dw);
+        if(!outA){dst[col]=0;continue;}
+        const unsigned rr=(sr*sa+(((old>>16)&255u)*dw))/outA;
+        const unsigned gg=(sg*sa+(((old>>8)&255u)*dw))/outA;
+        const unsigned bb=(sb*sa+((old&255u)*dw))/outA;
+        dst[col]=(outA<<24)|((rr&255u)<<16)|((gg&255u)<<8)|(bb&255u);
+      }
+    }
+  }
+  void buildFogLayer(int left,int top,int right,int bottom){
+    std::fill(fogLayer.begin(),fogLayer.end(),0u);
     for(int ty=top;ty<bottom;++ty)for(int tx=left;tx<right;++tx){
       const auto&t=game.tile(tx,ty);
       if(t.visible&&t.terrain!=Terrain::Void)continue;
@@ -777,7 +863,7 @@ struct Frontend {
       const int sw=worldX((tx+1)*TileSize)-sx;
       if(!t.seen||t.terrain==Terrain::Void){
         const int groundY=worldY((ty+1)*TileSize);
-        rectPx(sx,sy,sw,groundY-sy,"#080a10");
+        fogLayerFill(sx,sy,sw,groundY-sy,argb("#080a10"),255);
         continue;
       }
       const auto&south=game.tile(tx,ty+1);
@@ -785,7 +871,26 @@ struct Frontend {
       const bool southFace=(hills::rim(game,tx,ty)&hills::South)&&wallHeight>0;
       const int baseY=worldY((ty+1)*TileSize-hills::edgeLift(south,t));
       const int sh=worldY(row.bottom)-sy;
-      cBlend(sx,sy,sw,southFace?baseY-sy:sh,argb("#131a2b"),t.terrain==Terrain::Water?110:118);
+      fogLayerFill(sx,sy,sw,southFace?baseY-sy:sh,argb("#131a2b"),t.terrain==Terrain::Water?110:118);
+    }
+  }
+  // Layer the finished fog texture on top of the whole world. The original
+  // overlay look is retained: opaque #080a10 for level 2 fog and a translucent
+  // #131a2b wash for level 1 fog.
+  void compositeFogLayer(){
+    if(fogLayer.size()!=static_cast<size_t>(canvasW)*canvasH)return;
+    for(int y=0;y<canvasH;++y){
+      const std::uint32_t*row=fogLayer.data()+static_cast<size_t>(y)*canvasW;
+      int x=0;
+      while(x<canvasW){
+        const std::uint32_t pixel=row[x],alpha=pixel>>24;
+        if(!alpha){++x;continue;}
+        int end=x+1;while(end<canvasW&&row[end]==pixel)++end;
+        // The layer stores straight alpha; mask it out of the colour word so
+        // the blend (which scales the colour's own alpha, too) applies it once.
+        cBlend(x,y,end-x,1,pixel|0xff000000u,static_cast<int>(alpha));
+        x=end;
+      }
     }
   }
   void drawWorld(){
@@ -795,6 +900,10 @@ struct Frontend {
     viewZ=z;viewOX=-std::lround(camX*z);viewOY=-std::lround(camY*z);
     const int left=clampi(static_cast<int>(camX/TileSize)-1,0,game.width()-1),top=clampi(static_cast<int>(camY/TileSize)-1,0,game.height()-1);
     const int right=clampi(static_cast<int>((camX+canvasW/z)/TileSize)+2,0,game.width()),bottom=clampi(static_cast<int>((camY+canvasH/z)/TileSize)+MaxElevation+2,0,game.height());
+    // Build the frame's fog texture before anything that may need to test
+    // against its alpha. The terrain and scene are painted over the clear
+    // canvas next, and this same layer is composited last.
+    buildFogLayer(left,top,right,bottom);
     for(int ty=top;ty<bottom;++ty)for(int tx=left;tx<right;++tx){
       const auto&t=game.tile(tx,ty);
       const auto row = hills::span(game, tx, ty);
@@ -875,9 +984,11 @@ struct Frontend {
         cBlend(sx, sy, 1, worldY(row.bottom) - sy, 0xff102039, 40);
       }
     }
-    drawBuildingRange();drawGroundEffects();
+    drawBuildingRange();
+    {FogSensitiveScope fogged(this,true);drawGroundEffects();}
     drawSortedScene(z);
-    drawBuildingSelection();drawProjectiles();drawEffects();
+    drawBuildingSelection();
+    {FogSensitiveScope fogged(this,true);drawProjectiles();drawEffects();}
     if(placing&&mouseInsideWorld()){const auto footprint=specFootprint(placement);const int w=std::max(10,static_cast<int>(footprint.first*TileSize*z)),h=std::max(10,static_cast<int>(footprint.second*TileSize*z)),x=worldX(mouseWX),y=surfaceY(mouseWX,mouseWY);const bool valid=game.canPlace(placement,mouseWX,mouseWY)&&game.canAfford(placement);rect(x-w/2,y-h/2,w,h,valid?"#607d48":"#8f4d4d",valid?"#d0df8e":"#e7a09a");
 #ifdef RR_HAS_SDL
       if(placement==BuildingKind::Cottage){const auto art=artImages.find("cottage");if(art!=artImages.end()){const int cw=static_cast<int>(art->second.width*z),ch=static_cast<int>(art->second.height*z);drawArt("cottage",x-cw/2,y+h/2-ch,cw,ch,false,.78);}}
@@ -889,7 +1000,8 @@ struct Frontend {
       const int w=std::abs(startX-mx),h=std::abs(startY-my);
       if(w>0&&h>0){const std::uint32_t sel=argb("#f0d17b");cFill(x,y,w,1,sel);cFill(x,y+h-1,w,1,sel);cFill(x,y,1,h,sel);cFill(x+w-1,y,1,h,sel);}}
     drawWeather();
-    drawFogOverlay(left,top,right,bottom);
+    setFogSensitive(false);
+    compositeFogLayer();
   }
   double trainingTime(UnitKind k)const{switch(k){case UnitKind::Villager:return 5;case UnitKind::Warden:return 12;case UnitKind::Spearman:return 6;case UnitKind::Swordsman:return 8;case UnitKind::Archer:return 6.5;case UnitKind::Sunweaver:return 9;case UnitKind::PrismPaladin:return 12;default:return 1;}}
   std::pair<int,int> specFootprint(BuildingKind b)const{return buildingFootprint(b);}

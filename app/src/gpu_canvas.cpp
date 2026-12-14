@@ -229,12 +229,27 @@ void GpuCanvas::resize(int width, int height) {
   if (width == width_ && height == height_) return;
   SDL_WaitForGPUIdle(device_);
   width_ = width; height_ = height;
+  clearFogMask();
   createCanvasTarget();
 }
 void GpuCanvas::beginFrame(std::uint32_t clearColor) {
   vertices_.clear();
   lastFill_.valid = false;
   clearColor_ = clearColor;
+}
+void GpuCanvas::setFogMask(const std::uint32_t* argb, int width, int height) {
+  fogMask_ = argb;
+  fogMaskWidth_ = width;
+  fogMaskHeight_ = height;
+  lastFill_.valid = false;
+}
+void GpuCanvas::clearFogMask() {
+  fogMask_ = nullptr;
+  fogMaskWidth_ = fogMaskHeight_ = 0;
+  lastFill_.valid = false;
+}
+bool GpuCanvas::fogMaskActive() const {
+  return fogMask_ && fogMaskWidth_ == width_ && fogMaskHeight_ == height_;
 }
 void GpuCanvas::appendQuad(float x0, float y0, float x1, float y1,
                            float u0, float v0, float u1, float v1,
@@ -250,6 +265,27 @@ void GpuCanvas::appendQuad(float x0, float y0, float x1, float y1,
 }
 void GpuCanvas::fill(int x, int y, int width, int height, std::uint32_t color, Uint8 opacity) {
   if (width <= 0 || height <= 0 || !pipeline_) return;
+  if (fogMaskActive()) {
+    // Emit only the per-row spans whose fog alpha is exactly zero. A fogged
+    // rectangle therefore never rasterizes the pixels it is meant to hide.
+    lastFill_.valid = false;
+    const int x0 = std::clamp(x, 0, width_), x1 = std::clamp(x + width, 0, width_);
+    const int y0 = std::clamp(y, 0, height_), y1 = std::clamp(y + height, 0, height_);
+    const float u = 0.5f / 2048.0f, v = 0.5f / 2048.0f;
+    for (int row = y0; row < y1; ++row) {
+      const std::uint32_t* mask = fogMask_ + static_cast<std::size_t>(row) * fogMaskWidth_;
+      int col = x0;
+      while (col < x1) {
+        while (col < x1 && (mask[col] >> 24)) ++col;
+        const int start = col;
+        while (col < x1 && !(mask[col] >> 24)) ++col;
+        if (start < col)
+          appendQuad(static_cast<float>(start), static_cast<float>(row), static_cast<float>(col), static_cast<float>(row + 1),
+                     u, v, u, v, color, opacity);
+      }
+    }
+    return;
+  }
   if(lastFill_.valid&&lastFill_.y==y&&lastFill_.height==height&&lastFill_.color==color&&lastFill_.opacity==opacity&&
      (x==lastFill_.x+lastFill_.width||x+width==lastFill_.x)){
     const int left=std::min(x,lastFill_.x),right=std::max(x+width,lastFill_.x+lastFill_.width);
@@ -270,6 +306,32 @@ bool GpuCanvas::sprite(const std::string& key, int x, int y, int width, int heig
   if (it == atlasRects_.end() || width <= 0 || height <= 0 || opacity == 0) return false;
   lastFill_.valid=false;
   const auto& r = it->second;
+  if (fogMaskActive()) {
+    // Same per-pixel rule for atlas sprites: split the destination rectangle
+    // into clear spans and crop their texture coordinates instead of drawing
+    // the fogged part and hoping the overlay hides it.
+    const int x0 = std::clamp(x, 0, width_), x1 = std::clamp(x + width, 0, width_);
+    const int y0 = std::clamp(y, 0, height_), y1 = std::clamp(y + height, 0, height_);
+    const float du = r.u1 - r.u0, dv = r.v1 - r.v0;
+    for (int row = y0; row < y1; ++row) {
+      const std::uint32_t* mask = fogMask_ + static_cast<std::size_t>(row) * fogMaskWidth_;
+      int col = x0;
+      while (col < x1) {
+        while (col < x1 && (mask[col] >> 24)) ++col;
+        const int start = col;
+        while (col < x1 && !(mask[col] >> 24)) ++col;
+        if (start >= col) continue;
+        const float t0 = static_cast<float>(start - x) / width, t1 = static_cast<float>(col - x) / width;
+        const float u0 = flip ? r.u1 - t0 * du : r.u0 + t0 * du;
+        const float u1 = flip ? r.u1 - t1 * du : r.u0 + t1 * du;
+        const float v0 = r.v0 + static_cast<float>(row - y) / height * dv;
+        const float v1 = r.v0 + static_cast<float>(row + 1 - y) / height * dv;
+        appendQuad(static_cast<float>(start), static_cast<float>(row), static_cast<float>(col), static_cast<float>(row + 1),
+                   u0, v0, u1, v1, 0xffffffffu, opacity);
+      }
+    }
+    return true;
+  }
   appendQuad(static_cast<float>(x), static_cast<float>(y), static_cast<float>(x + width), static_cast<float>(y + height),
     flip ? r.u1 : r.u0, r.v0, flip ? r.u0 : r.u1, r.v1, 0xffffffffu, opacity);
   return true;
@@ -350,6 +412,7 @@ void GpuCanvas::shutdown() {
   if (pipeline_) SDL_ReleaseGPUGraphicsPipeline(device_, pipeline_);
   vertexUpload_ = nullptr; vertexBuffer_ = nullptr; atlas_ = nullptr; canvasTexture_ = nullptr;
   presentationBuffer_ = nullptr; sampler_ = nullptr; pipeline_ = nullptr;
+  clearFogMask();
   ready_ = false; atlasRects_.clear(); vertices_.clear();
 }
 
