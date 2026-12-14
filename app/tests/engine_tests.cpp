@@ -38,8 +38,9 @@ int main() {
   assert(game.populationCap() == 22);
   assert(!game.builtLumberCamp() && game.trainedSoldiers() == 0 && game.campsRazed() == 0);
   assert(!game.nodes().empty());
-  assert(game.tile(homeX + 15, homeY).visible); // The Keep has 18 tiles of vision in clear weather.
-  assert(!game.tile(homeX + 19, homeY).visible);
+  assert(game.tile(homeX + 15, homeY).visible);
+  assert(game.tile(homeX + 19, homeY).visible); // The Keep now has 19 tiles of vision in clear weather.
+  assert(!game.tile(homeX + 20, homeY).visible);
   assert(game.tile(-1, 0).terrain == Terrain::Void);
   assert(game.tile(0, 0).terrain == Terrain::Cliff);
   assert(game.tile(homeX, homeY).terrain == Terrain::Cobble); // The Keep stands on the market plaza.
