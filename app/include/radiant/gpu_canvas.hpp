@@ -29,6 +29,7 @@ public:
                     bool flip, Uint8 opacity, const Uint8* fogMask,
                     int fogWidth, int fogHeight);
   bool present(SDL_Window* window);
+  bool readPixels(std::vector<Uint8>& pixels, SDL_PixelFormat& format);
   void shutdown();
   bool ready() const { return ready_; }
 

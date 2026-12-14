@@ -379,6 +379,47 @@ bool GpuCanvas::present(SDL_Window* window) {
   return SDL_SubmitGPUCommandBuffer(command);
 }
 
+bool GpuCanvas::readPixels(std::vector<Uint8>& pixels, SDL_PixelFormat& format) {
+  if (!ready_ || !canvasTexture_) return false;
+  format = SDL_GetPixelFormatFromGPUTextureFormat(targetFormat_);
+  if (format == SDL_PIXELFORMAT_UNKNOWN) return false;
+
+  const std::size_t byteSize = static_cast<std::size_t>(width_) * height_ * 4;
+  if (byteSize > std::numeric_limits<Uint32>::max()) return false;
+  SDL_GPUTransferBufferCreateInfo transferInfo{};
+  transferInfo.usage = SDL_GPU_TRANSFERBUFFERUSAGE_DOWNLOAD;
+  transferInfo.size = static_cast<Uint32>(byteSize);
+  SDL_GPUTransferBuffer* transfer = SDL_CreateGPUTransferBuffer(device_, &transferInfo);
+  if (!transfer) return false;
+
+  SDL_GPUCommandBuffer* command = SDL_AcquireGPUCommandBuffer(device_);
+  if (!command) { SDL_ReleaseGPUTransferBuffer(device_, transfer); return false; }
+  SDL_GPUCopyPass* copy = SDL_BeginGPUCopyPass(command);
+  if (!copy) {
+    SDL_CancelGPUCommandBuffer(command);
+    SDL_ReleaseGPUTransferBuffer(device_, transfer);
+    return false;
+  }
+  const SDL_GPUTextureRegion source{canvasTexture_, 0, 0, 0, 0, 0,
+    static_cast<Uint32>(width_), static_cast<Uint32>(height_), 1};
+  const SDL_GPUTextureTransferInfo destination{transfer, 0, 0, 0};
+  SDL_DownloadFromGPUTexture(copy, &source, &destination);
+  SDL_EndGPUCopyPass(copy);
+  if (!SDL_SubmitGPUCommandBuffer(command)) {
+    SDL_ReleaseGPUTransferBuffer(device_, transfer);
+    return false;
+  }
+
+  SDL_WaitForGPUIdle(device_);
+  const void* mapped = SDL_MapGPUTransferBuffer(device_, transfer, false);
+  if (!mapped) { SDL_ReleaseGPUTransferBuffer(device_, transfer); return false; }
+  pixels.resize(byteSize);
+  std::memcpy(pixels.data(), mapped, byteSize);
+  SDL_UnmapGPUTransferBuffer(device_, transfer);
+  SDL_ReleaseGPUTransferBuffer(device_, transfer);
+  return true;
+}
+
 void GpuCanvas::shutdown() {
   if (!device_) return;
   if (vertexUpload_) SDL_ReleaseGPUTransferBuffer(device_, vertexUpload_);
