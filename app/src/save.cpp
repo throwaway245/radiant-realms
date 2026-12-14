@@ -6,11 +6,18 @@
 #include <iomanip>
 
 namespace radiant {
+namespace {
+// The save layout is append-only: every field added after version 8 sits at
+// the end, so a reader that stops early still loads an older campaign.
+constexpr int kSaveVersion = 15;
+constexpr int kOldestReadableSave = 8;
+}  // namespace
+
 bool Engine::save(const std::string& path) const {
   if (authored()) return false;  // Custom maps and playtests never replace a campaign.
   std::ofstream out(path, std::ios::trunc);
   if (!out) return false;
-  out << "RADIANT_SAVE 15\n" << width_ << ' ' << height_ << ' ' << 1 << ' ' << 1 << ' ' << seed_ << ' ' << weatherSeed_ << '\n';
+  out << "RADIANT_SAVE " << kSaveVersion << '\n' << width_ << ' ' << height_ << ' ' << 1 << ' ' << 1 << ' ' << seed_ << ' ' << weatherSeed_ << '\n';
   out << std::setprecision(12) << elapsed_ << ' ' << seasonTimer_ << ' ' << weatherTimer_ << ' ' << raidTimer_ << ' ' << passiveTimer_ << ' ' << heroReviveTimer_ << '\n';
   out << resources_.wood << ' ' << resources_.stone << ' ' << resources_.food << ' ' << resources_.gold << '\n';
   out << keepTier_ << ' ' << wave_ << ' ' << kills_ << ' ' << nextId_ << ' ' << speed_ << ' ' << static_cast<int>(winter_) << ' ' << static_cast<int>(weather_) << ' ' << static_cast<int>(stance_) << ' ' << static_cast<int>(paused_) << ' ' << static_cast<int>(defeated_) << ' ' << static_cast<int>(won_) << ' ' << campsRazed_ << ' ' << trainedSoldiers_ << ' ' << static_cast<int>(builtLumberCamp_) << '\n';
@@ -29,7 +36,7 @@ bool Engine::save(const std::string& path) const {
   for (const auto& u : units_) out << u.id << ' ' << static_cast<int>(u.kind) << ' ' << static_cast<int>(u.faction) << ' ' << u.x << ' ' << u.y << ' ' << u.hp << ' ' << u.maxHp << ' ' << u.damage << ' ' << u.armor << ' ' << u.speed << ' ' << u.range << ' ' << u.targetX << ' ' << u.targetY << ' ' << u.targetId << ' ' << u.attackTimer << ' ' << u.gatherTimer << ' ' << u.abilityTimer << ' ' << u.carry << ' ' << static_cast<int>(u.carryKind) << ' ' << static_cast<int>(u.role) << ' ' << static_cast<int>(u.stance) << ' ' << static_cast<int>(u.order) << ' ' << static_cast<int>(u.ranged) << ' ' << static_cast<int>(u.attackMove) << ' ' << u.gatherX << ' ' << u.gatherY << ' ' << static_cast<int>(u.gatherTargetSet) << '\n';
   out << projectiles_.size() << '\n';
   for(const auto&p:projectiles_)out<<p.targetId<<' '<<p.sourceId<<' '<<static_cast<int>(p.faction)<<' '<<static_cast<int>(p.kind)<<' '<<p.x<<' '<<p.y<<' '<<p.targetX<<' '<<p.targetY<<' '<<p.speed<<' '<<p.damage<<' '<<p.splash<<' '<<p.heal<<'\n';
-  // Version 15 appends guard posts and shelter timers so older readers can stop after the projectiles.
+  // The current version appends guard posts and shelter timers so older readers can stop after the projectiles.
   out << units_.size() << '\n';
   for (const auto& u : units_) out << u.id << ' ' << u.postX << ' ' << u.postY << ' ' << u.fleeTimer << '\n';
   return static_cast<bool>(out);
@@ -39,12 +46,17 @@ bool Engine::load(const std::string& path) {
   std::ifstream in(path);
   std::string magic; int version, w, h, realm, unlocked, winter, weather, stance, speed, paused, defeated, won, campsRazed, trainedSoldiers, builtLumberCamp;
   std::uint32_t seed, weatherSeed{};
-  if (!(in >> magic >> version) || magic != "RADIANT_SAVE" || (version < 8 || version > 15) || !(in >> w >> h >> realm >> unlocked >> seed) || (version >= 9 && !(in >> weatherSeed)) || realm < 1 || realm > 3 || unlocked < realm || unlocked > 3) return false;
-  if(w!=width_||h!=height_||realm<1||realm>3||unlocked<realm||unlocked>3)return false;
-  seed_=seed;restart();
+  if (!(in >> magic >> version) || magic != "RADIANT_SAVE") return false;
+  if (version < kOldestReadableSave || version > kSaveVersion) return false;
+  if (!(in >> w >> h >> realm >> unlocked >> seed)) return false;
+  if (version >= 9 && !(in >> weatherSeed)) return false;
+  if (realm < 1 || realm > 3 || unlocked < realm || unlocked > 3) return false;
+  if (w != width_ || h != height_) return false;  // A save belongs to one world size.
+  seed_ = seed;
+  restart();
   if (!(in >> elapsed_ >> seasonTimer_ >> weatherTimer_ >> raidTimer_ >> passiveTimer_ >> heroReviveTimer_)) return false;
   if (!(in >> resources_.wood >> resources_.stone >> resources_.food >> resources_.gold >> keepTier_ >> wave_ >> kills_ >> nextId_ >> speed >> winter >> weather >> stance >> paused >> defeated >> won >> campsRazed >> trainedSoldiers >> builtLumberCamp)) return false;
-  speed_ = speed == 2 ? 2 : 1; winter_ = winter != 0; weather_ = static_cast<Weather>(std::clamp(weather, 0, 2)); stance_ = static_cast<ArmyStance>(std::clamp(stance, 0, 2)); paused_=paused!=0;defeated_=defeated!=0;won_=won!=0;campsRazed_=std::max(0,campsRazed);trainedSoldiers_=std::max(0,trainedSoldiers);builtLumberCamp_=builtLumberCamp!=0;seed_=seed;weatherSeed_=version>=9?weatherSeed:(seed_^0xa53c9e17u);if(weatherSeed_==0)weatherSeed_=1;
+  speed_ = speed == 2 ? 2 : 1; winter_ = winter != 0; weather_ = static_cast<Weather>(std::clamp(weather, 0, 2)); stance_ = static_cast<ArmyStance>(std::clamp(stance, 0, 2)); paused_=paused!=0;defeated_=defeated!=0;won_=won!=0;campsRazed_=std::max(0,campsRazed);trainedSoldiers_=std::max(0,trainedSoldiers);builtLumberCamp_=builtLumberCamp!=0;weatherSeed_=version>=9?weatherSeed:(seed_^0xa53c9e17u);if(weatherSeed_==0)weatherSeed_=1;
   size_t count; if (!(in >> count) || count != tiles_.size()) return false;
   for (auto& t : tiles_) { int seen; if (!(in >> seen)) return false; t.seen = seen != 0; t.visible = false; }
   if (!(in >> count) || count > 20000) return false;
