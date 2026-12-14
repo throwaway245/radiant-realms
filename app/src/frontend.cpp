@@ -548,7 +548,47 @@ struct Frontend {
   double viewZoom()const{return zoom/blitScale();}
   const char*fogTerrainShade(Terrain terrain)const{switch(terrain){case Terrain::Grass:return "#42414a";case Terrain::Meadow:return "#4d4c56";case Terrain::Dirt:return "#45444d";case Terrain::Cobble:return "#403f48";case Terrain::Water:return "#302f39";case Terrain::Cliff:return "#383740";case Terrain::Sand:return "#57565f";case Terrain::Corrupted:return "#2a2932";case Terrain::Void:return "#080a10";}return "#34323c";}
   bool visible(double x,double y)const{return game.tile(static_cast<int>(x/TileSize),static_cast<int>(y/TileSize)).visible;}
-  bool visible(const Building&b)const{const double hx=b.width*TileSize*.5-3,hy=b.height*TileSize*.5-3;return visible(b.x,b.y)||visible(b.x-hx,b.y-hy)||visible(b.x+hx,b.y-hy)||visible(b.x-hx,b.y+hy)||visible(b.x+hx,b.y+hy);}
+  bool visible(const Building&b)const{
+    const double hx=b.width*TileSize*.5-3,hy=b.height*TileSize*.5-3;
+    const int left=static_cast<int>(std::floor((b.x-hx)/TileSize));
+    const int right=static_cast<int>(std::floor((b.x+hx)/TileSize));
+    const int top=static_cast<int>(std::floor((b.y-hy)/TileSize));
+    const int bottom=static_cast<int>(std::floor((b.y+hy)/TileSize));
+    for(int ty=top;ty<=bottom;++ty)for(int tx=left;tx<=right;++tx)
+      if(game.tile(tx,ty).visible)return true;
+    return false;
+  }
+  struct FogViewBox{double halfWidth,aboveFoot,belowFoot;};
+  FogViewBox nodeViewBox(NodeKind kind)const{
+    switch(kind){
+      case NodeKind::Tree:return {TileSize*2.0,TileSize*4.0,TileSize*.5};
+      case NodeKind::Stone:
+      case NodeKind::Gold:return {TileSize*1.25,TileSize*2.5,TileSize*.5};
+      case NodeKind::Berry:return {TileSize*1.25,TileSize*2.0,TileSize*.5};
+    }
+    return {TileSize,TileSize,TileSize*.5};
+  }
+  // Test screen-space sprite bounds against the fogged tile spans, including raised tiles.
+  bool overlapsKnownFog(double x,double y,FogViewBox box)const{
+    const double footY=hills::surfaceY(game,x,y);
+    const double left=x-box.halfWidth,right=x+box.halfWidth;
+    const double top=footY-box.aboveFoot,bottom=footY+box.belowFoot;
+    const int firstX=std::max(0,static_cast<int>(std::floor(left/TileSize)));
+    const int lastX=std::min(game.width()-1,static_cast<int>(std::floor(right/TileSize)));
+    const int firstY=std::max(0,static_cast<int>(std::floor(top/TileSize))-MaxElevation-1);
+    const int lastY=std::min(game.height()-1,static_cast<int>(std::floor(bottom/TileSize))+MaxElevation+1);
+    for(int ty=firstY;ty<=lastY;++ty)for(int tx=firstX;tx<=lastX;++tx){
+      const auto&tile=game.tile(tx,ty);
+      if(!tile.seen||tile.terrain==Terrain::Void)continue;
+      const auto span=hills::span(game,tx,ty);
+      const auto&south=game.tile(tx,ty+1);
+      const int wallHeight=hills::faceHeight(tile,south);
+      const bool southFace=(hills::rim(game,tx,ty)&hills::South)&&wallHeight>0;
+      const double tileBottom=southFace?(ty+1)*TileSize-hills::edgeLift(south,tile):span.bottom;
+      if(left<(tx+1)*TileSize&&right>tx*TileSize&&top<tileBottom&&bottom>span.top)return true;
+    }
+    return false;
+  }
   void clampCamera(){
     const double z=viewZoom(),vw=canvasW/z,vh=canvasH/z,worldW=game.width()*TileSize,worldH=game.height()*TileSize;
     if (game.authored()) {
@@ -685,22 +725,26 @@ struct Frontend {
   std::vector<SceneItem> sceneItems;
   void drawSortedScene(double z){
     auto&items=sceneItems;items.clear();const auto required=game.nodes().size()+game.buildings().size()+game.units().size();if(items.capacity()<required)items.reserve(required);
-    const double top=camY-200,bottom=camY+canvasH/z+200;
+    const double top=camY-200,bottom=camY+canvasH/z+200,left=camX-160,right=camX+canvasW/z+160;
     for (const auto& d : game.decorations()) {
-      if (d.y >= top && d.y <= bottom && visible(d.x, d.y)) items.push_back({hills::surfaceY(game, d.x, d.y), &d, SceneKind::Decoration});
+      if(d.x<left||d.x>right||d.y<top||d.y>bottom||
+         !overlapsKnownFog(d.x,d.y,{TileSize*1.5,TileSize*2.0,TileSize*.75}))continue;
+      items.push_back({hills::surfaceY(game,d.x,d.y),&d,SceneKind::Decoration});
     }
     for(const auto&n:game.nodes()){
-      if(n.amount<=0||n.y<top||n.y>bottom||!game.tile(static_cast<int>(n.x/TileSize),static_cast<int>(n.y/TileSize)).seen)continue;
+      const auto box=nodeViewBox(n.kind);
+      if(n.amount<=0||n.x<left-box.halfWidth||n.x>right+box.halfWidth||n.y<top||n.y>bottom||
+         !overlapsKnownFog(n.x,n.y,box))continue;
       items.push_back({hills::surfaceY(game,n.x,n.y)+12,&n,SceneKind::Node});
     }
     for(const auto&b:game.buildings()){
       const double sortY=hills::surfaceY(game,b.x,b.y)+b.height*TileSize*.5-4;
-      if(sortY<top||sortY>bottom)continue;
+      if(b.x<left||b.x>right||sortY<top||sortY>bottom)continue;
       if(b.faction==Faction::Enemy&&!visible(b))continue;
       items.push_back({sortY,&b,SceneKind::Building});
     }
     for(const auto&u:game.units()){
-      if(u.y<top||u.y>bottom)continue;
+      if(u.x<left||u.x>right||u.y<top||u.y>bottom)continue;
       if(u.faction==Faction::Enemy&&!visible(u.x,u.y))continue;
       items.push_back({hills::surfaceY(game,u.x,u.y),&u,SceneKind::Unit});
     }
@@ -723,6 +767,27 @@ struct Frontend {
   double propBucketY(int layer)const{return layer*PropBucket;}
   int propLayerFor(double worldY)const{return static_cast<int>(std::floor(worldY/PropBucket));}
   static constexpr double propBucketHeight(){return PropBucket;}
+  // Draw after the scene so both static and friendly sprites are clipped at fog edges.
+  void drawFogOverlay(int left,int top,int right,int bottom){
+    for(int ty=top;ty<bottom;++ty)for(int tx=left;tx<right;++tx){
+      const auto&t=game.tile(tx,ty);
+      if(t.visible&&t.terrain!=Terrain::Void)continue;
+      const auto row=hills::span(game,tx,ty);
+      const int sx=worldX(tx*TileSize),sy=worldY(row.top);
+      const int sw=worldX((tx+1)*TileSize)-sx;
+      if(!t.seen||t.terrain==Terrain::Void){
+        const int groundY=worldY((ty+1)*TileSize);
+        rectPx(sx,sy,sw,groundY-sy,"#080a10");
+        continue;
+      }
+      const auto&south=game.tile(tx,ty+1);
+      const int wallHeight=hills::faceHeight(t,south);
+      const bool southFace=(hills::rim(game,tx,ty)&hills::South)&&wallHeight>0;
+      const int baseY=worldY((ty+1)*TileSize-hills::edgeLift(south,t));
+      const int sh=worldY(row.bottom)-sy;
+      cBlend(sx,sy,sw,southFace?baseY-sy:sh,argb("#131a2b"),t.terrain==Terrain::Water?110:118);
+    }
+  }
   void drawWorld(){
     const double z=viewZoom();clearPixelCanvas(argb(game.authored() ? "#080a10" : "#10151b"));
     // Cache the scrolling view once per frame: every world-space draw call
@@ -799,7 +864,6 @@ struct Frontend {
           drawArt("hill_face_" + std::to_string(ends) + "_" + std::to_string(band), sx, faceY, sw, nextY - faceY);
         }
       }
-      if (!t.visible) cBlend(sx, sy, sw, southFace ? baseY - sy : sh, argb("#131a2b"), water ? 110 : 118);
     }
 
     if (editing() && editor->grid) {
@@ -825,6 +889,7 @@ struct Frontend {
       const int w=std::abs(startX-mx),h=std::abs(startY-my);
       if(w>0&&h>0){const std::uint32_t sel=argb("#f0d17b");cFill(x,y,w,1,sel);cFill(x,y+h-1,w,1,sel);cFill(x,y,1,h,sel);cFill(x+w-1,y,1,h,sel);}}
     drawWeather();
+    drawFogOverlay(left,top,right,bottom);
   }
   double trainingTime(UnitKind k)const{switch(k){case UnitKind::Villager:return 5;case UnitKind::Warden:return 12;case UnitKind::Spearman:return 6;case UnitKind::Swordsman:return 8;case UnitKind::Archer:return 6.5;case UnitKind::Sunweaver:return 9;case UnitKind::PrismPaladin:return 12;default:return 1;}}
   std::pair<int,int> specFootprint(BuildingKind b)const{return buildingFootprint(b);}
@@ -842,47 +907,86 @@ struct Frontend {
     }
   }
 
-  void drawTree(int x,int y,int s,bool inSight,bool oak){
-    rect(x-2*s,y-9*s,5*s,10*s,inSight?"#73533b":"#3f342e","#342f2d");
+  void drawTree(int x,int y,int s,bool oak){
+    rect(x-2*s,y-9*s,5*s,10*s,"#73533b","#342f2d");
     if(oak){
       RRPoint outer[]={{static_cast<short>(x),static_cast<short>(y-31*s)},{static_cast<short>(x+7*s),static_cast<short>(y-28*s)},{static_cast<short>(x+13*s),static_cast<short>(y-23*s)},{static_cast<short>(x+16*s),static_cast<short>(y-17*s)},{static_cast<short>(x+17*s),static_cast<short>(y-10*s)},{static_cast<short>(x+14*s),static_cast<short>(y-5*s)},{static_cast<short>(x-14*s),static_cast<short>(y-5*s)},{static_cast<short>(x-17*s),static_cast<short>(y-10*s)},{static_cast<short>(x-16*s),static_cast<short>(y-17*s)},{static_cast<short>(x-13*s),static_cast<short>(y-23*s)},{static_cast<short>(x-7*s),static_cast<short>(y-28*s)}};
-      polygon(outer,11,inSight?"#344d3e":"#29352e","#202d2b");
+      polygon(outer,11,"#344d3e","#202d2b");
       RRPoint inner[]={{static_cast<short>(x),static_cast<short>(y-28*s)},{static_cast<short>(x+11*s),static_cast<short>(y-23*s)},{static_cast<short>(x+14*s),static_cast<short>(y-16*s)},{static_cast<short>(x+13*s),static_cast<short>(y-9*s)},{static_cast<short>(x-13*s),static_cast<short>(y-9*s)},{static_cast<short>(x-14*s),static_cast<short>(y-16*s)},{static_cast<short>(x-11*s),static_cast<short>(y-23*s)}};
-      polygon(inner,7,inSight?"#608251":"#3b4c3d",nullptr);
-      rect(x-8*s,y-24*s,5*s,4*s,inSight?"#86a65a":"#4a5745");rect(x+2*s,y-20*s,7*s,4*s,inSight?"#779a53":"#465440");
+      polygon(inner,7,"#608251",nullptr);
+      rect(x-8*s,y-24*s,5*s,4*s,"#86a65a");rect(x+2*s,y-20*s,7*s,4*s,"#779a53");
     }else{
       RRPoint outer[]={{static_cast<short>(x),static_cast<short>(y-39*s)},{static_cast<short>(x+5*s),static_cast<short>(y-30*s)},{static_cast<short>(x+8*s),static_cast<short>(y-24*s)},{static_cast<short>(x+10*s),static_cast<short>(y-17*s)},{static_cast<short>(x+12*s),static_cast<short>(y-8*s)},{static_cast<short>(x+10*s),static_cast<short>(y-5*s)},{static_cast<short>(x-10*s),static_cast<short>(y-5*s)},{static_cast<short>(x-12*s),static_cast<short>(y-8*s)},{static_cast<short>(x-10*s),static_cast<short>(y-17*s)},{static_cast<short>(x-8*s),static_cast<short>(y-24*s)},{static_cast<short>(x-5*s),static_cast<short>(y-30*s)}};
-      polygon(outer,11,inSight?"#31503c":"#26352c","#202d2b");
+      polygon(outer,11,"#31503c","#202d2b");
       RRPoint inner[]={{static_cast<short>(x),static_cast<short>(y-36*s)},{static_cast<short>(x+4*s),static_cast<short>(y-28*s)},{static_cast<short>(x+7*s),static_cast<short>(y-21*s)},{static_cast<short>(x+9*s),static_cast<short>(y-9*s)},{static_cast<short>(x-9*s),static_cast<short>(y-9*s)},{static_cast<short>(x-7*s),static_cast<short>(y-21*s)},{static_cast<short>(x-4*s),static_cast<short>(y-28*s)}};
-      polygon(inner,7,inSight?"#56804b":"#344536",nullptr);
+      polygon(inner,7,"#56804b",nullptr);
       RRPoint light[]={{static_cast<short>(x-2*s),static_cast<short>(y-31*s)},{static_cast<short>(x+2*s),static_cast<short>(y-31*s)},{static_cast<short>(x+6*s),static_cast<short>(y-17*s)},{static_cast<short>(x-6*s),static_cast<short>(y-17*s)}};
-      polygon(light,4,inSight?"#7a9b55":"#46533c",nullptr);
+      polygon(light,4,"#7a9b55",nullptr);
     }
   }
   // Flat ground shadow under a node or unit sprite: a soft ellipse that anchors
   // the sprite to the terrain without competing with the art.
   void shadowEllipse(int cx,int cy,int rx,int ry,const char*shade="#34343a"){if(rx<=0||ry<=0)return;cEllipse(cx,cy,std::max(1,rx/2),std::max(1,ry/2),argb(shade),true);}
-  void drawTreeSprite(int x,int y,int s,bool inSight,bool oak,int tileX,int tileY){
+  void drawTreeSprite(int x,int y,int s,bool oak,int tileX,int tileY){
 #ifdef RR_HAS_SDL
-    const char*key=oak?(inSight?"oak_tree":"oak_tree_dim"):(inSight?"fir_tree":"fir_tree_dim");auto it=artImages.find(key);if(it!=artImages.end()){static const double scales[]={.50,.55,.46,.61,.53,.43};std::uint32_t hash=static_cast<std::uint32_t>(tileX)*1664525u+static_cast<std::uint32_t>(tileY)*1013904223u;hash^=hash>>16;const unsigned variant=hash%6;const double z=viewZoom(),scale=scales[variant];const int w=std::max(1,static_cast<int>(std::round(it->second.width*scale*3*z))),h=std::max(1,static_cast<int>(std::round(it->second.height*scale*3*z)));shadowEllipse(x,y+static_cast<int>(3*z),static_cast<int>(std::max(2.0,w*.62)),static_cast<int>(std::max(2.0,9*z)));if(drawArt(key,x-w/2,y+static_cast<int>(16*z)-h,w,h,variant%2==0))return;}
+    const char*key=oak?"oak_tree":"fir_tree";auto it=artImages.find(key);if(it!=artImages.end()){static const double scales[]={.50,.55,.46,.61,.53,.43};std::uint32_t hash=static_cast<std::uint32_t>(tileX)*1664525u+static_cast<std::uint32_t>(tileY)*1013904223u;hash^=hash>>16;const unsigned variant=hash%6;const double z=viewZoom(),scale=scales[variant];const int w=std::max(1,static_cast<int>(std::round(it->second.width*scale*3*z))),h=std::max(1,static_cast<int>(std::round(it->second.height*scale*3*z)));shadowEllipse(x,y+static_cast<int>(3*z),static_cast<int>(std::max(2.0,w*.62)),static_cast<int>(std::max(2.0,9*z)));if(drawArt(key,x-w/2,y+static_cast<int>(16*z)-h,w,h,variant%2==0))return;}
 #endif
-    drawTree(x,y,s,inSight,oak);
+    drawTree(x,y,s,oak);
   }
-  bool drawRockSprite(int x,int y,bool inSight){
+  bool drawRockSprite(int x,int y){
 #ifdef RR_HAS_SDL
-    const char*key=inSight?"stone_big":"stone_big_dim";auto it=artImages.find(key);if(it!=artImages.end()){const double z=viewZoom();const int w=static_cast<int>(std::round(it->second.width*.8*3*z)),h=static_cast<int>(std::round(it->second.height*.8*3*z));shadowEllipse(x,y+static_cast<int>(3*z),static_cast<int>(std::max(2.0,w*.68)),static_cast<int>(std::max(2.0,10*z)));if(!drawArt(key,x-w/2,y+static_cast<int>(16*z)-h,w,h))return false;auto small=artImages.find(inSight?"stone_small":"stone_small_dim");if(small!=artImages.end()){const int sw=static_cast<int>(std::round(small->second.width*.64*3*z)),sh=static_cast<int>(std::round(small->second.height*.64*3*z));drawArt(inSight?"stone_small":"stone_small_dim",x-static_cast<int>(20*z),y+static_cast<int>(16*z)-sh,sw,sh);}return true;}
+    const char*key="stone_big";auto it=artImages.find(key);if(it!=artImages.end()){const double z=viewZoom();const int w=static_cast<int>(std::round(it->second.width*.8*3*z)),h=static_cast<int>(std::round(it->second.height*.8*3*z));shadowEllipse(x,y+static_cast<int>(3*z),static_cast<int>(std::max(2.0,w*.68)),static_cast<int>(std::max(2.0,10*z)));if(!drawArt(key,x-w/2,y+static_cast<int>(16*z)-h,w,h))return false;auto small=artImages.find("stone_small");if(small!=artImages.end()){const int sw=static_cast<int>(std::round(small->second.width*.64*3*z)),sh=static_cast<int>(std::round(small->second.height*.64*3*z));drawArt("stone_small",x-static_cast<int>(20*z),y+static_cast<int>(16*z)-sh,sw,sh);}return true;}
 #endif
     return false;
   }
-  void drawNode(const Node&n){const double z=viewZoom();const int s=std::max(1,static_cast<int>(std::round(3*z)));{const int x=worldX(n.x),y=surfaceY(n.x,n.y);const bool inSight=visible(n.x,n.y);if(n.kind==NodeKind::Tree){
+  void drawNode(const Node&n){
+    const double z=viewZoom();
+    const int s=std::max(1,static_cast<int>(std::round(3*z)));
+    const int x=worldX(n.x),y=surfaceY(n.x,n.y);
+    const bool inSight=visible(n.x,n.y);
+    if(n.kind==NodeKind::Tree){
 #ifdef RR_HAS_SDL
-        std::uint32_t treeHash=static_cast<std::uint32_t>(n.x/TileSize)*1664525u+static_cast<std::uint32_t>(n.y/TileSize)*1013904223u;
-        const bool young=(treeHash%6u)==0;const auto sap=artImages.find("sapling");
-        if(!game.authored()&&young&&sap!=artImages.end()){const double z=viewZoom();const int sw=static_cast<int>(22*z),sh=static_cast<int>(17*z);shadowEllipse(x,y+static_cast<int>(3*z),static_cast<int>(std::max(2.0,20*z)),static_cast<int>(std::max(2.0,8*z)));drawArt("sapling",x-sw/2,y-sh,sw,sh);}
-        else
+      std::uint32_t treeHash=static_cast<std::uint32_t>(n.x/TileSize)*1664525u+static_cast<std::uint32_t>(n.y/TileSize)*1013904223u;
+      const bool young=(treeHash%6u)==0;const auto sap=artImages.find("sapling");
+      if(!game.authored()&&young&&sap!=artImages.end()){
+        const int sw=static_cast<int>(22*z),sh=static_cast<int>(17*z);
+        shadowEllipse(x,y+static_cast<int>(3*z),static_cast<int>(std::max(2.0,20*z)),static_cast<int>(std::max(2.0,8*z)));
+        drawArt("sapling",x-sw/2,y-sh,sw,sh);
+      }else
 #endif
-        drawTreeSprite(x,y,s,inSight,n.oak,static_cast<int>(n.x/TileSize),static_cast<int>(n.y/TileSize));
-      }else if(n.kind==NodeKind::Stone||n.kind==NodeKind::Gold){if(!drawRockSprite(x,y,inSight)){const char*rock=inSight?"#85898a":"#4b5050";const char*light=inSight?"#b7b7ad":"#62645e";rect(x-10*s,y-8*s,20*s,8*s,rock,"#3b4142");rect(x-8*s,y-14*s,16*s,8*s,light,"#3b4142");rect(x-3*s,y-19*s,9*s,7*s,rock,"#3b4142");}if(n.kind==NodeKind::Gold){rect(x-6*s,y-11*s,3*s,2*s,inSight?"#efc56d":"#77603b");rect(x+3*s,y-15*s,3*s,2*s,inSight?"#c18a48":"#665137");rect(x+5*s,y-7*s,3*s,2*s,inSight?"#efc56d":"#77603b");if(inSight&&static_cast<int>(game.elapsed()*4+n.x/TileSize)%5==0){const int glitter=std::max(2,static_cast<int>(2*z));rect(x-static_cast<int>(3*z),y-static_cast<int>(18*z),glitter,glitter,"#fff1be");}}}else{circle(x-5*s,y-6*s,7*s,inSight?"#476951":"#303d35","#28352c");circle(x+5*s,y-7*s,7*s,inSight?"#7e9d56":"#46533c","#28352c");circle(x,y-9*s,7*s,inSight?"#60814e":"#3c4b39","#28352c");const char*berry=inSight?"#bc635c":"#6c4849";circle(x-5*s,y-6*s,2*s,berry,"#533947");circle(x+5*s,y-7*s,2*s,berry,"#533947");circle(x+2*s,y-10*s,2*s,berry,"#533947");}if(game.selectedNode()==&n){rrSetLineStyle(display,gc,std::max(1u,static_cast<unsigned>(std::round(3*z))),LineSolid,CapButt,JoinMiter);cEllipse(x-static_cast<int>(22*z)+int(static_cast<unsigned>(44*z))/2, y-static_cast<int>(13*z)+int(static_cast<unsigned>(26*z))/2, int(static_cast<unsigned>(44*z))/2, int(static_cast<unsigned>(26*z))/2,argb("#f5da78"),false,std::max(1,int(3*z)));rrSetLineStyle(display,gc,1,LineSolid,CapButt,JoinMiter);}}}
+      drawTreeSprite(x,y,s,n.oak,static_cast<int>(n.x/TileSize),static_cast<int>(n.y/TileSize));
+    }else if(n.kind==NodeKind::Stone||n.kind==NodeKind::Gold){
+      if(!drawRockSprite(x,y)){
+        rect(x-10*s,y-8*s,20*s,8*s,"#85898a","#3b4142");
+        rect(x-8*s,y-14*s,16*s,8*s,"#b7b7ad","#3b4142");
+        rect(x-3*s,y-19*s,9*s,7*s,"#85898a","#3b4142");
+      }
+      if(n.kind==NodeKind::Gold){
+        rect(x-6*s,y-11*s,3*s,2*s,"#efc56d");
+        rect(x+3*s,y-15*s,3*s,2*s,"#c18a48");
+        rect(x+5*s,y-7*s,3*s,2*s,"#efc56d");
+        if(inSight&&static_cast<int>(game.elapsed()*4+n.x/TileSize)%5==0){
+          const int glitter=std::max(2,static_cast<int>(2*z));
+          rect(x-static_cast<int>(3*z),y-static_cast<int>(18*z),glitter,glitter,"#fff1be");
+        }
+      }
+    }else{
+      circle(x-5*s,y-6*s,7*s,"#476951","#28352c");
+      circle(x+5*s,y-7*s,7*s,"#7e9d56","#28352c");
+      circle(x,y-9*s,7*s,"#60814e","#28352c");
+      circle(x-5*s,y-6*s,2*s,"#bc635c","#533947");
+      circle(x+5*s,y-7*s,2*s,"#bc635c","#533947");
+      circle(x+2*s,y-10*s,2*s,"#bc635c","#533947");
+    }
+    if(game.selectedNode()==&n){
+      rrSetLineStyle(display,gc,std::max(1u,static_cast<unsigned>(std::round(3*z))),LineSolid,CapButt,JoinMiter);
+      cEllipse(x-static_cast<int>(22*z)+int(static_cast<unsigned>(44*z))/2,
+               y-static_cast<int>(13*z)+int(static_cast<unsigned>(26*z))/2,
+               int(static_cast<unsigned>(44*z))/2,int(static_cast<unsigned>(26*z))/2,
+               argb("#f5da78"),false,std::max(1,int(3*z)));
+      rrSetLineStyle(display,gc,1,LineSolid,CapButt,JoinMiter);
+    }
+  }
   static const char* decorationKey(DecorationKind kind) {
     static const char* keys[] = {"sapling", "mushroom", "stone_small", "crate", "jar", "wagon"};
     return keys[static_cast<size_t>(kind)];
@@ -909,23 +1013,23 @@ struct Frontend {
       const double wx=originX+it->dx*TileSize,wy=originY+it->dy*TileSize;
       if(wx<minX||wx>maxX)continue;
       const auto&t=game.tileAt(wx,wy);
-      if(!t.seen)continue;
+      if(!overlapsKnownFog(wx,wy,{TileSize*1.5,TileSize*1.5,TileSize*.5}))continue;
       const bool inSight=t.visible;
       const int x=worldX(wx),y=surfaceY(wx,wy);
       switch(it->kind){
         case frontier::PropKind::Fence:
-          rect(x-9*s,y-7*s,3*s,13*s,inSight?"#77523e":"#423634","#382f32");
-          rect(x+6*s,y-7*s,3*s,13*s,inSight?"#77523e":"#423634","#382f32");
-          rect(x-7*s,y-5*s,14*s,3*s,inSight?"#b18252":"#584a3d","#443337");
-          rect(x-7*s,y+1*s,14*s,3*s,inSight?"#946747":"#4c3f36","#443337");
+          rect(x-9*s,y-7*s,3*s,13*s,"#77523e","#382f32");
+          rect(x+6*s,y-7*s,3*s,13*s,"#77523e","#382f32");
+          rect(x-7*s,y-5*s,14*s,3*s,"#b18252","#443337");
+          rect(x-7*s,y+1*s,14*s,3*s,"#946747","#443337");
           break;
         case frontier::PropKind::BridgePost:
-          rect(x-3*s,y-10*s,6*s,12*s,inSight?"#8b6245":"#493c36","#322a2e");
-          rect(x-4*s,y-11*s,8*s,3*s,inSight?"#c2955e":"#5d4f40","#322a2e");
+          rect(x-3*s,y-10*s,6*s,12*s,"#8b6245","#322a2e");
+          rect(x-4*s,y-11*s,8*s,3*s,"#c2955e","#322a2e");
           break;
         case frontier::PropKind::Brazier: {
-          rect(x-2*s,y-13*s,4*s,13*s,inSight?"#80563f":"#473936","#342c32");
-          rect(x-4*s,y-16*s,8*s,4*s,inSight?"#c46845":"#593f3b","#49343a");
+          rect(x-2*s,y-13*s,4*s,13*s,"#80563f","#342c32");
+          rect(x-4*s,y-16*s,8*s,4*s,"#c46845","#49343a");
           if(inSight){
             const int f=((flicker+static_cast<int>(it->dx*3))&1);
             rect(x-2*s,y-(19+f)*s,4*s,(4+f)*s,"#ffe182");
@@ -934,8 +1038,8 @@ struct Frontend {
           break;
         }
         case frontier::PropKind::WarBrazier: {
-          rect(x-3*s,y-12*s,6*s,12*s,inSight?"#4b3b49":"#342c35","#241e27");
-          rect(x-5*s,y-15*s,10*s,4*s,inSight?"#7b4250":"#44323b","#241e27");
+          rect(x-3*s,y-12*s,6*s,12*s,"#4b3b49","#241e27");
+          rect(x-5*s,y-15*s,10*s,4*s,"#7b4250","#241e27");
           if(inSight){
             const int f=((flicker+static_cast<int>(it->dy*5))&1);
             rect(x-3*s,y-(18+f)*s,6*s,(4+f)*s,"#e3634b");
@@ -944,7 +1048,6 @@ struct Frontend {
           break;
         }
         case frontier::PropKind::DarkBanner: {
-          if(!inSight)break;
           rect(x-1*s,y-22*s,2*s,22*s,"#4b3d46","#262028");
           rect(x-5*s,y-20*s,10*s,2*s,"#6f5a63","#262028");
           rect(x-4*s,y-18*s,8*s,10*s,"#7d3448","#2c1e29");
@@ -952,17 +1055,16 @@ struct Frontend {
           break;
         }
         case frontier::PropKind::WheatBed: {
-          rect(x-14*s,y-10*s,28*s,19*s,inSight?"#754d43":"#423537","#3e3337");
+          rect(x-14*s,y-10*s,28*s,19*s,"#754d43","#3e3337");
           for(int row=0;row<3;++row){
             const int ry=y-7*s+row*6*s;
-            line(x-11*s,ry,x+11*s,ry,inSight?(game.winter()?"#a7a189":"#d0ae60"):"#615946");
+            line(x-11*s,ry,x+11*s,ry,game.winter()?"#a7a189":"#d0ae60");
             for(int col=-2;col<=2;++col)
-              rect(x+col*4*s,ry-3*s,2*s,3*s,inSight?(game.winter()?"#d3d7d6":"#eed58a"):"#716952");
+              rect(x+col*4*s,ry-3*s,2*s,3*s,game.winter()?"#d3d7d6":"#eed58a");
           }
           break;
         }
         case frontier::PropKind::Handcart: {
-          if(!inSight)break;
           rect(x-14*s,y-14*s,26*s,12*s,"#9c7047","#40343a");
           rect(x-13*s,y-14*s,24*s,3*s,"#c3975c");
           line(x+10*s,y-9*s,x+19*s,y-3*s,"#8b6245");
@@ -975,19 +1077,19 @@ struct Frontend {
         case frontier::PropKind::Reed: {
           for(int i=0;i<6;++i){
             const int rx=x+(i-3)*3*s,top=y-(4+((i*7+it->variant*3)%7))*s;
-            line(rx,y,rx-((i%3)-1)*2*s,top,inSight?(i%2?"#58815f":"#80a058"):"#384840");
-            if(i%2==0)rect(rx-2*s,top,4*s,3*s,inSight?"#a28657":"#524a3e");
+            line(rx,y,rx-((i%3)-1)*2*s,top,i%2?"#58815f":"#80a058");
+            if(i%2==0)rect(rx-2*s,top,4*s,3*s,"#a28657");
           }
           break;
         }
         case frontier::PropKind::LilyPad: {
           if(game.winter())break;
-          circle(x,y,5*s,inSight?"#405c4d":"#2e3b3a","#2d3b38");
-          if((it->variant&1)==0)circle(x+2*s,y-1*s,2*s,inSight?"#e6d58b":"#6d6a54","#7e8c5b");
+          circle(x,y,5*s,"#405c4d","#2d3b38");
+          if((it->variant&1)==0)circle(x+2*s,y-1*s,2*s,"#e6d58b","#7e8c5b");
           break;
         }
         case frontier::PropKind::Wildflower: {
-          if(game.winter()||!inSight)break;
+          if(game.winter())break;
           const char*blossom=it->variant==0?"#f7edd0":it->variant==1?"#f2cf6c":"#9ed4e8";
           for(int i=0;i<4;++i){
             const int fx=x+((i*5+it->variant*3)%11-5)*s;
@@ -998,19 +1100,19 @@ struct Frontend {
         }
         case frontier::PropKind::StandingStone: {
           shadowEllipse(x,y+2*s,16*s,6*s,"#34343a");
-          rect(x-5*s,y-18*s,10*s,19*s,inSight?"#7d8388":"#474b52","#2e3138");
-          rect(x-3*s,y-21*s,6*s,4*s,inSight?"#a7aca8":"#5a5e63","#2e3138");
+          rect(x-5*s,y-18*s,10*s,19*s,"#7d8388","#2e3138");
+          rect(x-3*s,y-21*s,6*s,4*s,"#a7aca8","#2e3138");
           if(inSight)rect(x-1*s,y-13*s,2*s,6*s,"#84c7c0");
           break;
         }
         case frontier::PropKind::StoneWell: {
           shadowEllipse(x,y+2*s,20*s,8*s,"#34343a");
-          circle(x,y-2*s,7*s,inSight?"#8b8f91":"#4b4f54","#2e3138");
-          circle(x,y-3*s,4*s,inSight?"#4c778c":"#324450","#2e3138");
-          rect(x-6*s,y-16*s,2*s,13*s,inSight?"#7b573f":"#443634","#2e272c");
-          rect(x+4*s,y-16*s,2*s,13*s,inSight?"#7b573f":"#443634","#2e272c");
+          circle(x,y-2*s,7*s,"#8b8f91","#2e3138");
+          circle(x,y-3*s,4*s,"#4c778c","#2e3138");
+          rect(x-6*s,y-16*s,2*s,13*s,"#7b573f","#2e272c");
+          rect(x+4*s,y-16*s,2*s,13*s,"#7b573f","#2e272c");
           RRPoint cap[]={{static_cast<short>(x-9*s),static_cast<short>(y-15*s)},{static_cast<short>(x),static_cast<short>(y-22*s)},{static_cast<short>(x+9*s),static_cast<short>(y-15*s)}};
-          polygon(cap,3,inSight?"#b46b54":"#59403e","#2e272c");
+          polygon(cap,3,"#b46b54","#2e272c");
           break;
         }
       }
