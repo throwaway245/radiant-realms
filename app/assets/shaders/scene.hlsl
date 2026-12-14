@@ -1,7 +1,9 @@
 struct VertexInput {
     float2 position : TEXCOORD0;
     float2 uv : TEXCOORD1;
-    float4 color : TEXCOORD2;
+    float4 rect : TEXCOORD2;
+    float4 uvRect : TEXCOORD3;
+    float4 color : TEXCOORD4;
 };
 
 struct VertexOutput {
@@ -12,8 +14,8 @@ struct VertexOutput {
 
 VertexOutput VSMain(VertexInput input) {
     VertexOutput output;
-    output.position = float4(input.position, 0.0, 1.0);
-    output.uv = input.uv;
+    output.position = float4(lerp(input.rect.xy, input.rect.zw, input.position), 0.0, 1.0);
+    output.uv = lerp(input.uvRect.xy, input.uvRect.zw, input.uv);
     output.color = input.color;
     return output;
 }
