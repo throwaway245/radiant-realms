@@ -1,0 +1,32 @@
+# CMake / build output
+/build/
+build/
+/cmake-build-*/
+CMakeUserPresets.json
+CMakeFiles/
+CMakeCache.txt
+cmake_install.cmake
+CTestTestfile.cmake
+Testing/
+compile_commands.json
+_deps/
+
+# Editors and tooling
+.idea/
+*.iml
+.vscode/
+*.swp
+*~
+
+# OS cruft
+.DS_Store
+Thumbs.db
+
+# Python tooling
+__pycache__/
+*.py[cod]
+
+# Local captures and saves produced by app/tools/screenshot.sh
+/*.png
+/screenshots/
+*.rrlevel

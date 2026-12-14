@@ -549,5 +549,26 @@ int main() {
     for (const auto& u : postLoaded.units()) if (u.kind != UnitKind::Warden) assert(u.postX == u.x && u.postY == u.y && !u.fleeing());
   }
 
+  // The save reader accepts the current format and refuses unknown future ones
+  // instead of mis-parsing their appended fields.
+  {
+    Engine saveFormat(56, 40, 12);
+    const auto versionPath = testPath("radiant-realms-version.save");
+    assert(saveFormat.save(versionPath));
+    std::ifstream versionInput(versionPath);
+    std::stringstream versionBuffer;
+    versionBuffer << versionInput.rdbuf();
+    std::string versionText = versionBuffer.str();
+    const auto headerEnd = versionText.find('\n');
+    assert(headerEnd != std::string::npos);
+    versionText.replace(0, headerEnd, "RADIANT_SAVE " + std::to_string(Engine::FileVersion + 1));
+    {
+      std::ofstream versionOutput(versionPath, std::ios::trunc);
+      versionOutput << versionText;
+    }
+    Engine futureSave(56, 40, 12);
+    assert(!futureSave.load(versionPath));
+  }
+
   std::cout << "Engine smoke tests passed.\n";
 }

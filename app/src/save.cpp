@@ -6,11 +6,17 @@
 #include <iomanip>
 
 namespace radiant {
+namespace {
+// Version 8 is the oldest campaign layout whose fields still map onto the
+// current simulation state; earlier files predate the campaign rules.
+constexpr int OldestReadableVersion = 8;
+}
+
 bool Engine::save(const std::string& path) const {
   if (authored()) return false;  // Custom maps and playtests never replace a campaign.
   std::ofstream out(path, std::ios::trunc);
   if (!out) return false;
-  out << "RADIANT_SAVE 15\n" << width_ << ' ' << height_ << ' ' << 1 << ' ' << 1 << ' ' << seed_ << ' ' << weatherSeed_ << '\n';
+  out << "RADIANT_SAVE " << FileVersion << '\n' << width_ << ' ' << height_ << ' ' << 1 << ' ' << 1 << ' ' << seed_ << ' ' << weatherSeed_ << '\n';
   out << std::setprecision(12) << elapsed_ << ' ' << seasonTimer_ << ' ' << weatherTimer_ << ' ' << raidTimer_ << ' ' << passiveTimer_ << ' ' << heroReviveTimer_ << '\n';
   out << resources_.wood << ' ' << resources_.stone << ' ' << resources_.food << ' ' << resources_.gold << '\n';
   out << keepTier_ << ' ' << wave_ << ' ' << kills_ << ' ' << nextId_ << ' ' << speed_ << ' ' << static_cast<int>(winter_) << ' ' << static_cast<int>(weather_) << ' ' << static_cast<int>(stance_) << ' ' << static_cast<int>(paused_) << ' ' << static_cast<int>(defeated_) << ' ' << static_cast<int>(won_) << ' ' << campsRazed_ << ' ' << trainedSoldiers_ << ' ' << static_cast<int>(builtLumberCamp_) << '\n';
@@ -37,10 +43,13 @@ bool Engine::save(const std::string& path) const {
 
 bool Engine::load(const std::string& path) {
   std::ifstream in(path);
-  std::string magic; int version, w, h, realm, unlocked, winter, weather, stance, speed, paused, defeated, won, campsRazed, trainedSoldiers, builtLumberCamp;
+  std::string magic;
+  int version, w, h, realm, unlocked, winter, weather, stance, speed, paused, defeated, won, campsRazed, trainedSoldiers, builtLumberCamp;
   std::uint32_t seed, weatherSeed{};
-  if (!(in >> magic >> version) || magic != "RADIANT_SAVE" || (version < 8 || version > 15) || !(in >> w >> h >> realm >> unlocked >> seed) || (version >= 9 && !(in >> weatherSeed)) || realm < 1 || realm > 3 || unlocked < realm || unlocked > 3) return false;
-  if(w!=width_||h!=height_||realm<1||realm>3||unlocked<realm||unlocked>3)return false;
+  if (!(in >> magic >> version) || magic != "RADIANT_SAVE" || version < OldestReadableVersion || version > FileVersion) return false;
+  if (!(in >> w >> h >> realm >> unlocked >> seed)) return false;
+  if (version >= 9 && !(in >> weatherSeed)) return false;
+  if (w != width_ || h != height_ || realm < 1 || realm > 3 || unlocked < realm || unlocked > 3) return false;
   seed_=seed;restart();
   if (!(in >> elapsed_ >> seasonTimer_ >> weatherTimer_ >> raidTimer_ >> passiveTimer_ >> heroReviveTimer_)) return false;
   if (!(in >> resources_.wood >> resources_.stone >> resources_.food >> resources_.gold >> keepTier_ >> wave_ >> kills_ >> nextId_ >> speed >> winter >> weather >> stance >> paused >> defeated >> won >> campsRazed >> trainedSoldiers >> builtLumberCamp)) return false;
