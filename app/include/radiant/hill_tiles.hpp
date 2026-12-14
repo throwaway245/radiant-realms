@@ -18,8 +18,11 @@ inline int rim(const Engine& map, int x, int y) {
   const auto& e = map.tile(x + 1, y);
   const auto& n = map.tile(x, y - 1);
   const auto& s = map.tile(x, y + 1);
-  int mask = (here.cliffTo(w) ? West : 0) | (here.cliffTo(e) ? East : 0) |
-             (here.cliffTo(n) ? North : 0) | (here.cliffTo(s) ? South : 0);
+  const auto exposed = [&](const Cell& adjacent) {
+    return here.elevation > adjacent.elevation && here.cliffTo(adjacent);
+  };
+  int mask = (exposed(w) ? West : 0) | (exposed(e) ? East : 0) |
+             (exposed(n) ? North : 0) | (exposed(s) ? South : 0);
   // A missing diagonal between two solid neighbors needs an inside turn.
   const auto turn = [&](int dx, int dy) {
     const auto& sideX = dx < 0 ? w : e;
@@ -35,18 +38,20 @@ inline int rim(const Engine& map, int x, int y) {
   return mask;
 }
 
-inline int faceEnds(const Engine& map, int x, int y) {
+inline int faceEnds(const Engine& map, int x, int y, int layer = 0) {
+  // Layers are counted down from this column's highest exposed segment.
+  const int faceLevel = map.tile(x, y).elevation - 1 - layer;
   const auto joins = [&](int nx) {
     const auto& here = map.tile(nx, y);
     const auto& south = map.tile(nx, y + 1);
-    return here.elevation > south.elevation && here.cliffTo(south);
+    return here.elevation > south.elevation && here.cliffTo(south) &&
+           faceLevel >= south.elevation && faceLevel < here.elevation;
   };
   return (joins(x - 1) ? 0 : West) | (joins(x + 1) ? 0 : East);
 }
 
-// One level in world pixels. A raised surface overlaps less than half the row
-// behind it, so even one-cell paths remain visible and selectable.
-constexpr int Lift = 12;
+// Each elevation step is one complete map tile in screen space.
+constexpr int Lift = TileSize;
 
 inline int lift(const Cell& cell) {
   return cell.elevation * Lift - (cell.slope() ? Lift / 2 : 0);
@@ -58,12 +63,20 @@ inline int edgeLift(const Cell& here, const Cell& adjacent) {
   return here.elevation * Lift;
 }
 
+inline int faceHeight(const Cell& higher, const Cell& lower) {
+  if (higher.elevation <= lower.elevation || !higher.cliffTo(lower)) return 0;
+  return (higher.elevation - lower.elevation) * Lift;
+}
+
 struct Span { int top, bottom; };
 inline Span span(const Engine& map, int x, int y) {
   const auto& t = map.tile(x, y);
   if (!t.slope()) return {y * TileSize - lift(t), (y + 1) * TileSize - lift(t)};
-  return {y * TileSize - edgeLift(t, map.tile(x, y - 1)),
-          (y + 1) * TileSize - edgeLift(t, map.tile(x, y + 1))};
+  const int north = y * TileSize - edgeLift(t, map.tile(x, y - 1));
+  const int south = (y + 1) * TileSize - edgeLift(t, map.tile(x, y + 1));
+  // Keep a ramp drawable when its projected north and south edges coincide.
+  if (north == south) return {north - TileSize / 2, south + TileSize / 2};
+  return {std::min(north, south), std::max(north, south)};
 }
 
 inline double surfaceY(const Engine& map, double x, double y) {
@@ -86,13 +99,26 @@ inline double surfaceY(const Engine& map, double x, double y) {
 
 inline double unprojectY(const Engine& map, double x, double screenY) {
   const int tx = int(std::floor(x / TileSize));
-  int ty = int(std::floor(screenY / TileSize));
-  if (map.tile(tx, ty + 1).seen && screenY >= span(map, tx, ty + 1).top) ++ty;
-  const auto& tile = map.tile(tx, ty);
-  if (!tile.seen || !tile.elevated()) return screenY;
-  const auto row = span(map, tx, ty);
-  if (screenY >= row.bottom) return (ty + .5) * TileSize;  // rock face belongs to the upper tile
-  return ty * TileSize + (screenY - row.top) * TileSize / (row.bottom - row.top);
+  const int screenRow = int(std::floor(screenY / TileSize));
+  const int first = std::max(0, screenRow);
+  const int last = std::min(map.height() - 1, screenRow + MaxElevation + 2);
+  // Raised surfaces and their faces can occupy several screen rows above the
+  // map cell, so pick the front-most visible hill that covers the pointer.
+  for (int ty = last; ty >= first; --ty) {
+    const auto& tile = map.tile(tx, ty);
+    if (!tile.seen || !tile.elevated()) continue;
+    const auto row = span(map, tx, ty);
+    if (screenY >= row.top && screenY < row.bottom) {
+      const int height = std::max(1, row.bottom - row.top);
+      return ty * TileSize + (screenY - row.top) * TileSize / height;
+    }
+    const auto& south = map.tile(tx, ty + 1);
+    const int wallHeight = faceHeight(tile, south);
+    const int wallTop = (ty + 1) * TileSize - edgeLift(tile, south);
+    if (wallHeight > 0 && screenY >= wallTop && screenY < wallTop + wallHeight)
+      return (ty + .5) * TileSize;  // rock face belongs to the upper tile
+  }
+  return screenY;
 }
 
 }  // namespace radiant::hills
