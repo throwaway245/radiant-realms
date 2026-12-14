@@ -25,6 +25,9 @@ public:
   void fill(int x, int y, int width, int height, std::uint32_t argb, Uint8 opacity = 255);
   bool sprite(const std::string& key, int x, int y, int width, int height,
               bool flip = false, Uint8 opacity = 255);
+  // Draws only the sub-rectangle (partX, partY, partWidth, partHeight) of a sprite placed at x,y,width,height.
+  bool spritePart(const std::string& key, int x, int y, int width, int height,
+                  int partX, int partY, int partWidth, int partHeight, bool flip = false, Uint8 opacity = 255);
   bool present(SDL_Window* window);
   void shutdown();
   bool ready() const { return ready_; }

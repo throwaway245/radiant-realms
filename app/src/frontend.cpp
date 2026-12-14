@@ -348,16 +348,26 @@ struct Frontend {
   bool blitArt(const std::string&key,int dstX,int dstY,int dstW,int dstH,bool flip,double opacity){
     if(dstW<=0||dstH<=0)return false;
     const int alpha=static_cast<int>(std::clamp(opacity,0.0,1.0)*255);if(alpha<=0)return false;
+    // Hostile sprites are only blitted over visible tiles: each visible piece is drawn separately.
+    if(fogClipActive_){
+      bool ok=true;
+      forFogParts(dstX,dstY,dstW,dstH,[&](int px,int py,int pw,int ph){if(!blitArtPart(key,dstX,dstY,dstW,dstH,px,py,pw,ph,flip,alpha))ok=false;});
+      return ok;
+    }
+    return blitArtPart(key,dstX,dstY,dstW,dstH,dstX,dstY,dstW,dstH,flip,alpha);
+  }
+  bool blitArtPart(const std::string&key,int dstX,int dstY,int dstW,int dstH,int px,int py,int pw,int ph,bool flip,int alpha){
 #ifdef RR_HAS_SDL
     if(gpuCanvas&&gpuCanvas->ready()){
-      if(dstX>=canvasW||dstY>=canvasH||dstX+dstW<=0||dstY+dstH<=0)return true;
-      return gpuCanvas->sprite(key,dstX,dstY,dstW,dstH,flip,static_cast<Uint8>(alpha));
+      if(px>=canvasW||py>=canvasH||px+pw<=0||py+ph<=0)return true;
+      if(px==dstX&&py==dstY&&pw==dstW&&ph==dstH)return gpuCanvas->sprite(key,dstX,dstY,dstW,dstH,flip,static_cast<Uint8>(alpha));
+      return gpuCanvas->spritePart(key,dstX,dstY,dstW,dstH,px,py,pw,ph,flip,static_cast<Uint8>(alpha));
     }
 #endif
     const ScaledImage*scaled=scaledSprite(key,dstW,dstH,flip);if(!scaled)return false;
     // Cull sprites that are fully outside the canvas before touching pixels.
-    if(dstX>=canvasW||dstY>=canvasH||dstX+dstW<=0||dstY+dstH<=0)return true;
-    int x0=std::max(0,dstX),y0=std::max(0,dstY),x1=std::min(canvasW,dstX+dstW),y1=std::min(canvasH,dstY+dstH);
+    if(px>=canvasW||py>=canvasH||px+pw<=0||py+ph<=0)return true;
+    int x0=std::max(0,px),y0=std::max(0,py),x1=std::min(canvasW,px+pw),y1=std::min(canvasH,py+ph);
     if(x0>=x1||y0>=y1)return true;
     for(int y=y0;y<y1;++y){
       const std::uint32_t*src=scaled->pixels.data()+static_cast<size_t>(y-dstY)*dstW+(x0-dstX);
@@ -417,6 +427,10 @@ struct Frontend {
     std::fill(pixelBuffer.begin(),pixelBuffer.end(),colour);}
   // Opaque axis-aligned fill in canvas space.
   void cFill(int x,int y,int w,int h,std::uint32_t colour){
+    if(fogClipActive_){forFogParts(x,y,w,h,[&](int px,int py,int pw,int ph){cFillRaw(px,py,pw,ph,colour);});return;}
+    cFillRaw(x,y,w,h,colour);
+  }
+  void cFillRaw(int x,int y,int w,int h,std::uint32_t colour){
     int x0=std::max(0,x),y0=std::max(0,y),x1=std::min(canvasW,x+w),y1=std::min(canvasH,y+h);
     if(x0>=x1||y0>=y1)return;
 #ifdef RR_HAS_SDL
@@ -427,9 +441,14 @@ struct Frontend {
   // Alpha-blended fill; alpha 0-255 scaled by pct/100.
   void cBlend(int x,int y,int w,int h,std::uint32_t colour,int alpha){
     if(alpha<=0)return;
+    if(fogClipActive_){forFogParts(x,y,w,h,[&](int px,int py,int pw,int ph){cBlendRaw(px,py,pw,ph,colour,alpha);});return;}
+    cBlendRaw(x,y,w,h,colour,alpha);
+  }
+  void cBlendRaw(int x,int y,int w,int h,std::uint32_t colour,int alpha){
+    if(alpha<=0)return;
     const int x0=std::max(0,x),y0=std::max(0,y),x1=std::min(canvasW,x+w),y1=std::min(canvasH,y+h);
     if(x0>=x1||y0>=y1)return;
-    if(alpha>=255){cFill(x0,y0,x1-x0,y1-y0,colour);return;}
+    if(alpha>=255){cFillRaw(x0,y0,x1-x0,y1-y0,colour);return;}
 #ifdef RR_HAS_SDL
     if(gpuCanvas&&gpuCanvas->ready()){gpuCanvas->fill(x0,y0,x1-x0,y1-y0,colour,static_cast<Uint8>(std::min(255,alpha)));return;}
 #endif
@@ -439,6 +458,7 @@ struct Frontend {
         *target=0xff000000u|((((sr*sa+dr*(255-sa))/255)&255)<<16)|((((sg*sa+dg*(255-sa))/255)&255)<<8)|(((sb*sa+db*(255-sa))/255)&255);}}
   }
   void cSet(int x,int y,std::uint32_t colour){if(x<0||y<0||x>=canvasW||y>=canvasH)return;
+    if(fogClipActive_&&fogHiddenAt(x,y))return;
 #ifdef RR_HAS_SDL
     if(gpuCanvas&&gpuCanvas->ready()){gpuCanvas->fill(x,y,1,1,colour);return;}
 #endif
@@ -558,6 +578,7 @@ struct Frontend {
       if(game.tile(tx,ty).visible)return true;
     return false;
   }
+  struct FogRect{int x0,y0,x1,y1;};
   struct FogViewBox{double halfWidth,aboveFoot,belowFoot;};
   FogViewBox nodeViewBox(NodeKind kind)const{
     switch(kind){
@@ -569,7 +590,7 @@ struct Frontend {
     return {TileSize,TileSize,TileSize*.5};
   }
   // Test screen-space sprite bounds against the fogged tile spans, including raised tiles.
-  bool overlapsKnownFog(double x,double y,FogViewBox box)const{
+  template<class Pred> bool overlapsTiles(double x,double y,FogViewBox box,Pred pred)const{
     const double footY=hills::surfaceY(game,x,y);
     const double left=x-box.halfWidth,right=x+box.halfWidth;
     const double top=footY-box.aboveFoot,bottom=footY+box.belowFoot;
@@ -579,7 +600,7 @@ struct Frontend {
     const int lastY=std::min(game.height()-1,static_cast<int>(std::floor(bottom/TileSize))+MaxElevation+1);
     for(int ty=firstY;ty<=lastY;++ty)for(int tx=firstX;tx<=lastX;++tx){
       const auto&tile=game.tile(tx,ty);
-      if(!tile.seen||tile.terrain==Terrain::Void)continue;
+      if(!pred(tile))continue;
       const auto span=hills::span(game,tx,ty);
       const auto&south=game.tile(tx,ty+1);
       const int wallHeight=hills::faceHeight(tile,south);
@@ -589,6 +610,13 @@ struct Frontend {
     }
     return false;
   }
+  bool overlapsKnownFog(double x,double y,FogViewBox box)const{return overlapsTiles(x,y,box,[](const auto&t){return t.seen&&t.terrain!=Terrain::Void;});}
+  bool overlapsVisibleTiles(double x,double y,FogViewBox box)const{return overlapsTiles(x,y,box,[](const auto&t){return t.visible;});}
+  FogViewBox enemyBuildingViewBox(const Building&b)const{return {b.width*TileSize*.75+TileSize*.5,b.height*TileSize*1.6+TileSize,b.height*TileSize*.5+TileSize*.5};}
+  FogViewBox unitViewBox()const{return {TileSize*1.5,TileSize*3.0,TileSize*1.0};}
+  FogRect fogScreenBox(double x,double y,FogViewBox box)const{const double footY=hills::surfaceY(game,x,y);return {worldX(x-box.halfWidth),worldY(footY-box.aboveFoot),worldX(x+box.halfWidth)+1,worldY(footY+box.belowFoot)+1};}
+  void drawBuildingScene(const Building&b){if(b.faction!=Faction::Enemy){drawBuilding(b);return;}const auto box=fogScreenBox(b.x,b.y,enemyBuildingViewBox(b));beginFogClip(box.x0,box.y0,box.x1,box.y1);drawBuilding(b);endFogClip();}
+  void drawUnitScene(const Unit&u){if(u.faction!=Faction::Enemy){drawUnit(u);return;}const auto box=fogScreenBox(u.x,u.y,unitViewBox());beginFogClip(box.x0,box.y0,box.x1,box.y1);drawUnit(u);endFogClip();}
   void clampCamera(){
     const double z=viewZoom(),vw=canvasW/z,vh=canvasH/z,worldW=game.width()*TileSize,worldH=game.height()*TileSize;
     if (game.authored()) {
@@ -740,12 +768,12 @@ struct Frontend {
     for(const auto&b:game.buildings()){
       const double sortY=hills::surfaceY(game,b.x,b.y)+b.height*TileSize*.5-4;
       if(b.x<left||b.x>right||sortY<top||sortY>bottom)continue;
-      if(b.faction==Faction::Enemy&&!visible(b))continue;
+      if(b.faction==Faction::Enemy&&!overlapsVisibleTiles(b.x,b.y,enemyBuildingViewBox(b)))continue;
       items.push_back({sortY,&b,SceneKind::Building});
     }
     for(const auto&u:game.units()){
       if(u.x<left||u.x>right||u.y<top||u.y>bottom)continue;
-      if(u.faction==Faction::Enemy&&!visible(u.x,u.y))continue;
+      if(u.faction==Faction::Enemy&&!overlapsVisibleTiles(u.x,u.y,unitViewBox()))continue;
       items.push_back({hills::surfaceY(game,u.x,u.y),&u,SceneKind::Unit});
     }
     std::sort(items.begin(),items.end(),[](const SceneItem&a,const SceneItem&b){return a.sortY<b.sortY;});
@@ -755,8 +783,8 @@ struct Frontend {
       while(propLayer<512&&propBucketY(propLayer)<item.sortY){drawFrontierProps(propBucketY(propLayer),propBucketY(propLayer+1));++propLayer;}
       switch(item.kind){
         case SceneKind::Node:drawNode(*static_cast<const Node*>(item.item));break;
-        case SceneKind::Building:drawBuilding(*static_cast<const Building*>(item.item));break;
-        case SceneKind::Unit:drawUnit(*static_cast<const Unit*>(item.item));break;
+        case SceneKind::Building:drawBuildingScene(*static_cast<const Building*>(item.item));break;
+        case SceneKind::Unit:drawUnitScene(*static_cast<const Unit*>(item.item));break;
         case SceneKind::Decoration:drawDecoration(*static_cast<const Decoration*>(item.item), z);break;
       }
     }
@@ -767,6 +795,70 @@ struct Frontend {
   double propBucketY(int layer)const{return layer*PropBucket;}
   int propLayerFor(double worldY)const{return static_cast<int>(std::floor(worldY/PropBucket));}
   static constexpr double propBucketHeight(){return PropBucket;}
+  // ---------------------------------------------------------------------
+  // Hostile sprite clipping. Hostile buildings and units are drawn only where
+  // they overlap currently visible tiles. Any pixel that falls on an explored
+  // (level 1) or unexplored tile is removed outright, not merely darkened by
+  // the fog overlay drawn afterwards.
+  // ---------------------------------------------------------------------
+  std::vector<FogRect> fogHidden_, fogLocal_, fogPartsA_, fogPartsB_;
+  bool fogClipActive_{};
+  // Screen rectangle covered by the fog overlay for one tile (mirrors drawFogOverlay).
+  FogRect fogOverlayRect(int tx,int ty)const{
+    const auto&t=game.tile(tx,ty);
+    const auto row=hills::span(game,tx,ty);
+    const int sx=worldX(tx*TileSize),sy=worldY(row.top);
+    const int sw=worldX((tx+1)*TileSize)-sx;
+    const auto&south=game.tile(tx,ty+1);
+    if(!t.seen||t.terrain==Terrain::Void)return {sx,sy,sx+sw,worldY((ty+1)*TileSize)};
+    const int wallHeight=hills::faceHeight(t,south);
+    const bool southFace=(hills::rim(game,tx,ty)&hills::South)&&wallHeight>0;
+    const int baseY=worldY((ty+1)*TileSize-hills::edgeLift(south,t));
+    const int sh=worldY(row.bottom)-sy;
+    return {sx,sy,sx+sw,sy+(southFace?baseY-sy:sh)};
+  }
+  // Collects every fogged tile rectangle in the area that can reach the screen.
+  void buildFogHidden(){
+    fogHidden_.clear();
+    const double z=viewZoom();
+    const int left=clampi(static_cast<int>(camX/TileSize)-2,0,game.width()-1);
+    const int right=clampi(static_cast<int>((camX+canvasW/z)/TileSize)+3,0,game.width());
+    const int top=clampi(static_cast<int>(camY/TileSize)-MaxElevation-3,0,game.height()-1);
+    const int bottom=clampi(static_cast<int>((camY+canvasH/z)/TileSize)+MaxElevation+3,0,game.height());
+    for(int ty=top;ty<bottom;++ty)for(int tx=left;tx<right;++tx){
+      const auto&t=game.tile(tx,ty);
+      if(t.visible&&t.terrain!=Terrain::Void)continue;
+      const FogRect r=fogOverlayRect(tx,ty);
+      if(r.x1>r.x0&&r.y1>r.y0)fogHidden_.push_back(r);
+    }
+  }
+  // Keeps only the fogged rectangles that touch a sprite's screen box.
+  void beginFogClip(int x0,int y0,int x1,int y1){
+    fogLocal_.clear();
+    for(const auto&r:fogHidden_)if(r.x1>x0&&r.x0<x1&&r.y1>y0&&r.y0<y1)fogLocal_.push_back(r);
+    fogClipActive_=!fogLocal_.empty();
+  }
+  void endFogClip(){fogClipActive_=false;}
+  bool fogHiddenAt(int x,int y)const{for(const auto&r:fogLocal_)if(x>=r.x0&&x<r.x1&&y>=r.y0&&y<r.y1)return true;return false;}
+  // Splits a canvas rectangle into the pieces that are not covered by fogged tiles.
+  template<class F> void forFogParts(int x,int y,int w,int h,F&&f){
+    if(w<=0||h<=0)return;
+    fogPartsA_.clear();fogPartsA_.push_back(FogRect{x,y,x+w,y+h});
+    for(const auto&hole:fogLocal_){
+      fogPartsB_.clear();
+      for(const auto&p:fogPartsA_){
+        if(hole.x1<=p.x0||hole.x0>=p.x1||hole.y1<=p.y0||hole.y0>=p.y1){fogPartsB_.push_back(p);continue;}
+        const int my0=std::max(p.y0,hole.y0),my1=std::min(p.y1,hole.y1);
+        if(hole.y0>p.y0)fogPartsB_.push_back(FogRect{p.x0,p.y0,p.x1,hole.y0});
+        if(hole.y1<p.y1)fogPartsB_.push_back(FogRect{p.x0,hole.y1,p.x1,p.y1});
+        if(hole.x0>p.x0)fogPartsB_.push_back(FogRect{p.x0,my0,hole.x0,my1});
+        if(hole.x1<p.x1)fogPartsB_.push_back(FogRect{hole.x1,my0,p.x1,my1});
+      }
+      fogPartsA_.swap(fogPartsB_);
+      if(fogPartsA_.empty())return;
+    }
+    for(const auto&p:fogPartsA_)f(p.x0,p.y0,p.x1-p.x0,p.y1-p.y0);
+  }
   // Draw after the scene so both static and friendly sprites are clipped at fog edges.
   void drawFogOverlay(int left,int top,int right,int bottom){
     for(int ty=top;ty<bottom;++ty)for(int tx=left;tx<right;++tx){
@@ -793,6 +885,7 @@ struct Frontend {
     // Cache the scrolling view once per frame: every world-space draw call
     // multiplies by it, so the per-call cost stays one multiply.
     viewZ=z;viewOX=-std::lround(camX*z);viewOY=-std::lround(camY*z);
+    buildFogHidden();
     const int left=clampi(static_cast<int>(camX/TileSize)-1,0,game.width()-1),top=clampi(static_cast<int>(camY/TileSize)-1,0,game.height()-1);
     const int right=clampi(static_cast<int>((camX+canvasW/z)/TileSize)+2,0,game.width()),bottom=clampi(static_cast<int>((camY+canvasH/z)/TileSize)+MaxElevation+2,0,game.height());
     for(int ty=top;ty<bottom;++ty)for(int tx=left;tx<right;++tx){
