@@ -4,7 +4,9 @@ using namespace metal;
 struct VertexInput {
     float2 position [[attribute(0)]];
     float2 uv [[attribute(1)]];
-    float4 color [[attribute(2)]];
+    float4 rect [[attribute(2)]];
+    float4 uvRect [[attribute(3)]];
+    float4 color [[attribute(4)]];
 };
 
 struct VertexOutput {
@@ -15,8 +17,8 @@ struct VertexOutput {
 
 vertex VertexOutput VSMain(VertexInput input [[stage_in]]) {
     VertexOutput output;
-    output.position = float4(input.position, 0.0, 1.0);
-    output.uv = input.uv;
+    output.position = float4(mix(input.rect.xy, input.rect.zw, input.position), 0.0, 1.0);
+    output.uv = mix(input.uvRect.xy, input.uvRect.zw, input.uv);
     output.color = input.color;
     return output;
 }

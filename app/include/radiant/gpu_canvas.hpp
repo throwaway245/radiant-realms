@@ -2,6 +2,7 @@
 
 #ifdef RR_HAS_SDL
 #include <SDL3/SDL.h>
+#include <cstddef>
 #include <cstdint>
 #include <string>
 #include <unordered_map>
@@ -35,14 +36,20 @@ public:
 
 private:
   struct AtlasRect { float u0{}, v0{}, u1{}, v1{}; };
-  struct Vertex { float x{}, y{}, u{}, v{}; Uint8 r{}, g{}, b{}, a{}; };
-  struct FillMerge { int x{}, y{}, width{}, height{}; std::uint32_t color{}; Uint8 opacity{}; std::size_t firstVertex{}; bool valid{}; };
+  struct QuadVertex { float x{}, y{}, u{}, v{}; };
+  struct Instance {
+    float x0{}, y0{}, x1{}, y1{};
+    float u0{}, v0{}, u1{}, v1{};
+    Uint8 r{}, g{}, b{}, a{};
+  };
+  struct FillMerge { int x{}, y{}, width{}, height{}; std::uint32_t color{}; Uint8 opacity{}; std::size_t firstInstance{}; bool valid{}; };
 
   bool createPipeline(const char* shaderDirectory, SDL_Window* window);
   bool createAtlas(const std::unordered_map<std::string, ImageView>& images);
+  bool createQuadBuffer();
   bool createCanvasTarget();
   bool createPresentationBuffer();
-  bool ensureVertexCapacity(std::size_t vertices);
+  bool ensureInstanceCapacity(std::size_t instances);
   void appendQuad(float x0, float y0, float x1, float y1,
                   float u0, float v0, float u1, float v1,
                   std::uint32_t argb, Uint8 opacity);
@@ -52,17 +59,18 @@ private:
   SDL_GPUSampler* sampler_{};
   SDL_GPUTexture* atlas_{};
   SDL_GPUTexture* canvasTexture_{};
-  SDL_GPUBuffer* vertexBuffer_{};
-  SDL_GPUTransferBuffer* vertexUpload_{};
+  SDL_GPUBuffer* quadBuffer_{};
+  SDL_GPUBuffer* instanceBuffer_{};
+  SDL_GPUTransferBuffer* instanceUpload_{};
   SDL_GPUBuffer* presentationBuffer_{};
   SDL_GPUTextureFormat targetFormat_{SDL_GPU_TEXTUREFORMAT_INVALID};
-  Uint32 vertexCapacity_{65536};
+  Uint32 instanceCapacity_{16384};
   int width_{}, height_{};
   std::uint32_t clearColor_{0xff10151b};
   bool ready_{};
   FillMerge lastFill_{};
   std::unordered_map<std::string, AtlasRect> atlasRects_;
-  std::vector<Vertex> vertices_;
+  std::vector<Instance> instances_;
 };
 
 } // namespace radiant
