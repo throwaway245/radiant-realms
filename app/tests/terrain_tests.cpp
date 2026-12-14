@@ -74,6 +74,40 @@ void stitching() {
   assert(unprojectY(game, center(22), center(23)) == center(23));
 }
 
+void tieredStitching() {
+  using namespace hills;
+  Level level(48);
+  assert(level.apply(Tool::Raise, 22, 23));
+  assert(level.apply(Tool::Raise, 23, 23));
+  assert(level.apply(Tool::Raise, 23, 23));
+  for (int i = 0; i < 3; ++i) assert(level.apply(Tool::Raise, 24, 23));
+
+  Engine game;
+  game.startLevel(level, LevelMode::Edit);
+  assert(lift(game.tile(22, 23)) == TileSize);
+  assert(lift(game.tile(23, 23)) == 2 * TileSize);
+  assert(lift(game.tile(24, 23)) == 3 * TileSize);
+  assert(span(game, 24, 23).bottom - span(game, 24, 23).top == TileSize);
+
+  // Only the higher terrace owns the rim between two different elevations.
+  assert(!(rim(game, 22, 23) & East) && (rim(game, 23, 23) & West));
+  assert(!(rim(game, 23, 23) & East) && (rim(game, 24, 23) & West));
+
+  // Wall segments share a texture seam only when both columns contain that level.
+  assert(faceHeight(game.tile(24, 23), game.tile(24, 24)) == 3 * TileSize);
+  assert(faceEnds(game, 22, 23, 0) == West);
+  assert(faceEnds(game, 23, 23, 0) == West);
+  assert(faceEnds(game, 23, 23, 1) == 0);
+  assert(faceEnds(game, 24, 23, 0) == (West | East));
+  assert(faceEnds(game, 24, 23, 1) == East);
+  assert(faceEnds(game, 24, 23, 2) == East);
+
+  // Surface and cliff-face picking both work across a three-level rise.
+  assert(unprojectY(game, center(24), center(23) - 3 * Lift) == center(23));
+  assert(unprojectY(game, center(24), 23 * TileSize - 3 * Lift) == 23 * TileSize);
+  assert(unprojectY(game, center(24), 22.5 * TileSize) == center(23));
+}
+
 void steppedTerraces() {
   Level level(48);
   for (int y = 18; y <= 24; ++y) for (int x = 18; x <= 24; ++x)
@@ -91,6 +125,7 @@ void steppedTerraces() {
   game.startLevel(level, LevelMode::Edit);
   const double y = center(20);
   assert(hills::rim(game, 20, 20) == 0);
+  assert(hills::span(game, 20, 20).bottom - hills::span(game, 20, 20).top == TileSize);
   assert(std::abs(hills::surfaceY(game, 20 * TileSize + .01, y) - (y - hills::Lift)) < .05);
   assert(std::abs(hills::surfaceY(game, 21 * TileSize - .01, y) - (y - 2 * hills::Lift)) < .05);
   assert(game.canStep(19, 20, 20, 20) && game.canStep(20, 20, 21, 20));
@@ -232,6 +267,7 @@ void placement() {
 int main() {
   generatedMaps();
   stitching();
+  tieredStitching();
   steppedTerraces();
   persistedTerraces();
   climb(0, 1);

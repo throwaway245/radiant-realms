@@ -299,14 +299,13 @@ struct Frontend {
       }
       artImages["hill_rim_" + std::to_string(mask)] = std::move(rim);
     }
-    for (int ends = 0; ends < 4; ++ends) {
+    for (int ends = 0; ends < 4; ++ends) for (int band = 0; band < 2; ++band) {
       ArtImage face;
-      face.width = 16;
-      face.height = 32;
-      face.pixels.resize(16 * 32);
-      for (int y = 0; y < 32; ++y) for (int x = 0; x < 16; ++x)
-        face.pixels[y * 16 + x] = sheet.pixels[(48 + y) * 48 + 16 * column(ends, x) + x];
-      artImages["hill_face_" + std::to_string(ends)] = std::move(face);
+      face.width = face.height = 16;
+      face.pixels.resize(16 * 16);
+      for (int y = 0; y < 16; ++y) for (int x = 0; x < 16; ++x)
+        face.pixels[y * 16 + x] = sheet.pixels[(48 + band * 16 + y) * 48 + 16 * column(ends, x) + x];
+      artImages["hill_face_" + std::to_string(ends) + "_" + std::to_string(band)] = std::move(face);
     }
   }
   // ---------------------------------------------------------------------
@@ -730,7 +729,7 @@ struct Frontend {
     // multiplies by it, so the per-call cost stays one multiply.
     viewZ=z;viewOX=-std::lround(camX*z);viewOY=-std::lround(camY*z);
     const int left=clampi(static_cast<int>(camX/TileSize)-1,0,game.width()-1),top=clampi(static_cast<int>(camY/TileSize)-1,0,game.height()-1);
-    const int right=clampi(static_cast<int>((camX+canvasW/z)/TileSize)+2,0,game.width()),bottom=clampi(static_cast<int>((camY+canvasH/z)/TileSize)+2,0,game.height());
+    const int right=clampi(static_cast<int>((camX+canvasW/z)/TileSize)+2,0,game.width()),bottom=clampi(static_cast<int>((camY+canvasH/z)/TileSize)+MaxElevation+2,0,game.height());
     for(int ty=top;ty<bottom;++ty)for(int tx=left;tx<right;++tx){
       const auto&t=game.tile(tx,ty);
       const auto row = hills::span(game, tx, ty);
@@ -769,19 +768,36 @@ struct Frontend {
       } else if (t.terrain == Terrain::Cliff) {
         rectPx(sx, sy, sw, sh, terrainShade(t.terrain));
       } else {
-        // Slopes use the very same terrain fill, stretched between the two surfaces.
+        // Terrain textures repeat along a slope's projected vertical span.
         std::string patch;
         const char* fill = patchCell(t.terrain, tx, ty, patch) ? patch.c_str() : groundFill(t.terrain, tx, ty);
-        if (!atlasTile(fill, sx, sy, sw, sh)) rectPx(sx, sy, sw, sh, terrainShade(t.terrain));
+        bool filled = true;
+        if (t.slope()) {
+          // A vertical ramp can project to zero height at one-tile elevation;
+          // span() gives it a visible tile footprint, repeated without scaling.
+          const int tileHeight = std::max(1, worldY(TileSize) - worldY(0));
+          for (int y = sy; y < ey; y += tileHeight) {
+            const int h = std::min(tileHeight, ey - y);
+            if (!atlasTile(fill, sx, y, sw, h)) { filled = false; break; }
+          }
+        } else filled = atlasTile(fill, sx, sy, sw, sh);
+        if (!filled) rectPx(sx, sy, sw, sh, terrainShade(t.terrain));
         if (game.winter()) cBlend(sx, sy, sw, sh, argb("#dfe7ec"), 132);
       }
       const int rim = hills::rim(game, tx, ty);
-      const bool southFace = (rim & hills::South) && t.elevation > south.elevation;
+      const int wallHeight = hills::faceHeight(t, south);
+      const bool southFace = (rim & hills::South) && wallHeight > 0;
       if (rim) drawArt("hill_rim_" + std::to_string(rim), sx, sy, sw, sh);
       if (southFace) {
-        const int ends = hills::faceEnds(game, tx, ty);
-        rectPx(sx, ey, sw, baseY - ey, terrainShade(terrainAt(tx, ty + 1)));
-        drawArt("hill_face_" + std::to_string(ends), sx, ey, sw, baseY - ey);
+        const int faceStart = worldY((ty + 1) * TileSize - hills::edgeLift(t, south));
+        rectPx(sx, faceStart, sw, baseY - faceStart, terrainShade(south.terrain));
+        for (int layer = 0; layer < wallHeight / hills::Lift; ++layer) {
+          const int faceY = worldY((ty + 1) * TileSize - hills::edgeLift(t, south) + layer * hills::Lift);
+          const int nextY = worldY((ty + 1) * TileSize - hills::edgeLift(t, south) + (layer + 1) * hills::Lift);
+          const int ends = hills::faceEnds(game, tx, ty, layer);
+          const int band = std::min(t.elevation - 1 - layer, 1);
+          drawArt("hill_face_" + std::to_string(ends) + "_" + std::to_string(band), sx, faceY, sw, nextY - faceY);
+        }
       }
       if (!t.visible) cBlend(sx, sy, sw, southFace ? baseY - sy : sh, argb("#131a2b"), water ? 110 : 118);
     }
