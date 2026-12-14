@@ -85,6 +85,10 @@ enum class LevelMode { Edit, Play };
 
 class Engine {
  public:
+  // Current on-disk campaign format. Bump it when appending fields and teach
+  // load() about every older version that must keep opening.
+  static constexpr int FileVersion = 15;
+
   // The default game is the authored Arc Lands map; explicit dimensions are useful for engine tools.
   Engine(int width = 0, int height = 0, std::uint32_t seed = 245);
   void update(double dt);
