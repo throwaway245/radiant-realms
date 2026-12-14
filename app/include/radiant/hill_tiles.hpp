@@ -72,7 +72,8 @@ inline double surfaceY(const Engine& map, double x, double y) {
 
   // Travel linearly from the ramp midpoint to the height of each
   // neighbor. Blend the two closest edges for off-center and corner approaches.
-  const int tx = int(x / TileSize), ty = int(y / TileSize);
+  const int tx = static_cast<int>(std::floor(x / TileSize));
+  const int ty = static_cast<int>(std::floor(y / TileSize));
   const double u = 2 * (x / TileSize - tx) - 1, v = 2 * (y / TileSize - ty) - 1;
   const double ax = std::abs(u), ay = std::abs(v);
   const double wx = ax * (1 - ay), wy = ay * (1 - ax);

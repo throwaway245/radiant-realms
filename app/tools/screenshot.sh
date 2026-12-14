@@ -6,7 +6,7 @@
 #   frames           how many frames to simulate before the capture (default 3)
 #   zoom             1..6, integer world magnification (default 1)
 #   advance-seconds  fast-forward the simulation, e.g. 400 to reach winter
-#   click            synthetic left click in HUD coordinates, e.g. "280,606"
+#   click            synthetic left click in 960x540 canvas coordinates, e.g. "248,363"
 #
 # Set RR_SCREENSHOT_LEVEL=0 to capture the main menu instead. Menu clicks use
 # 960x540 canvas coordinates, e.g. "248,363" opens the world map and

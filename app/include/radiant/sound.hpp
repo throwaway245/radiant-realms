@@ -8,13 +8,17 @@
 
 namespace radiant {
 
-// Small square/triangle/saw/sine synthesiser that mirrors the browser
-// prototype's RetroSoundEngine (see prototype/src/game/sound.ts). It is a pure
-// mixer: every requested tone is queued and rendered on the SDL audio thread,
-// so the game loop never blocks on audio.
+// Small square/triangle/saw/sine synthesiser. Requested tones are queued into
+// a bounded voice list and pushed in small chunks to a bound SDL3 audio stream
+// via serviceStream(), so the game loop never blocks on audio.
 class SoundEngine {
  public:
   enum class Wave : std::uint8_t { Square, Triangle, Sawtooth, Sine };
+
+  SoundEngine() = default;
+  ~SoundEngine() { close(); }
+  SoundEngine(const SoundEngine&) = delete;
+  SoundEngine& operator=(const SoundEngine&) = delete;
 
   bool open();
   void close();
@@ -76,15 +80,13 @@ class SoundEngine {
   static constexpr double SampleRate = 44100.0;
   static constexpr int MaxVoices = 48;
   std::vector<Voice> voices_;
-  std::mutex mutex_;  // guards voices_: tone() runs on the game thread, mix() on the audio thread
+  std::mutex mutex_;  // guards voices_ across tone(), mix(), and close()
   std::atomic<bool> muted_{false};
-  std::atomic<unsigned> queued_{0};
   std::uint32_t handle_{0};
   // Opaque SDL3 audio stream handle. Kept as void* so this header stays free of
   // SDL and the class layout is identical in every translation unit (the engine
   // is built with RR_HAS_SDL while the tests are not).
   void* streamHandle_{nullptr};
-  double deviceRate_{SampleRate};
 };
 
 }  // namespace radiant

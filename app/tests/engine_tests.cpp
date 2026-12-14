@@ -15,8 +15,21 @@
 using namespace radiant;
 
 namespace {
+struct TempFiles {
+  std::vector<std::filesystem::path> paths;
+  ~TempFiles() {
+    std::error_code ec;
+    for (const auto& p : paths) std::filesystem::remove(p, ec);
+  }
+};
+TempFiles& tempFiles() {
+  static TempFiles files;
+  return files;
+}
 std::string testPath(const char* filename) {
-  return (std::filesystem::temp_directory_path() / filename).string();
+  auto path = std::filesystem::temp_directory_path() / filename;
+  tempFiles().paths.push_back(path);
+  return path.string();
 }
 
 // Use a larger fixture for gathering: compact maps crop the nearby deposits.
@@ -276,20 +289,20 @@ int main() {
   auto enemyCount = [&] { return std::count_if(waveTest.units().begin(), waveTest.units().end(), [](const Unit& u) { return u.faction == Faction::Enemy; }); };
   const auto enemiesBeforeWave = enemyCount();
   waveTest.togglePause();waveTest.callWaveEarly();
-  assert(waveTest.waveNumber() == 1 && enemyCount() == enemiesBeforeWave + 3); // The prototype summons the wave synchronously, even if simulation is paused.
+  assert(waveTest.wave() == 1 && enemyCount() == enemiesBeforeWave + 3); // Summoning a wave is synchronous, even while paused.
   waveTest.update(.05);
-  assert(waveTest.waveNumber() == 1 && enemyCount() == enemiesBeforeWave + 3);waveTest.togglePause();
+  assert(waveTest.wave() == 1 && enemyCount() == enemiesBeforeWave + 3);waveTest.togglePause();
   const auto isWarlord = [](const Unit& u) { return u.kind == UnitKind::DreadWarlord; };
   for (int wave = 2; wave < 5; ++wave) {
     waveTest.callWaveEarly();
     waveTest.update(.05);
-    assert(waveTest.waveNumber() == wave);
+    assert(waveTest.wave() == wave);
     assert(std::none_of(waveTest.units().begin(), waveTest.units().end(), isWarlord));
   }
   waveTest.callWaveEarly();
   waveTest.update(.05);
   const auto warlord = std::find_if(waveTest.units().begin(), waveTest.units().end(), isWarlord);
-  assert(waveTest.waveNumber() == 5 && warlord != waveTest.units().end() && warlord->maxHp >= 1088);
+  assert(waveTest.wave() == 5 && warlord != waveTest.units().end() && warlord->maxHp >= 1088);
 
   Engine tutorial(56, 40, 12);
   tutorial.reveal(tutorial.width() * TileSize / 2.0, tutorial.height() * TileSize / 2.0, 20);
@@ -419,7 +432,7 @@ int main() {
 
   Engine rallyTest(56, 40, 101);const auto rallyBarracks=std::find_if(rallyTest.buildings().begin(),rallyTest.buildings().end(),[](const Building&b){return b.faction==Faction::Player&&b.kind==BuildingKind::Barracks;});assert(rallyBarracks!=rallyTest.buildings().end());const int rallyBarracksId=rallyBarracks->id;double rallyX=-1,rallyY=-1;for(int y=0;y<rallyTest.height()&&rallyX<0;++y)for(int x=0;x<rallyTest.width();++x){const auto&t=rallyTest.tile(x,y);const double px=(x+.5)*TileSize,py=(y+.5)*TileSize;if(t.seen&&rallyTest.walkable(px,py)&&std::none_of(rallyTest.buildings().begin(),rallyTest.buildings().end(),[&](const Building&b){return std::abs(px-b.x)<b.width*TileSize*.5+8&&std::abs(py-b.y)<b.height*TileSize*.5+8;})){rallyX=px;rallyY=py;break;}}assert(rallyX>=0&&rallyTest.setRallyPoint(rallyBarracksId,rallyX,rallyY));assert(rallyTest.canSetRallyPoint(rallyTest.keepId())&&rallyTest.setRallyPoint(rallyTest.keepId(),rallyX,rallyY));assert(!rallyTest.setRallyPoint(rallyBarracksId,rallyBarracks->x,rallyBarracks->y));assert(!rallyTest.setRallyPoint(-1,rallyX,rallyY));assert(rallyTest.save(testPath("radiant-realms-rally.save")));Engine rallyLoaded(56,40,102);assert(rallyLoaded.load(testPath("radiant-realms-rally.save")));const auto loadedBarracks=std::find_if(rallyLoaded.buildings().begin(),rallyLoaded.buildings().end(),[&](const Building&b){return b.id==rallyBarracksId;});assert(loadedBarracks!=rallyLoaded.buildings().end()&&loadedBarracks->rallySet&&loadedBarracks->rallyX==rallyX&&loadedBarracks->rallyY==rallyY);assert(rallyLoaded.queueTraining(rallyBarracksId,UnitKind::Spearman));int rallyMaxUnitId=0;for(const auto&u:rallyLoaded.units())rallyMaxUnitId=std::max(rallyMaxUnitId,u.id);for(int i=0;i<150;++i)rallyLoaded.update(.05);const auto ralliedUnit=std::find_if(rallyLoaded.units().begin(),rallyLoaded.units().end(),[&](const Unit&u){return u.id>rallyMaxUnitId&&u.kind==UnitKind::Spearman;});assert(ralliedUnit!=rallyLoaded.units().end()&&ralliedUnit->order==UnitOrder::Move&&ralliedUnit->targetX==rallyX&&ralliedUnit->targetY==rallyY);
 
-  Engine longRun(0,0,245);for(int i=0;i<6000&&!longRun.won()&&!longRun.defeated();++i)longRun.update(.05);assert(longRun.waveNumber()>=2);for(const auto&u:longRun.units())assert(std::isfinite(u.x)&&std::isfinite(u.y)&&std::isfinite(u.hp));
+  Engine longRun(0,0,245);for(int i=0;i<6000&&!longRun.won()&&!longRun.defeated();++i)longRun.update(.05);assert(longRun.wave()>=2);for(const auto&u:longRun.units())assert(std::isfinite(u.x)&&std::isfinite(u.y)&&std::isfinite(u.hp));
 
   Engine climate(28, 20, 91);
   for (int i = 0; i < 650; ++i) climate.update(.05);
@@ -440,7 +453,7 @@ int main() {
   assert(!audio.muted());
   assert(!audio.available()); // headless CI has no audio device
   audio.serviceStream();      // streaming without a bound device must be a no-op
-  for (float sample : buffer) assert(sample == 0.0f || true);
+  for (float sample : buffer) assert(sample == 0.0f);
 
   // Villagers run for the Keep when a raider closes in, wait out the danger,
   // then go back to work on their own.
@@ -548,6 +561,24 @@ int main() {
     assert(loadedHero != postLoaded.units().end() && loadedHero->postX == postHero->postX && loadedHero->postY == postHero->postY && loadedHero->postX != loadedHero->x);
     for (const auto& u : postLoaded.units()) if (u.kind != UnitKind::Warden) assert(u.postX == u.x && u.postY == u.y && !u.fleeing());
   }
+
+  // Truncated/corrupt saves fail cleanly without leaving the engine half-loaded.
+  {
+    const auto corruptPath = testPath("radiant-realms-corrupt.save");
+    {
+      std::ofstream out(corruptPath, std::ios::trunc);
+      out << "RADIANT_SAVE 15\n56 40 1 1 7 123\n10 20 30\n";
+    }
+    Engine corrupt(56, 40, 7);
+    assert(!corrupt.load(corruptPath));
+    assert(corrupt.elapsed() == 0 && corrupt.keepId() >= 0 && !corrupt.units().empty());
+  }
+
+  // Authoritative engine metadata helpers stay populated and consistent.
+  assert(unitTrainingTime(UnitKind::Villager) == 5.0);
+  assert(unitTrainingTime(UnitKind::Archer) == 6.5);
+  assert(std::string(techName(Technology::Archery)) == "Fletching Guild");
+  assert(!relicDescription(Relic::RadiantPrism).empty());
 
   std::cout << "Engine smoke tests passed.\n";
 }

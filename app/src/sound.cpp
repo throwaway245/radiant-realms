@@ -2,7 +2,6 @@
 
 #include <algorithm>
 #include <cmath>
-#include <cstring>
 
 #ifdef RR_HAS_SDL
 #include <SDL3/SDL.h>
@@ -11,7 +10,6 @@
 namespace radiant {
 namespace {
 constexpr double Pi = 3.14159265358979323846;
-constexpr int MaxSamplesPerVoice = 44100 * 2;
 }
 
 void SoundEngine::push(const Voice& voice) {
@@ -19,7 +17,6 @@ void SoundEngine::push(const Voice& voice) {
   const std::lock_guard<std::mutex> lock(mutex_);
   if (voices_.size() >= static_cast<size_t>(MaxVoices)) return;
   voices_.push_back(voice);
-  ++queued_;
 }
 
 void SoundEngine::tone(float freq, float endFreq, float duration, Wave wave, float gain, float delay) {
@@ -44,12 +41,13 @@ void SoundEngine::mix(float* out, int frames) {
   for (auto& v : voices_) {
     if (!v.active) continue;
     for (int i = 0; i < frames; ++i) {
-      const double time = v.age + static_cast<double>(i) / deviceRate_ - v.delay;
+      const double time = v.age + static_cast<double>(i) / SampleRate - v.delay;
       if (time < 0) continue;
       if (time > v.duration) {
         v.active = false;
         break;
       }
+      if (muted) continue;
       const double t = time / v.duration;
       const double step = v.phaseStep + (v.endPhaseStep - v.phaseStep) * t;
       v.phase += step;
@@ -61,18 +59,17 @@ void SoundEngine::mix(float* out, int frames) {
         case Wave::Sawtooth: sample = 2.0 * v.phase - 1.0; break;
         case Wave::Sine: sample = std::sin(2.0 * Pi * v.phase); break;
       }
-      // Match the WebAudio envelope: linear attack, exponential decay to silence.
+      // Exponential decay with a short tail ramp to avoid clicks at voice end.
       const double envelope = std::exp(-4.5 * t) * std::min(1.0, (v.duration - time) * 400.0);
       out[i] += static_cast<float>(sample * envelope * v.gain);
     }
-    v.age += static_cast<double>(frames) / deviceRate_;
+    v.age += static_cast<double>(frames) / SampleRate;
     if (v.age > v.duration + v.delay) v.active = false;
   }
   voices_.erase(std::remove_if(voices_.begin(), voices_.end(),
                                [](const Voice& v) { return !v.active; }),
                 voices_.end());
-  (void)muted;
-  for (int i = 0; i < frames; ++i) out[i] = std::max(-1.0f, std::min(1.0f, out[i]));
+  for (int i = 0; i < frames; ++i) out[i] = std::clamp(out[i], -1.0f, 1.0f);
 }
 
 #ifdef RR_HAS_SDL
@@ -113,10 +110,9 @@ bool SoundEngine::open() {
     SDL_QuitSubSystem(SDL_INIT_AUDIO);
     return false;
   }
-  SDL_AudioSpec have{};
-  if (SDL_GetAudioDeviceFormat(device, &have, nullptr)) {
-    deviceRate_ = have.freq > 0 ? have.freq : want.freq;
-  }
+  SDL_AudioSpec have = want;
+  SDL_GetAudioDeviceFormat(device, &have, nullptr);
+  // The stream converts from our fixed SampleRate mono float format to the device format.
   SDL_AudioStream* stream = SDL_CreateAudioStream(&want, &have);
   if (!stream || !SDL_BindAudioStream(device, stream)) {
     if (stream) SDL_DestroyAudioStream(stream);

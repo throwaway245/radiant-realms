@@ -1,0 +1,5 @@
+build/
+app/build/
+cmake-build-*/
+*.save
+*.tmp

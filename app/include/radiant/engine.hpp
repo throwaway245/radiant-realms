@@ -2,7 +2,6 @@
 
 #include "radiant/sound.hpp"
 
-#include <array>
 #include <cstdint>
 #include <optional>
 #include <string>
@@ -21,7 +20,6 @@ struct Decoration { DecorationKind kind; double x, y; };
 enum class Faction { Player, Enemy };
 enum class UnitKind { Villager, Warden, Spearman, Swordsman, Archer, Sunweaver, PrismPaladin, Raider, OrcBrute, ShadowArcher, DreadWarlord };
 enum class BuildingKind { Keep, Cottage, LumberCamp, Quarry, Windmill, Barracks, ArcheryRange, Watchtower, Blacksmith, SunSanctum, StoneWall, Stronghold, EnemyHut, EnemyTower };
-enum class Resource { Wood, Stone, Food, Gold };
 enum class WorkerRole { Auto, Wood, Stone, Gold, Food, Build };
 enum class ArmyStance { Defend, Hold, Aggressive };
 enum class UnitOrder { Idle, Move, Gather, Build, Attack };
@@ -77,8 +75,18 @@ struct Building {
   bool rallySet{false};
   std::vector<TrainingOrder> queue;
 };
-struct Resources { int wood{120}, stone{80}, food{100}, gold{35}; };
-struct RelicDef { Relic id; const char* title; const char* text; };
+struct Resources {
+  int wood{120}, stone{80}, food{100}, gold{35};
+  bool canAfford(const Resources& cost) const {
+    return wood >= cost.wood && stone >= cost.stone && food >= cost.food && gold >= cost.gold;
+  }
+  void spend(const Resources& cost) {
+    wood -= cost.wood;
+    stone -= cost.stone;
+    food -= cost.food;
+    gold -= cost.gold;
+  }
+};
 
 class Level;
 enum class LevelMode { Edit, Play };
@@ -94,7 +102,6 @@ class Engine {
   bool research(Technology technology);
   bool upgradeKeep();
   void assignWorkerRole(WorkerRole role, int delta);
-  void adjustWorkerRole(WorkerRole role, int delta);
   void setArmyStance(ArmyStance stance);
   bool solarFlare(double x, double y);
   void callWaveEarly();
@@ -148,7 +155,6 @@ class Engine {
   int keepTier() const { return keepTier_; }
   int population() const;
   int populationCap() const;
-  int waveNumber() const { return wave_; }
   double waveTimer() const { return raidTimer_; }
   double heroCooldown() const;
   int enemyBuildingsRemaining() const;
@@ -168,6 +174,7 @@ class Engine {
   void reveal(double x, double y, int radius);
   // The closest free spot on the same level, used for orders and shelter.
   std::pair<double, double> nearestOpenPoint(double x, double y) const;
+  SoundEngine& sound() { return sound_; }
 
  private:
   int width_, height_, nextId_{1}, keepId_{-1}, selectedBuildingId_{-1}, selectedNodeIndex_{-1}, keepTier_{1};
@@ -193,13 +200,12 @@ class Engine {
   std::vector<GroundEffect> groundEffects_;
   std::uint32_t effectSequence_{};
   Resources resources_;
-  double elapsed_{}, seasonTimer_{180.0}, weatherTimer_{32.0}, raidTimer_{45.0}, passiveTimer_{}, bannerTimer_{}, fogTimer_{};
+  double elapsed_{}, seasonTimer_{180.0}, weatherTimer_{55.0}, raidTimer_{105.0}, bannerTimer_{}, fogTimer_{};
   int wave_{}, kills_{}, campsRazed_{}, trainedSoldiers_{};
   bool builtLumberCamp_{};
   Weather weather_{Weather::Clear};
   std::vector<Technology> techs_;
   std::vector<Relic> relics_, relicChoices_;
-  std::array<int, 6> workerRoles_{};
   bool relicChoicePending_{false};
   double heroReviveTimer_{};
   SoundEngine sound_;
@@ -227,13 +233,17 @@ class Engine {
   void spawnRaid();
   void move(Unit& unit, double x, double y, double dt);
   bool findPath(Unit& unit, double x, double y);
+  void relocateToOpenGround(Unit& unit, int maxRadius);
   void offerRelics();
   void showBanner(std::string text, double seconds = 4.5);
 };
 
 std::pair<int, int> buildingFootprint(BuildingKind kind);
+double unitTrainingTime(UnitKind kind);
+const char* techName(Technology technology);
 std::string name(BuildingKind kind);
 std::string name(UnitKind kind);
 std::string relicName(Relic relic);
+std::string relicDescription(Relic relic);
 
 }  // namespace radiant

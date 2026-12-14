@@ -1,5 +1,6 @@
-#include "radiant/sdl_compat.hpp"
+#include "radiant/ekko_palette.hpp"
 #include "radiant/main_menu.hpp"
+#include "radiant/sdl_compat.hpp"
 
 #include <cassert>
 #include <cstdint>
@@ -8,13 +9,10 @@
 int main(int argc, char** argv) {
   (void)argc;
   (void)argv;
-  RRDisplay* display = rrOpenDisplay(nullptr);
+  RRDisplay* display = rrOpenDisplay();
   assert(display);
-  RRWindow window = rrCreateWindow(display, rrRootWindow(display, 0), 0, 0,
-                                   1280, 720, 0, 0, 0);
+  RRWindow window = rrCreateWindow(display, 1280, 720);
   assert(window && display->renderer);
-  RRGC gc = rrCreateGC(display, window, 0, nullptr);
-  assert(gc);
 
   // SDL startup can enqueue window events; discard them before testing translation.
   while (rrPollEvents(display)) {
@@ -42,6 +40,29 @@ int main(int argc, char** argv) {
   assert(translated.type == ButtonPress);
   assert(translated.xbutton.button == Button1);
   assert(translated.xbutton.x == 123 && translated.xbutton.y == 234);
+
+  // Horizontal-only wheel events must not translate into a zoom-out click.
+  pushed = {};
+  pushed.type = SDL_EVENT_MOUSE_WHEEL;
+  pushed.wheel.integer_x = 1;
+  pushed.wheel.integer_y = 0;
+  assert(SDL_PushEvent(&pushed));
+  assert(rrPollEvents(display) == 0);
+
+  // Vertical wheel events translate into Button4 (up) and Button5 (down).
+  pushed.wheel.integer_x = 0;
+  pushed.wheel.integer_y = 1;
+  assert(SDL_PushEvent(&pushed));
+  assert(rrPollEvents(display) == 1);
+  rrNextEvent(display, &translated);
+  assert(translated.type == ButtonPress && translated.xbutton.button == Button4);
+
+  // Ekko-64 nearest-color lookup is idempotent on every palette entry.
+  for (std::uint32_t c : radiant::ekko::kColors) {
+    assert(radiant::ekko::nearest(static_cast<std::uint8_t>(c >> 16),
+                                  static_cast<std::uint8_t>(c >> 8),
+                                  static_cast<std::uint8_t>(c)) == c);
+  }
 
   // A complete left click must start and end on the same menu item.
   using radiant::MainMenu;
@@ -123,10 +144,10 @@ int main(int argc, char** argv) {
   }
 
   // Both native platforms use the same SDL3 renderer path and color mapping.
-  rrSetColor(display, gc, 0x12ab34);
-  rrFillRect(display, window, gc, 4, 5, 1, 1);
+  assert(SDL_SetRenderDrawColor(display->renderer, 0x12, 0xab, 0x34, 255));
+  const SDL_FRect fillRect{4.0f, 5.0f, 1.0f, 1.0f};
+  assert(SDL_RenderFillRect(display->renderer, &fillRect));
   const SDL_Rect pixelRect{4, 5, 1, 1};
-  // SDL3 reads pixels through an SDL_Surface instead of a raw pointer.
   SDL_Surface* readback = SDL_RenderReadPixels(display->renderer, &pixelRect);
   assert(readback);
   std::uint8_t r{}, g{}, b{}, a{};
@@ -134,7 +155,6 @@ int main(int argc, char** argv) {
   SDL_DestroySurface(readback);
   assert(r == 0x12 && g == 0xab && b == 0x34);
 
-  rrFreeGC(display, gc);
   rrDestroyWindow(display, window);
   rrCloseDisplay(display);
   std::cout << "SDL frontend smoke tests passed.\n";

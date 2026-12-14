@@ -3,6 +3,11 @@
 #include "radiant/level_editor.hpp"
 #include "radiant/sdl_compat.hpp"
 
+#include <array>
+#include <filesystem>
+#include <string>
+#include <vector>
+
 namespace radiant {
 
 enum class EditorAction {

@@ -1,15 +1,14 @@
 #include "radiant/gpu_canvas.hpp"
 
-#ifdef RR_HAS_SDL
 #include <algorithm>
-#include <array>
+#include <cstddef>
 #include <cstring>
 #include <fstream>
-#include <iostream>
 #include <limits>
 
 namespace radiant {
 namespace {
+constexpr Uint32 AtlasSize = 2048;
 std::vector<Uint8> readBinary(const std::string& path) {
   std::ifstream file(path, std::ios::binary | std::ios::ate);
   if (!file) return {};
@@ -111,30 +110,46 @@ bool GpuCanvas::createPipeline(const char* shaderDirectory, SDL_Window* window) 
 }
 
 bool GpuCanvas::createAtlas(const std::unordered_map<std::string, ImageView>& images) {
-  constexpr Uint32 atlasSize = 2048;
   constexpr Uint32 gutter = 1;
-  std::vector<Uint8> pixels(static_cast<std::size_t>(atlasSize) * atlasSize * 4, 0);
+  std::vector<Uint8> pixels(static_cast<std::size_t>(AtlasSize) * AtlasSize * 4, 0);
   // A solid white texel lets rectangles and bitmap text share the sprite batch.
   pixels[0] = pixels[1] = pixels[2] = pixels[3] = 255;
+
+  // Sort tallest-first (with key tie-breaker) for deterministic, tight shelf packing.
+  std::vector<const std::pair<const std::string, ImageView>*> ordered;
+  ordered.reserve(images.size());
+  for (const auto& item : images) ordered.push_back(&item);
+  std::sort(ordered.begin(), ordered.end(), [](const auto* a, const auto* b) {
+    if (a->second.height != b->second.height) return a->second.height > b->second.height;
+    return a->first < b->first;
+  });
+
   Uint32 x = 2, y = 1, rowHeight = 0;
-  for (const auto& item : images) {
-    const auto& image = item.second;
-    if (!image.pixels || image.width <= 0 || image.height <= 0 || image.width + 2 > static_cast<int>(atlasSize)) continue;
-    if (x + static_cast<Uint32>(image.width) + gutter > atlasSize) { x = 1; y += rowHeight + 2; rowHeight = 0; }
-    if (y + static_cast<Uint32>(image.height) + gutter > atlasSize) { SDL_Log("SDL_GPU atlas is full; omitted art '%s'", item.first.c_str()); continue; }
-    atlasRects_[item.first] = {static_cast<float>(x) / atlasSize, static_cast<float>(y) / atlasSize,
-      static_cast<float>(x + image.width) / atlasSize, static_cast<float>(y + image.height) / atlasSize};
+  for (const auto* item : ordered) {
+    const auto& image = item->second;
+    if (!image.pixels || image.width <= 0 || image.height <= 0 || image.width + 2 > static_cast<int>(AtlasSize)) continue;
+    if (x + static_cast<Uint32>(image.width) + gutter > AtlasSize) { x = 1; y += rowHeight + 2; rowHeight = 0; }
+    if (y + static_cast<Uint32>(image.height) + gutter > AtlasSize) {
+      SDL_Log("SDL_GPU atlas is full; omitted art '%s'", item->first.c_str());
+      continue;
+    }
+    atlasRects_[item->first] = {
+        static_cast<float>(x) / AtlasSize, static_cast<float>(y) / AtlasSize,
+        static_cast<float>(x + image.width) / AtlasSize, static_cast<float>(y + image.height) / AtlasSize};
     for (int iy = 0; iy < image.height; ++iy) for (int ix = 0; ix < image.width; ++ix) {
       const std::uint32_t p = image.pixels[static_cast<std::size_t>(iy) * image.width + ix];
-      const auto offset = (static_cast<std::size_t>(y + iy) * atlasSize + x + ix) * 4;
-      pixels[offset] = static_cast<Uint8>(p >> 16); pixels[offset + 1] = static_cast<Uint8>(p >> 8);
-      pixels[offset + 2] = static_cast<Uint8>(p); pixels[offset + 3] = static_cast<Uint8>(p >> 24);
+      const auto offset = (static_cast<std::size_t>(y + iy) * AtlasSize + x + ix) * 4;
+      pixels[offset] = static_cast<Uint8>(p >> 16);
+      pixels[offset + 1] = static_cast<Uint8>(p >> 8);
+      pixels[offset + 2] = static_cast<Uint8>(p);
+      pixels[offset + 3] = static_cast<Uint8>(p >> 24);
     }
-    x += static_cast<Uint32>(image.width) + 2; rowHeight = std::max(rowHeight, static_cast<Uint32>(image.height));
+    x += static_cast<Uint32>(image.width) + 2;
+    rowHeight = std::max(rowHeight, static_cast<Uint32>(image.height));
   }
   SDL_GPUTextureCreateInfo textureInfo{};
   textureInfo.type = SDL_GPU_TEXTURETYPE_2D; textureInfo.format = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
-  textureInfo.usage = SDL_GPU_TEXTUREUSAGE_SAMPLER; textureInfo.width = textureInfo.height = atlasSize;
+  textureInfo.usage = SDL_GPU_TEXTUREUSAGE_SAMPLER; textureInfo.width = textureInfo.height = AtlasSize;
   textureInfo.layer_count_or_depth = textureInfo.num_levels = 1; textureInfo.sample_count = SDL_GPU_SAMPLECOUNT_1;
   atlas_ = SDL_CreateGPUTexture(device_, &textureInfo);
   SDL_GPUTransferBufferCreateInfo transferInfo{};
@@ -147,8 +162,8 @@ bool GpuCanvas::createAtlas(const std::unordered_map<std::string, ImageView>& im
   SDL_GPUCommandBuffer* command = SDL_AcquireGPUCommandBuffer(device_);
   if (!command) { SDL_ReleaseGPUTransferBuffer(device_, transfer); return false; }
   SDL_GPUCopyPass* copy = SDL_BeginGPUCopyPass(command);
-  SDL_GPUTextureTransferInfo source{transfer, 0, atlasSize, atlasSize};
-  SDL_GPUTextureRegion destination{atlas_, 0, 0, 0, 0, 0, atlasSize, atlasSize, 1};
+  SDL_GPUTextureTransferInfo source{transfer, 0, AtlasSize, AtlasSize};
+  SDL_GPUTextureRegion destination{atlas_, 0, 0, 0, 0, 0, AtlasSize, AtlasSize, 1};
   SDL_UploadToGPUTexture(copy, &source, &destination, false);
   SDL_EndGPUCopyPass(copy);
   const bool submitted = SDL_SubmitGPUCommandBuffer(command);
@@ -229,7 +244,7 @@ void GpuCanvas::resize(int width, int height) {
   if (width == width_ && height == height_) return;
   SDL_WaitForGPUIdle(device_);
   width_ = width; height_ = height;
-  createCanvasTarget();
+  if (!createCanvasTarget()) ready_ = false;
 }
 void GpuCanvas::beginFrame(std::uint32_t clearColor) {
   vertices_.clear();
@@ -260,10 +275,12 @@ void GpuCanvas::fill(int x, int y, int width, int height, std::uint32_t color, U
     quad[1].x=quad[2].x=quad[4].x=nx1;
     return;
   }
-  const float u = 0.5f / 2048.0f, v = 0.5f / 2048.0f;
-  const std::size_t firstVertex=vertices_.size();
-  appendQuad(static_cast<float>(x), static_cast<float>(y), static_cast<float>(x + width), static_cast<float>(y + height), u, v, u, v, color, opacity);
-  lastFill_={x,y,width,height,color,opacity,firstVertex,true};
+  constexpr float whiteUv = 0.5f / static_cast<float>(AtlasSize);
+  const std::size_t firstVertex = vertices_.size();
+  appendQuad(static_cast<float>(x), static_cast<float>(y),
+             static_cast<float>(x + width), static_cast<float>(y + height),
+             whiteUv, whiteUv, whiteUv, whiteUv, color, opacity);
+  lastFill_ = {x, y, width, height, color, opacity, firstVertex, true};
 }
 bool GpuCanvas::sprite(const std::string& key, int x, int y, int width, int height, bool flip, Uint8 opacity) {
   const auto it = atlasRects_.find(key);
@@ -353,5 +370,4 @@ void GpuCanvas::shutdown() {
   ready_ = false; atlasRects_.clear(); vertices_.clear();
 }
 
-} // namespace radiant
-#endif
+}  // namespace radiant

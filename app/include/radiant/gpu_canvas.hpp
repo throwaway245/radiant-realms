@@ -1,6 +1,5 @@
 #pragma once
 
-#ifdef RR_HAS_SDL
 #include <SDL3/SDL.h>
 #include <cstdint>
 #include <string>
@@ -61,5 +60,4 @@ private:
   std::vector<Vertex> vertices_;
 };
 
-} // namespace radiant
-#endif
+}  // namespace radiant
