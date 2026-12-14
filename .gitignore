@@ -1,0 +1,23 @@
+# Native build output
+build/
+app/build/
+cmake-build-*/
+CMakeCache.txt
+CMakeFiles/
+compile_commands.json
+*.o
+*.obj
+*.a
+*.lib
+*.exe
+
+# Headless capture output from app/tools/screenshot.sh
+/radiant-realms.png
+*.rrlevel.bak
+
+# IDE and editor metadata
+.idea/
+.vscode/
+*.iml
+*.user
+.DS_Store
