@@ -15,8 +15,12 @@
 #include <array>
 #include <iostream>
 #include <initializer_list>
+#include <exception>
+#include <future>
 #include <string>
+#include <thread>
 #include <unordered_map>
+#include <vector>
 #ifdef RR_HAS_SDL
 #include "radiant/editor_ui.hpp"
 #include "radiant/sdl_compat.hpp"
@@ -93,6 +97,81 @@ static SoundEngine& uiAudio(){static SoundEngine audio;return audio;}
 static bool& audioMutedRef(){static bool muted=false;return muted;}
 static bool audioMuted(){return audioMutedRef();}
 static void setAudioMuted(bool muted){audioMutedRef()=muted;uiAudio().setMuted(muted);}
+
+#ifdef RR_HAS_SDL
+class StartupSplash {
+public:
+  StartupSplash(RRDisplay* display, RRWindow window) : display_(display), window_(window) {}
+
+  bool initialize() {
+    SDL_Surface* source = IMG_Load((std::string(RR_ART_DIR) + "/menu/radiant_realms.png").c_str());
+    if (!source) {
+      SDL_Log("Could not load startup logo: %s", SDL_GetError());
+      return false;
+    }
+    SDL_Surface* rgba = source->format == SDL_PIXELFORMAT_RGBA32
+      ? source : SDL_ConvertSurface(source, SDL_PIXELFORMAT_RGBA32);
+    if (rgba != source) SDL_DestroySurface(source);
+    if (!rgba) {
+      SDL_Log("Could not convert startup logo: %s", SDL_GetError());
+      return false;
+    }
+
+    logoWidth_ = rgba->w;
+    logoHeight_ = rgba->h;
+    std::vector<std::uint32_t> pixels(static_cast<std::size_t>(logoWidth_) * logoHeight_);
+    if (!SDL_LockSurface(rgba)) {
+      SDL_Log("Could not lock startup logo: %s", SDL_GetError());
+      SDL_DestroySurface(rgba);
+      return false;
+    }
+    const auto* format = SDL_GetPixelFormatDetails(rgba->format);
+    for (int y = 0; y < logoHeight_; ++y) for (int x = 0; x < logoWidth_; ++x) {
+      const Uint32 pixel = *reinterpret_cast<Uint32*>(static_cast<Uint8*>(rgba->pixels) + y * rgba->pitch + x * 4);
+      Uint8 r, g, b, a;
+      SDL_GetRGBA(pixel, format, nullptr, &r, &g, &b, &a);
+      pixels[static_cast<std::size_t>(y) * logoWidth_ + x] =
+        (static_cast<std::uint32_t>(a) << 24) | (static_cast<std::uint32_t>(r) << 16) |
+        (static_cast<std::uint32_t>(g) << 8) | b;
+    }
+    SDL_UnlockSurface(rgba);
+    SDL_DestroySurface(rgba);
+
+    const std::unordered_map<std::string, GpuCanvas::ImageView> images{
+      {"studio_logo", {pixels.data(), logoWidth_, logoHeight_}}
+    };
+    canvas_ = std::make_unique<GpuCanvas>(display_->gpu);
+    if (!canvas_->initialize(images, RenderCanvasW, RenderCanvasH, window_, RR_GPU_SHADER_DIR)) {
+      SDL_Log("Could not initialize the startup logo renderer: %s", SDL_GetError());
+      canvas_.reset();
+      return false;
+    }
+    return true;
+  }
+
+  bool draw(Uint8 opacity) {
+    if (!canvas_ || !canvas_->ready()) return false;
+    canvas_->beginFrame(Background);
+    canvas_->fill(0, 0, RenderCanvasW, RenderCanvasH, Background);
+    const double scale = std::min(RenderCanvasW * 0.74 / logoWidth_, RenderCanvasH * 0.62 / logoHeight_);
+    const int width = std::max(1, static_cast<int>(std::lround(logoWidth_ * scale)));
+    const int height = std::max(1, static_cast<int>(std::lround(logoHeight_ * scale)));
+    canvas_->sprite("studio_logo", (RenderCanvasW - width) / 2, (RenderCanvasH - height) / 2,
+                    width, height, false, opacity);
+    return canvas_->present(window_);
+  }
+
+  void shutdown() { canvas_.reset(); }
+
+  static constexpr std::uint32_t Background = 0xff101a32;
+
+private:
+  RRDisplay* display_{};
+  RRWindow window_{};
+  std::unique_ptr<GpuCanvas> canvas_;
+  int logoWidth_{}, logoHeight_{};
+};
+#endif
 
 struct Frontend {
 #ifdef RR_HAS_SDL
@@ -229,7 +308,6 @@ struct Frontend {
     loadArt("menu/map_ui.png", "map_lock", false, 48, 108, 40, 40);
     loadArt("menu/map_ui.png", "map_focus", false, 88, 108, 40, 40);
     loadArt("menu/map_ui.png", "map_caption", false, 128, 108, 180, 48);
-    graphicsReady=createGpuCanvas();
 #endif
     if(!game.load(savePath))game.restart();
     if (std::getenv("RR_SCREENSHOT")) {
@@ -256,6 +334,7 @@ struct Frontend {
     ~FogClipScope() { frontend.fogClipDrawing = wasClipping; }
   };
 #ifdef RR_HAS_SDL
+  bool initializeGraphics(){graphicsReady=createGpuCanvas();return graphicsReady;}
   void shutdownGraphics(){gpuCanvas.reset();}
   bool loadArt(const char*file,const char*key,bool dim,int cropX=0,int cropY=0,int cropW=0,int cropH=0,bool hearth=false,bool keyedGrass=false){
     const std::string path=std::string(RR_ART_DIR)+"/"+file;SDL_Surface*source=IMG_Load(path.c_str());if(!source)return false;
@@ -2162,13 +2241,92 @@ int runFrontend() {
   rrSelectInput(display,window,ExposureMask|KeyPressMask|KeyReleaseMask|ButtonPressMask|ButtonReleaseMask|PointerMotionMask|StructureNotifyMask);
   RRAtom wmDelete=rrQuitToken(display,"WM_DELETE_WINDOW",False);rrRegisterQuit(display,window,&wmDelete,1);
   RRSizeHints hints{};hints.flags=PMinSize;hints.min_width=DesignW;hints.min_height=DesignH;rrSetMinimumSize(display,window,&hints);
+  StartupSplash splash(display,window);
+  const bool splashReady=splash.initialize();
   rrShowWindow(display,window);
-  Frontend ui(display,screen,window);
-  if(!ui.graphicsReady){
-    std::cerr<<"Could not initialize the required SDL_GPU scene renderer.\n";
-    ui.shutdownGraphics();rrDestroyWindow(display,window);rrCloseDisplay(display);return 1;
+  const auto splashStart=std::chrono::steady_clock::now();
+  if(splashReady)splash.draw(0);
+
+  std::promise<std::unique_ptr<Frontend>> frontendPromise;
+  auto frontendFuture=frontendPromise.get_future();
+  std::thread loader([&frontendPromise,display,screen,window]{
+    try { frontendPromise.set_value(std::make_unique<Frontend>(display,screen,window)); }
+    catch (...) { frontendPromise.set_exception(std::current_exception()); }
+  });
+  std::unique_ptr<Frontend> frontend;
+  std::exception_ptr loadFailure;
+  bool loadFinished=false,graphicsInitialized=false,graphicsReady=false,quitDuringStartup=false;
+  std::chrono::steady_clock::time_point graphicsReadyAt{};
+  constexpr auto fadeDuration=std::chrono::milliseconds(420);
+  constexpr auto minimumHold=std::chrono::milliseconds(1000);
+  const auto minimumFadeOut=splashStart+fadeDuration+minimumHold;
+  for(;;){
+    const auto frameStart=std::chrono::steady_clock::now();
+    while(rrPollEvents(display)){
+      RRUiEvent event{};rrNextEvent(display,&event);
+      if(event.type==ClientMessage&&static_cast<RRAtom>(event.xclient.data.l[0])==wmDelete)
+        quitDuringStartup=true;
+    }
+    if(!loadFinished&&frontendFuture.wait_for(std::chrono::milliseconds(0))==std::future_status::ready){
+      loadFinished=true;
+      try { frontend=frontendFuture.get(); }
+      catch (...) { loadFailure=std::current_exception(); }
+      if(loader.joinable())loader.join();
+    }
+    if(quitDuringStartup&&loadFinished)break;
+
+    auto now=std::chrono::steady_clock::now();
+    const auto elapsed=now-splashStart;
+    const bool fadeInComplete=elapsed>=fadeDuration;
+    if(loadFinished&&!graphicsInitialized&&(fadeInComplete||!splashReady)){
+      graphicsInitialized=true;
+      if(frontend){
+        try { graphicsReady=frontend->initializeGraphics(); }
+        catch (...) { loadFailure=std::current_exception(); }
+      }
+      if(graphicsReady)gameAudio.open();
+      graphicsReadyAt=std::chrono::steady_clock::now();
+    }
+
+    const bool startupReady=loadFinished&&(loadFailure||graphicsInitialized);
+    bool animationFinished=!splashReady&&startupReady;
+    if(splashReady){
+      double opacity=1.0;
+      if(elapsed<fadeDuration)opacity=std::chrono::duration<double>(elapsed).count()/std::chrono::duration<double>(fadeDuration).count();
+      else if(startupReady){
+        const auto fadeOutStart=std::max(minimumFadeOut,graphicsReadyAt);
+        if(now>=fadeOutStart+fadeDuration)animationFinished=true;
+        else if(now>=fadeOutStart)opacity=1.0-std::chrono::duration<double>(now-fadeOutStart).count()/std::chrono::duration<double>(fadeDuration).count();
+      }
+      splash.draw(static_cast<Uint8>(std::clamp(opacity,0.0,1.0)*255.0));
+    }
+    if(animationFinished)break;
+    if(!display->vsync){
+      const auto spent=std::chrono::steady_clock::now()-frameStart;
+      const auto target=std::chrono::duration<double>(1.0/60.0);
+      if(spent<target)SDL_DelayPrecise(static_cast<Uint64>((target-spent).count()*1'000'000'000.0));
+    }
   }
-  gameAudio.open();bool running=true;
+  if(loader.joinable())loader.join();
+  if(quitDuringStartup){
+    if(graphicsReady)gameAudio.close();
+    if(frontend)frontend->shutdownGraphics();
+    splash.shutdown();frontend.reset();
+    rrDestroyWindow(display,window);rrCloseDisplay(display);return 0;
+  }
+  if(loadFailure){
+    try { std::rethrow_exception(loadFailure); }
+    catch(const std::exception& error) { std::cerr<<"Could not load Radiant Realms: "<<error.what()<<"\n"; }
+    catch(...) { std::cerr<<"Could not load Radiant Realms.\n"; }
+  }
+  if(!frontend||!graphicsReady){
+    if(!loadFailure)std::cerr<<"Could not initialize the required SDL_GPU scene renderer.\n";
+    if(frontend)frontend->shutdownGraphics();
+    splash.shutdown();frontend.reset();
+    rrDestroyWindow(display,window);rrCloseDisplay(display);return 1;
+  }
+  Frontend& ui=*frontend;
+  bool running=true;
   auto previous=std::chrono::steady_clock::now(),lastSave=previous;
   while(running && !ui.exitRequested){
     const auto frameStart=std::chrono::steady_clock::now();
@@ -2300,7 +2458,7 @@ int runFrontend() {
   std::error_code error;
   if (!ui.game.authored() && (!ui.menu.active() || (!std::getenv("RR_SCREENSHOT") && !std::filesystem::exists(ui.savePath, error) && !error)))
     ui.game.save(ui.savePath);
-  gameAudio.close();ui.shutdownGraphics();rrDestroyWindow(display,window);rrCloseDisplay(display);return 0;
+  gameAudio.close();ui.shutdownGraphics();splash.shutdown();frontend.reset();rrDestroyWindow(display,window);rrCloseDisplay(display);return 0;
 }
 
 } // namespace radiant
