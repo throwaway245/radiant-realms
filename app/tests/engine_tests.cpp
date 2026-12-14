@@ -1,4 +1,5 @@
 #include "radiant/engine.hpp"
+#include "radiant/fog.hpp"
 #include "radiant/level.hpp"
 
 #include <algorithm>
@@ -25,9 +26,64 @@ constexpr int GatheringMapWidth = 80, GatheringMapHeight = 72;
 void revealGatheringArea(Engine& game) {
   game.reveal(game.width() * TileSize / 2.0, game.height() * TileSize / 2.0, 36);
 }
+
+void fogVisibility() {
+  const auto center = [](int tile) { return (tile + .5) * TileSize; };
+  Level empty(48);
+  Engine game;
+  game.startLevel(empty, LevelMode::Play);
+  game.reveal(center(24), center(24), 0);
+  fog::Mask mask;
+  mask.rebuild(game, 96, 96, 23 * TileSize, 23 * TileSize, 1);
+  assert(mask.at(48, 48) == fog::State::Visible);
+  assert(mask.at(16, 48) == fog::State::Hidden);
+  assert(mask.at(80, 48) == fog::State::Hidden);
+  const auto sprite = fog::box(80, 48, 48, 96, 24);
+  assert(mask.intersects(sprite, true));
+  assert(!mask.intersects({65, 0, 96, 96}, true));
+  std::vector<fog::Rect> clips;
+  mask.visibleRects(sprite, clips);
+  assert(clips.size() == 1 && clips[0].x0 == 32 && clips[0].x1 == 64);
+  assert(fog::touches(game, 24 * TileSize, 24 * TileSize, 25 * TileSize, 25 * TileSize, true));
+  assert(!fog::touches(game, 25 * TileSize, 24 * TileSize, 26 * TileSize, 25 * TileSize, false));
+  assert(fog::touches(game, 25 * TileSize - 1, 24 * TileSize, 26 * TileSize, 25 * TileSize, true));
+
+  game.reveal(center(0), center(0), 0);
+  assert(!game.tile(0, 0).seen && !game.tile(0, 0).visible);
+  game.reveal(center(25), center(24), 0);
+  game.update(.15); // The fog refresh clears current visibility, but preserves memory.
+  assert(game.tile(25, 24).seen && !game.tile(25, 24).visible);
+  mask.rebuild(game, 96, 96, 23 * TileSize, 23 * TileSize, 1);
+  assert(mask.at(80, 48) == fog::State::Explored);
+  assert(mask.intersects({64, 32, 96, 64}, false));
+  assert(!mask.intersects({64, 32, 96, 64}, true));
+
+  Building footprint{}; footprint.width = footprint.height = 3;
+  footprint.x = footprint.y = 8 * TileSize;
+  game.reveal(center(7), center(8), 0);
+  assert(fog::footprint(game, footprint, true)); // An edge tile, not a corner or center.
+
+  Level keepLevel(72);
+  assert(keepLevel.apply(PropKind{BuildingKind::Keep}, 36, 36));
+  game.startLevel(keepLevel, LevelMode::Play);
+  assert(game.tile(55, 36).visible && !game.tile(56, 36).visible);
+  Level villagerLevel(72);
+  assert(villagerLevel.apply(PropKind{UnitKind::Villager}, 36, 36));
+  game.startLevel(villagerLevel, LevelMode::Play);
+  assert(game.tile(42, 36).visible && !game.tile(43, 36).visible);
+  Level wardenLevel(72);
+  assert(wardenLevel.apply(PropKind{UnitKind::Warden}, 36, 36));
+  game.startLevel(wardenLevel, LevelMode::Play);
+  assert(game.tile(45, 36).visible && !game.tile(46, 36).visible);
+  Level cottageLevel(72);
+  assert(cottageLevel.apply(PropKind{BuildingKind::Cottage}, 36, 36));
+  game.startLevel(cottageLevel, LevelMode::Play);
+  assert(game.tile(41, 36).visible && !game.tile(42, 36).visible);
+}
 }
 
 int main() {
+  fogVisibility();
   Engine game(56, 40, 7);
   const int homeX = game.width() / 2, homeY = game.height() / 2;
   assert(game.width() == 56 && game.height() == 40);
@@ -38,8 +94,9 @@ int main() {
   assert(game.populationCap() == 22);
   assert(!game.builtLumberCamp() && game.trainedSoldiers() == 0 && game.campsRazed() == 0);
   assert(!game.nodes().empty());
-  assert(game.tile(homeX + 15, homeY).visible); // The Keep has 18 tiles of vision in clear weather.
-  assert(!game.tile(homeX + 19, homeY).visible);
+  assert(game.tile(homeX + 15, homeY).visible); // The Keep has 19 tiles of vision in clear weather.
+  assert(game.tile(homeX + 19, homeY).visible);
+  assert(!game.tile(homeX + 20, homeY).visible);
   assert(game.tile(-1, 0).terrain == Terrain::Void);
   assert(game.tile(0, 0).terrain == Terrain::Cliff);
   assert(game.tile(homeX, homeY).terrain == Terrain::Cobble); // The Keep stands on the market plaza.

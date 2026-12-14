@@ -24,7 +24,8 @@ public:
   void beginFrame(std::uint32_t clearColor);
   void fill(int x, int y, int width, int height, std::uint32_t argb, Uint8 opacity = 255);
   bool sprite(const std::string& key, int x, int y, int width, int height,
-              bool flip = false, Uint8 opacity = 255);
+              bool flip = false, Uint8 opacity = 255,
+              int clipX = 0, int clipY = 0, int clipW = 0, int clipH = 0);
   bool present(SDL_Window* window);
   void shutdown();
   bool ready() const { return ready_; }

@@ -265,13 +265,20 @@ void GpuCanvas::fill(int x, int y, int width, int height, std::uint32_t color, U
   appendQuad(static_cast<float>(x), static_cast<float>(y), static_cast<float>(x + width), static_cast<float>(y + height), u, v, u, v, color, opacity);
   lastFill_={x,y,width,height,color,opacity,firstVertex,true};
 }
-bool GpuCanvas::sprite(const std::string& key, int x, int y, int width, int height, bool flip, Uint8 opacity) {
+bool GpuCanvas::sprite(const std::string& key, int x, int y, int width, int height, bool flip, Uint8 opacity,
+                       int clipX, int clipY, int clipW, int clipH) {
   const auto it = atlasRects_.find(key);
   if (it == atlasRects_.end() || width <= 0 || height <= 0 || opacity == 0) return false;
+  if (clipW == 0 && clipH == 0) { clipW = width; clipH = height; }
+  const int x0 = std::max(0, clipX), y0 = std::max(0, clipY);
+  const int x1 = std::min(width, clipX + clipW), y1 = std::min(height, clipY + clipH);
+  if (x0 >= x1 || y0 >= y1) return true;
   lastFill_.valid=false;
   const auto& r = it->second;
-  appendQuad(static_cast<float>(x), static_cast<float>(y), static_cast<float>(x + width), static_cast<float>(y + height),
-    flip ? r.u1 : r.u0, r.v0, flip ? r.u0 : r.u1, r.v1, 0xffffffffu, opacity);
+  const float u0 = flip ? r.u1 : r.u0, u1 = flip ? r.u0 : r.u1;
+  const float du = (u1 - u0) / width, dv = (r.v1 - r.v0) / height;
+  appendQuad(static_cast<float>(x + x0), static_cast<float>(y + y0), static_cast<float>(x + x1), static_cast<float>(y + y1),
+    u0 + du * x0, r.v0 + dv * y0, u0 + du * x1, r.v0 + dv * y1, 0xffffffffu, opacity);
   return true;
 }
 

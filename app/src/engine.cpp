@@ -1,4 +1,5 @@
 #include "radiant/engine.hpp"
+#include "radiant/fog.hpp"
 #include "radiant/hill_tiles.hpp"
 #include "radiant/level.hpp"
 #include "frontier_layout.hpp"
@@ -26,8 +27,8 @@ bool withinReach(const Engine& map, const Unit& u, double x, double y, double ra
   return dist(u.x, u.y, x, y) <= radius && map.tileAt(u.x, u.y).elevation == map.tileAt(x, y).elevation;
 }
 int index(WorkerRole r){return static_cast<int>(r);}
-bool footprintVisible(const Engine&engine,const Building&b){const double hx=b.width*TileSize*.5-3,hy=b.height*TileSize*.5-3;return engine.tile(static_cast<int>(b.x/TileSize),static_cast<int>(b.y/TileSize)).visible||engine.tile(static_cast<int>((b.x-hx)/TileSize),static_cast<int>((b.y-hy)/TileSize)).visible||engine.tile(static_cast<int>((b.x+hx)/TileSize),static_cast<int>((b.y-hy)/TileSize)).visible||engine.tile(static_cast<int>((b.x-hx)/TileSize),static_cast<int>((b.y+hy)/TileSize)).visible||engine.tile(static_cast<int>((b.x+hx)/TileSize),static_cast<int>((b.y+hy)/TileSize)).visible;}
-bool footprintSeen(const Engine&engine,const Building&b){const double hx=b.width*TileSize*.5-3,hy=b.height*TileSize*.5-3;return engine.tile(static_cast<int>(b.x/TileSize),static_cast<int>(b.y/TileSize)).seen||engine.tile(static_cast<int>((b.x-hx)/TileSize),static_cast<int>((b.y-hy)/TileSize)).seen||engine.tile(static_cast<int>((b.x+hx)/TileSize),static_cast<int>((b.y-hy)/TileSize)).seen||engine.tile(static_cast<int>((b.x-hx)/TileSize),static_cast<int>((b.y+hy)/TileSize)).seen||engine.tile(static_cast<int>((b.x+hx)/TileSize),static_cast<int>((b.y+hy)/TileSize)).seen;}
+bool footprintVisible(const Engine&engine,const Building&b){return fog::footprint(engine,b,true);}
+
 UnitSpec spec(UnitKind k) {
   using U=UnitKind; const auto none=Resources{0,0,0,0};
   switch(k){
@@ -805,18 +806,27 @@ void Engine::togglePause(){paused_=!paused_;}
 void Engine::showBanner(std::string text,double seconds){banner_=std::move(text);bannerTimer_=seconds;}
 void Engine::toggleSpeed(){speed_=speed_==1?2:1;}
 
-void Engine::reveal(double x,double y,int radius){const int tx=static_cast<int>(x/TileSize),ty=static_cast<int>(y/TileSize),r2=radius*radius;for(int dy=-radius;dy<=radius;++dy)for(int dx=-radius;dx<=radius;++dx)if(dx*dx+dy*dy<=r2){int px=tx+dx,py=ty+dy;if(px>=0&&py>=0&&px<width_&&py<height_){auto&t=tiles_[static_cast<size_t>(py*width_+px)];t.seen=t.visible=true;}}}
+void Engine::reveal(double x,double y,int radius){
+  const int tx=static_cast<int>(std::floor(x/TileSize)),ty=static_cast<int>(std::floor(y/TileSize)),r2=radius*radius;
+  for(int dy=-radius;dy<=radius;++dy)for(int dx=-radius;dx<=radius;++dx)if(dx*dx+dy*dy<=r2){
+    const int px=tx+dx,py=ty+dy;
+    if(px>=0&&py>=0&&px<width_&&py<height_){
+      auto&t=tiles_[static_cast<size_t>(py*width_+px)];
+      if(t.terrain!=Terrain::Void)t.seen=t.visible=true;
+    }
+  }
+}
 void Engine::updateFog(){
   for(auto&t:tiles_)t.visible=false;
   const double vision=weather_==Weather::Rain?.72:weather_==Weather::Snow?.82:1.0;
   for(const auto&u:units_)if(u.faction==Faction::Player){
-    int base=5;switch(u.kind){case UnitKind::Warden:base=8;break;case UnitKind::Spearman:case UnitKind::Swordsman:base=6;break;case UnitKind::Archer:case UnitKind::Sunweaver:case UnitKind::PrismPaladin:base=7;break;case UnitKind::ShadowArcher:case UnitKind::DreadWarlord:base=7;break;case UnitKind::Raider:case UnitKind::OrcBrute:base=6;break;case UnitKind::Villager:break;}
+    int base=6;switch(u.kind){case UnitKind::Warden:base=9;break;case UnitKind::Spearman:case UnitKind::Swordsman:base=7;break;case UnitKind::Archer:case UnitKind::Sunweaver:case UnitKind::PrismPaladin:base=8;break;case UnitKind::ShadowArcher:case UnitKind::DreadWarlord:base=8;break;case UnitKind::Raider:case UnitKind::OrcBrute:base=7;break;case UnitKind::Villager:break;}
     const auto& cell = tileAt(u.x, u.y);
     const int high = cell.elevated() && !cell.slope() ? 2 : 0;
     reveal(u.x,u.y,std::max(2,static_cast<int>(std::lround((base+high)*vision))));
   }
   for(const auto&b:buildings_)if(b.faction==Faction::Player){
-    int base=4;switch(b.kind){case BuildingKind::Keep:base=18+(keepTier_>=2?2:0);break;case BuildingKind::Windmill:case BuildingKind::Barracks:case BuildingKind::ArcheryRange:base=5;break;case BuildingKind::Watchtower:base=10;break;case BuildingKind::SunSanctum:base=6;break;case BuildingKind::StoneWall:base=2;break;default:base=4;break;}
+    int base=5;switch(b.kind){case BuildingKind::Keep:base=19+(keepTier_>=2?2:0);break;case BuildingKind::Windmill:case BuildingKind::Barracks:case BuildingKind::ArcheryRange:base=6;break;case BuildingKind::Watchtower:base=11;break;case BuildingKind::SunSanctum:base=7;break;case BuildingKind::StoneWall:base=3;break;default:base=5;break;}
     if(b.buildProgress<1)base=std::min(base,3);else if(tileAt(b.x, b.y).elevated())base+=2;
     reveal(b.x,b.y,std::max(2,static_cast<int>(std::lround(base*vision))));
   }
@@ -975,7 +985,7 @@ void Engine::updateUnits(double dt){
       if(dist(u.x,u.y,px,py)>24)move(u,px,py,dt);
       continue;
     }
-    if(u.faction==Faction::Player&&isMilitary(u.kind)&&u.stance==ArmyStance::Aggressive&&u.order==UnitOrder::Idle){const Building*enemy=nullptr;double nearest=1e30;for(const auto&b:buildings_)if(b.faction==Faction::Enemy&&footprintSeen(*this,b)){const double d=dist(u.x,u.y,b.x,b.y)-std::max(b.width,b.height)*TileSize*.5;if(d<nearest){nearest=d;enemy=&b;}}if(enemy){move(u,enemy->x,enemy->y,dt);continue;}}
+    if(u.faction==Faction::Player&&isMilitary(u.kind)&&u.stance==ArmyStance::Aggressive&&u.order==UnitOrder::Idle){const Building*enemy=nullptr;double nearest=1e30;for(const auto&b:buildings_)if(b.faction==Faction::Enemy&&footprintVisible(*this,b)){const double d=dist(u.x,u.y,b.x,b.y)-std::max(b.width,b.height)*TileSize*.5;if(d<nearest){nearest=d;enemy=&b;}}if(enemy){move(u,enemy->x,enemy->y,dt);continue;}}
     if (u.kind == UnitKind::Villager && u.order == UnitOrder::Build) {
       const auto job = std::find_if(buildings_.begin(), buildings_.end(), [&](const Building& b) { return b.id == u.targetId; });
       const double reach = job == buildings_.end() ? 22 : std::max(job->width, job->height) * TileSize * .62 + 22;
