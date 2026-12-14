@@ -176,18 +176,41 @@ struct Frontend {
         artImages[std::string(surface.first)+std::to_string(i)]=std::move(copy);
       }
     }
-    loadArt("arclands/Tiles/basic_nature.png","ground_detail",false,64,48,16,16,false,true);loadArt("fir_tree.png","fir_tree",false);loadArt("fir_tree.png","fir_tree_dim",true);loadArt("oak_tree.png","oak_tree",false);loadArt("oak_tree.png","oak_tree_dim",true);loadArt("stone_big.png","stone_big",false);loadArt("stone_big.png","stone_big_dim",true);loadArt("stone_small.png","stone_small",false);loadArt("stone_small.png","stone_small_dim",true);loadArt("hovel.png","cottage",false,0,0,0,0,true);loadArt("wagon.png","wagon",false);loadArt("crate.png","crate",false);loadArt("jar.png","jar",false);loadArt("mushroom.png","mushroom",false);loadArt("arclands/Characters/warden_portrait.png","warden_portrait",false);for(int frame=0;frame<11;++frame){loadArt("citizen_idle.png",("worker_idle_"+std::to_string(frame)).c_str(),false,frame*19,0,19,27);loadArt("citizen_idle_2.png",("worker_alt_idle_"+std::to_string(frame)).c_str(),false,frame*19,0,19,27);}for(int frame=0;frame<8;++frame){loadArt("citizen_walk.png",("worker_walk_"+std::to_string(frame)).c_str(),false,frame*32,0,32,30);loadArt("citizen_walk_2.png",("worker_alt_walk_"+std::to_string(frame)).c_str(),false,frame*32,0,32,30);loadArt("arclands/Characters/citizen_mine.png",("worker_work_"+std::to_string(frame)).c_str(),false,frame*51,0,51,28);loadArt("arclands/Characters/citizen_mine_2.png",("worker_alt_work_"+std::to_string(frame)).c_str(),false,frame*51,0,51,28);loadArt("spearknight_walk.png",("knight_walk_"+std::to_string(frame)).c_str(),false,frame*48,0,48,33);}for(int frame=0;frame<12;++frame)loadArt("spearknight_idle.png",("knight_idle_"+std::to_string(frame)).c_str(),false,frame*46,0,46,32);
-    // Arc Lands teaser-pack sprites that were bundled but not yet drawn: the
-    // Dread Horde's slime creatures and three dedicated building atlases.
+    loadArt("arclands/Tiles/basic_nature.png","ground_detail",false,64,48,16,16,false,true);
+    loadArt("arclands/Resources/fir_tree.png","fir_tree",false);
+    loadArt("arclands/Resources/fir_tree.png","fir_tree_dim",true);
+    loadArt("arclands/Resources/oak_tree.png","oak_tree",false);
+    loadArt("arclands/Resources/oak_tree.png","oak_tree_dim",true);
+    loadArt("arclands/Resources/stone_big.png","stone_big",false);
+    loadArt("arclands/Resources/stone_big.png","stone_big_dim",true);
+    loadArt("arclands/Resources/stone_small.png","stone_small",false);
+    loadArt("arclands/Resources/stone_small.png","stone_small_dim",true);
+    loadArt("arclands/Buildings/hovel.png","cottage",false,0,0,0,0,true);
+    loadArt("arclands/Buildings/wagon.png","wagon",false);
+    loadArt("arclands/Misc_Objects/crate.png","crate",false);
+    loadArt("arclands/Misc_Objects/jar.png","jar",false);
+    loadArt("arclands/Resources/mushroom.png","mushroom",false);
+    loadArt("arclands/Characters/warden_portrait.png","warden_portrait",false);
+    for(int frame=0;frame<11;++frame){
+      loadArt("arclands/Characters/citizen_idle.png",("worker_idle_"+std::to_string(frame)).c_str(),false,frame*19,0,19,27);
+      loadArt("arclands/Characters/citizen_idle_2.png",("worker_alt_idle_"+std::to_string(frame)).c_str(),false,frame*19,0,19,27);
+    }
+    for(int frame=0;frame<8;++frame){
+      loadArt("arclands/Characters/citizen_walk.png",("worker_walk_"+std::to_string(frame)).c_str(),false,frame*32,0,32,30);
+      loadArt("arclands/Characters/citizen_walk_2.png",("worker_alt_walk_"+std::to_string(frame)).c_str(),false,frame*32,0,32,30);
+      loadArt("arclands/Characters/citizen_mine.png",("worker_work_"+std::to_string(frame)).c_str(),false,frame*51,0,51,28);
+      loadArt("arclands/Characters/citizen_mine_2.png",("worker_alt_work_"+std::to_string(frame)).c_str(),false,frame*51,0,51,28);
+      loadArt("arclands/Characters/spearknight_walk.png",("knight_walk_"+std::to_string(frame)).c_str(),false,frame*48,0,48,33);
+    }
+    for(int frame=0;frame<12;++frame)loadArt("arclands/Characters/spearknight_idle.png",("knight_idle_"+std::to_string(frame)).c_str(),false,frame*46,0,46,32);
+    // Dread Horde slime creatures and the dedicated Arc Lands building atlases.
     for(int frame=0;frame<9;++frame)loadArt("arclands/Characters/slime_idle.png",("slime_idle_"+std::to_string(frame)).c_str(),false,frame*27,0,27,17);
     for(int frame=0;frame<11;++frame)loadArt("arclands/Characters/slime_attack.png",("slime_attack_"+std::to_string(frame)).c_str(),false,frame*18,0,18,16);
     for(int frame=0;frame<9;++frame)loadArt("arclands/Characters/slime_hurt.png",("slime_hurt_"+std::to_string(frame)).c_str(),false,frame*15,0,15,18);
     loadArt("arclands/Buildings/tent.png","barracks",false);
     loadArt("arclands/Buildings/sanctuary.png","sunsanctum",false);
     loadArt("arclands/Buildings/wooden_wall.png","wooden_wall",false);
-    // Complete Arc Lands teaser-pack integration: the sapling (one of the six
-    // resource sprites) and the 9-glyph resource icon strip were bundled but
-    // never drawn. Wire both in so the whole pack is exercised by the game.
+    // Sapling resource sprite and the 9-glyph resource icon strip.
     loadArt("arclands/Resources/sapling.png","sapling",false);
     for(int r=0;r<9;++r)loadArt("arclands/Icons/resources.png",("res_"+std::to_string(r)).c_str(),false,r*16,0,16,16);
     loadArt("menu/valley.png", "menu_valley", false);

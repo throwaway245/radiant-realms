@@ -1,0 +1,9 @@
+# CMake / native build output (app/tools/screenshot.sh builds into app/build)
+build/
+cmake-build-*/
+app/build/
+
+# Editor and OS clutter
+.DS_Store
+Thumbs.db
+*.swp
