@@ -48,7 +48,7 @@ bool GpuCanvas::initialize(const std::unordered_map<std::string, ImageView>& ima
   if (!device_ || !shaderDirectory) return false;
   width_ = std::max(1, width); height_ = std::max(1, height);
   if (!createPipeline(shaderDirectory, window) || !createAtlas(images) || !ensureVertexCapacity(vertexCapacity_) ||
-      !createCanvasTarget() || !createFogTexture() || !createPresentationBuffer()) {
+      !createCanvasTarget() || !createPresentationBuffer()) {
     shutdown();
     return false;
   }
@@ -170,29 +170,6 @@ bool GpuCanvas::createCanvasTarget() {
   return canvasTexture_ != nullptr;
 }
 
-bool GpuCanvas::createFogTexture() {
-  if (fogUpload_) SDL_ReleaseGPUTransferBuffer(device_, fogUpload_);
-  if (fogTexture_) SDL_ReleaseGPUTexture(device_, fogTexture_);
-  fogUpload_ = nullptr;
-  fogTexture_ = nullptr;
-
-  SDL_GPUTextureCreateInfo textureInfo{};
-  textureInfo.type = SDL_GPU_TEXTURETYPE_2D;
-  textureInfo.format = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
-  textureInfo.usage = SDL_GPU_TEXTUREUSAGE_SAMPLER;
-  textureInfo.width = static_cast<Uint32>(width_);
-  textureInfo.height = static_cast<Uint32>(height_);
-  textureInfo.layer_count_or_depth = textureInfo.num_levels = 1;
-  textureInfo.sample_count = SDL_GPU_SAMPLECOUNT_1;
-  fogTexture_ = SDL_CreateGPUTexture(device_, &textureInfo);
-
-  SDL_GPUTransferBufferCreateInfo transferInfo{};
-  transferInfo.usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD;
-  transferInfo.size = static_cast<Uint32>(width_ * height_ * 4);
-  fogUpload_ = SDL_CreateGPUTransferBuffer(device_, &transferInfo);
-  return fogTexture_ && fogUpload_;
-}
-
 bool GpuCanvas::createPresentationBuffer() {
   const Uint8 white = 255;
   const Vertex quad[] = {
@@ -253,12 +230,10 @@ void GpuCanvas::resize(int width, int height) {
   SDL_WaitForGPUIdle(device_);
   width_ = width; height_ = height;
   createCanvasTarget();
-  createFogTexture();
 }
 void GpuCanvas::beginFrame(std::uint32_t clearColor) {
   vertices_.clear();
   lastFill_.valid = false;
-  hasFogOverlay_ = false;
   clearColor_ = clearColor;
 }
 void GpuCanvas::appendQuad(float x0, float y0, float x1, float y1,
@@ -290,41 +265,6 @@ void GpuCanvas::fill(int x, int y, int width, int height, std::uint32_t color, U
   appendQuad(static_cast<float>(x), static_cast<float>(y), static_cast<float>(x + width), static_cast<float>(y + height), u, v, u, v, color, opacity);
   lastFill_={x,y,width,height,color,opacity,firstVertex,true};
 }
-bool GpuCanvas::uploadFogTexture(const std::uint32_t* pixels) {
-  if (!fogTexture_ || !fogUpload_ || !pixels) return false;
-  auto* mapped = static_cast<Uint8*>(SDL_MapGPUTransferBuffer(device_, fogUpload_, true));
-  if (!mapped) return false;
-  const std::size_t count = static_cast<std::size_t>(width_) * height_;
-  for (std::size_t i = 0; i < count; ++i) {
-    const std::uint32_t pixel = pixels[i];
-    mapped[i * 4] = static_cast<Uint8>(pixel >> 16);
-    mapped[i * 4 + 1] = static_cast<Uint8>(pixel >> 8);
-    mapped[i * 4 + 2] = static_cast<Uint8>(pixel);
-    mapped[i * 4 + 3] = static_cast<Uint8>(pixel >> 24);
-  }
-  SDL_UnmapGPUTransferBuffer(device_, fogUpload_);
-
-  SDL_GPUCommandBuffer* command = SDL_AcquireGPUCommandBuffer(device_);
-  if (!command) return false;
-  SDL_GPUCopyPass* copy = SDL_BeginGPUCopyPass(command);
-  if (!copy) { SDL_CancelGPUCommandBuffer(command); return false; }
-  const SDL_GPUTextureTransferInfo source{fogUpload_, 0, static_cast<Uint32>(width_), static_cast<Uint32>(height_)};
-  const SDL_GPUTextureRegion destination{fogTexture_, 0, 0, 0, 0, 0,
-                                         static_cast<Uint32>(width_), static_cast<Uint32>(height_), 1};
-  SDL_UploadToGPUTexture(copy, &source, &destination, false);
-  SDL_EndGPUCopyPass(copy);
-  return SDL_SubmitGPUCommandBuffer(command);
-}
-void GpuCanvas::fogOverlay() {
-  if (!ready_ || !fogTexture_) return;
-  lastFill_.valid = false;
-  // Keep the overlay in scene order so later HUD vertices remain above it.
-  fogOverlayStart_ = vertices_.size();
-  appendQuad(0, 0, static_cast<float>(width_), static_cast<float>(height_),
-             0, 0, 1, 1, 0xffffffffu, 255);
-  fogOverlayEnd_ = vertices_.size();
-  hasFogOverlay_ = true;
-}
 bool GpuCanvas::sprite(const std::string& key, int x, int y, int width, int height, bool flip, Uint8 opacity) {
   const auto it = atlasRects_.find(key);
   if (it == atlasRects_.end() || width <= 0 || height <= 0 || opacity == 0) return false;
@@ -335,11 +275,11 @@ bool GpuCanvas::sprite(const std::string& key, int x, int y, int width, int heig
   return true;
 }
 bool GpuCanvas::spriteMasked(const std::string& key, int x, int y, int width, int height,
-                             bool flip, Uint8 opacity, const std::uint32_t* fogPixels,
+                             bool flip, Uint8 opacity, const Uint8* fogMask,
                              int fogWidth, int fogHeight) {
   const auto it = atlasRects_.find(key);
   if (it == atlasRects_.end() || width <= 0 || height <= 0 || opacity == 0) return false;
-  if (!fogPixels || fogWidth <= 0 || fogHeight <= 0) return true;
+  if (!fogMask || fogWidth <= 0 || fogHeight <= 0) return true;
   lastFill_.valid = false;
   const int x0 = std::max(0, x), y0 = std::max(0, y);
   const int x1 = std::min({width_, fogWidth, x + width});
@@ -355,7 +295,7 @@ bool GpuCanvas::spriteMasked(const std::string& key, int x, int y, int width, in
     const float v1 = rect.v0 + (py + 1 - y) * inverseHeight * dv;
     int runStart = -1;
     for (int px = x0; px <= x1; ++px) {
-      const bool visible = px < x1 && (fogPixels[static_cast<std::size_t>(py) * fogWidth + px] >> 24) == 0;
+      const bool visible = px < x1 && fogMask[static_cast<std::size_t>(py) * fogWidth + px] == 0;
       if (visible && runStart < 0) runStart = px;
       if (!visible && runStart >= 0) {
         const float start = (runStart - x) * inverseWidth;
@@ -407,19 +347,12 @@ bool GpuCanvas::present(SDL_Window* window) {
     const SDL_GPUBufferBinding binding{vertexBuffer_, 0};
     SDL_BindGPUVertexBuffers(pass, 0, &binding, 1);
     const SDL_GPUTextureSamplerBinding atlasSampler{atlas_, sampler_};
-    const SDL_GPUTextureSamplerBinding fogSampler{fogTexture_, sampler_};
     const auto draw = [&](SDL_GPUTextureSamplerBinding texture, std::size_t first, std::size_t count) {
       if (!count) return;
       SDL_BindGPUFragmentSamplers(pass, 0, &texture, 1);
       SDL_DrawGPUPrimitives(pass, static_cast<Uint32>(count), 1, static_cast<Uint32>(first), 0);
     };
-    if (hasFogOverlay_ && fogTexture_ && fogOverlayEnd_ <= vertices_.size()) {
-      draw(atlasSampler, 0, fogOverlayStart_);
-      draw(fogSampler, fogOverlayStart_, fogOverlayEnd_ - fogOverlayStart_);
-      draw(atlasSampler, fogOverlayEnd_, vertices_.size() - fogOverlayEnd_);
-    } else {
-      draw(atlasSampler, 0, vertices_.size());
-    }
+    draw(atlasSampler, 0, vertices_.size());
   }
   SDL_EndGPURenderPass(pass);
 
@@ -452,13 +385,10 @@ void GpuCanvas::shutdown() {
   if (vertexBuffer_) SDL_ReleaseGPUBuffer(device_, vertexBuffer_);
   if (atlas_) SDL_ReleaseGPUTexture(device_, atlas_);
   if (canvasTexture_) SDL_ReleaseGPUTexture(device_, canvasTexture_);
-  if (fogUpload_) SDL_ReleaseGPUTransferBuffer(device_, fogUpload_);
-  if (fogTexture_) SDL_ReleaseGPUTexture(device_, fogTexture_);
   if (presentationBuffer_) SDL_ReleaseGPUBuffer(device_, presentationBuffer_);
   if (sampler_) SDL_ReleaseGPUSampler(device_, sampler_);
   if (pipeline_) SDL_ReleaseGPUGraphicsPipeline(device_, pipeline_);
   vertexUpload_ = nullptr; vertexBuffer_ = nullptr; atlas_ = nullptr; canvasTexture_ = nullptr;
-  fogUpload_ = nullptr; fogTexture_ = nullptr;
   presentationBuffer_ = nullptr; sampler_ = nullptr; pipeline_ = nullptr;
   ready_ = false; atlasRects_.clear(); vertices_.clear();
 }

@@ -104,13 +104,10 @@ struct Frontend {
   bool editing() const { return editor && !editor->testing; }
 #endif
   RRDisplay* display{}; RRWindow window{}; RRGC gc{}; int screen{}; Engine game;
-  // The whole game window - HUD included - is rendered into this low-resolution
-  // RGBA canvas and blitted once per frame with nearest-neighbour filtering, so
-  // every canvas pixel occupies a whole block of real screen pixels (crisp
-  // pixel art) and the frame costs one texture upload instead of thousands of
-  // immediate-mode draw calls.
-  SDL_Texture* pixelCanvas{}; std::vector<std::uint32_t> pixelBuffer, fogTexturePixels; int canvasW{RenderCanvasW}, canvasH{RenderCanvasH}; double uToCanvas{1.0}, vToCanvas{1.0};
-  bool fogClipDrawing{}, fogTextureUploaded{};
+  // The native path batches scene geometry on the GPU; the pixel canvas remains
+  // the renderer-backed fallback. Its fog mask is CPU-only and never uploaded.
+  SDL_Texture* pixelCanvas{}; std::vector<std::uint32_t> pixelBuffer; std::vector<Uint8> fogMaskPixels; int canvasW{RenderCanvasW}, canvasH{RenderCanvasH}; double uToCanvas{1.0}, vToCanvas{1.0};
+  bool fogClipDrawing{};
   int uiW{0}, uiH{0}; double u{1.0}; int uiOffX{0}, uiOffY{0}; bool uiMode{false};
   double viewZ{1}, viewOX{0}, viewOY{0};
   int worldX(double x)const{return static_cast<int>(std::lround(x*viewZ+viewOX));}
@@ -362,7 +359,7 @@ struct Frontend {
       if(dstX>=canvasW||dstY>=canvasH||dstX+dstW<=0||dstY+dstH<=0)return true;
       if(fogClipDrawing){
         return gpuCanvas->spriteMasked(key,dstX,dstY,dstW,dstH,flip,static_cast<Uint8>(alpha),
-          fogTexturePixels.data(),canvasW,canvasH);
+          fogMaskPixels.data(),canvasW,canvasH);
       }
       return gpuCanvas->sprite(key,dstX,dstY,dstW,dstH,flip,static_cast<Uint8>(alpha));
     }
@@ -407,7 +404,7 @@ struct Frontend {
 #ifdef RR_HAS_SDL
     canvasW=pickCanvasWidth(ViewW,ViewH);canvasH=RenderCanvasH;
     uToCanvas=static_cast<double>(canvasW)/DesignW;vToCanvas=static_cast<double>(canvasH)/DesignH;
-    fogTexturePixels.assign(static_cast<size_t>(canvasW)*canvasH,0);
+    fogMaskPixels.assign(static_cast<size_t>(canvasW)*canvasH,0);
     if(gpuCanvas&&gpuCanvas->ready()){gpuCanvas->resize(canvasW,canvasH);return;}
     if(display->gpu){
       std::unordered_map<std::string,GpuCanvas::ImageView> views;views.reserve(artImages.size());
@@ -427,8 +424,8 @@ struct Frontend {
   static std::uint32_t argb(const char*hex){if(!hex||hex[0]!='#')return 0xff000000u;unsigned r=0,g=0,b=0;std::sscanf(hex,"#%2x%2x%2x",&r,&g,&b);return 0xff000000u|(r<<16)|(g<<8)|b;}
   bool fogged(int x,int y)const{
     if(x<0||y<0||x>=canvasW||y>=canvasH)return false;
-    if(fogTexturePixels.size()!=static_cast<size_t>(canvasW)*canvasH)return true;
-    return (fogTexturePixels[static_cast<size_t>(y)*canvasW+x]>>24)!=0;
+    if(fogMaskPixels.size()!=static_cast<size_t>(canvasW)*canvasH)return true;
+    return fogMaskPixels[static_cast<size_t>(y)*canvasW+x]!=0;
   }
   template<typename DrawRun>
   void forEachVisibleFogRun(int x0,int y0,int x1,int y1,DrawRun&& drawRun)const{
@@ -850,79 +847,58 @@ struct Frontend {
   double propBucketY(int layer)const{return layer*PropBucket;}
   int propLayerFor(double worldY)const{return static_cast<int>(std::floor(worldY/PropBucket));}
   static constexpr double propBucketHeight(){return PropBucket;}
-  void fogBlendPixel(int x,int y,std::uint32_t color,unsigned alpha){
-    if(x<0||y<0||x>=canvasW||y>=canvasH||alpha==0)return;
-    const size_t index=static_cast<size_t>(y)*canvasW+x;
-    const std::uint32_t dst=fogTexturePixels[index];
-    const unsigned dstA=dst>>24,inv=255-alpha;
-    const unsigned outA=alpha+(dstA*inv+127)/255;
-    const auto channel=[&](unsigned shift){
-      const unsigned src=(color>>shift)&255,d=(dst>>shift)&255;
-      return (src*alpha+(d*dstA*inv+127)/255+outA/2)/outA;
-    };
-    fogTexturePixels[index]=(outA<<24)|(channel(16)<<16)|(channel(8)<<8)|channel(0);
-  }
-  void fillFogTexture(int x,int y,int w,int h,std::uint32_t color,unsigned alpha){
+  void fillFogMask(int x,int y,int w,int h){
+    if(fogMaskPixels.size()!=static_cast<size_t>(canvasW)*canvasH)return;
     const int x0=std::max(0,x),y0=std::max(0,y),x1=std::min(canvasW,x+w),y1=std::min(canvasH,y+h);
-    for(int row=y0;row<y1;++row)for(int col=x0;col<x1;++col)fogBlendPixel(col,row,color,alpha);
-  }
-  // Build the full-canvas fog layer before scene objects need its alpha mask.
-  void buildFogTexture(int left,int top,int right,int bottom){
-    std::fill(fogTexturePixels.begin(),fogTexturePixels.end(),0);
-    fogTextureUploaded=false;
-    if(!editing()){
-      for(int ty=top;ty<bottom;++ty)for(int tx=left;tx<right;++tx){
-        const auto&t=game.tile(tx,ty);
-        if(t.visible&&t.terrain!=Terrain::Void)continue;
-        const auto row=hills::span(game,tx,ty);
-        const int sx=worldX(tx*TileSize),sy=worldY(row.top);
-        const int sw=worldX((tx+1)*TileSize)-sx;
-        if(!t.seen||t.terrain==Terrain::Void){
-          const int groundY=worldY((ty+1)*TileSize);
-          fillFogTexture(sx,sy,sw,groundY-sy,0xff080a10u,255);
-          continue;
-        }
-        const auto&south=game.tile(tx,ty+1);
-        const int wallHeight=hills::faceHeight(t,south);
-        const bool southFace=(hills::rim(game,tx,ty)&hills::South)&&wallHeight>0;
-        const int baseY=worldY((ty+1)*TileSize-hills::edgeLift(south,t));
-        const int sh=worldY(row.bottom)-sy;
-        fillFogTexture(sx,sy,sw,southFace?baseY-sy:sh,0xff131a2bu,t.terrain==Terrain::Water?110:118);
-      }
+    if(x0>=x1||y0>=y1)return;
+    for(int row=y0;row<y1;++row){
+      auto first=fogMaskPixels.begin()+static_cast<size_t>(row)*canvasW+x0;
+      std::fill(first,first+(x1-x0),Uint8{1});
     }
-#ifdef RR_HAS_SDL
-    if(gpuCanvas&&gpuCanvas->ready())fogTextureUploaded=gpuCanvas->uploadFogTexture(fogTexturePixels.data());
-#endif
   }
-  void drawFogTexture(){
-#ifdef RR_HAS_SDL
-    if(gpuCanvas&&gpuCanvas->ready()){
-      if(fogTextureUploaded){gpuCanvas->fogOverlay();return;}
-      SDL_Log("Could not upload the fog texture: %s",SDL_GetError());
-      for(int y=0;y<canvasH;++y){
-        int x=0;
-        while(x<canvasW){
-          const std::uint32_t fog=fogTexturePixels[static_cast<size_t>(y)*canvasW+x];
-          if((fog>>24)==0){++x;continue;}
-          int end=x+1;
-          while(end<canvasW&&fogTexturePixels[static_cast<size_t>(y)*canvasW+end]==fog)++end;
-          cBlend(x,y,end-x,1,fog|0xff000000u,static_cast<int>(fog>>24));
-          x=end;
-        }
+  // Build a CPU-only visibility mask for clipping sprites, not a GPU texture.
+  void buildFogMask(int left,int top,int right,int bottom){
+    std::fill(fogMaskPixels.begin(),fogMaskPixels.end(),Uint8{0});
+    if(editing())return;
+    for(int ty=top;ty<bottom;++ty)for(int tx=left;tx<right;++tx){
+      const auto&t=game.tile(tx,ty);
+      if(t.visible&&t.terrain!=Terrain::Void)continue;
+      const auto row=hills::span(game,tx,ty);
+      const int sx=worldX(tx*TileSize),sy=worldY(row.top);
+      const int sw=worldX((tx+1)*TileSize)-sx;
+      if(!t.seen||t.terrain==Terrain::Void){
+        const int groundY=worldY((ty+1)*TileSize);
+        fillFogMask(sx,sy,sw,groundY-sy);
+        continue;
       }
-      return;
+      const auto&south=game.tile(tx,ty+1);
+      const int wallHeight=hills::faceHeight(t,south);
+      const bool southFace=(hills::rim(game,tx,ty)&hills::South)&&wallHeight>0;
+      const int baseY=worldY((ty+1)*TileSize-hills::edgeLift(south,t));
+      const int sh=worldY(row.bottom)-sy;
+      fillFogMask(sx,sy,sw,southFace?baseY-sy:sh);
     }
-#endif
-    if(pixelBuffer.size()!=fogTexturePixels.size())return;
-    for(size_t i=0;i<fogTexturePixels.size();++i){
-      const std::uint32_t fog=fogTexturePixels[i];const unsigned alpha=fog>>24;
-      if(alpha==0)continue;
-      if(alpha==255){pixelBuffer[i]=0xff000000u|(fog&0x00ffffffu);continue;}
-      const std::uint32_t dst=pixelBuffer[i];const unsigned inv=255-alpha;
-      const unsigned sr=(fog>>16)&255,sg=(fog>>8)&255,sb=fog&255;
-      const unsigned dr=(dst>>16)&255,dg=(dst>>8)&255,db=dst&255;
-      pixelBuffer[i]=0xff000000u|((((sr*alpha+dr*inv)/255)&255)<<16)|
-        ((((sg*alpha+dg*inv)/255)&255)<<8)|(((sb*alpha+db*inv)/255)&255);
+  }
+  // Queue fogged terrain as ordinary tinted tile quads in the scene batch.
+  void drawFogTiles(int left,int top,int right,int bottom){
+    if(editing())return;
+    for(int ty=top;ty<bottom;++ty)for(int tx=left;tx<right;++tx){
+      const auto&t=game.tile(tx,ty);
+      if(t.visible&&t.terrain!=Terrain::Void)continue;
+      const auto row=hills::span(game,tx,ty);
+      const int sx=worldX(tx*TileSize),sy=worldY(row.top);
+      const int sw=worldX((tx+1)*TileSize)-sx;
+      if(!t.seen||t.terrain==Terrain::Void){
+        const int groundY=worldY((ty+1)*TileSize);
+        cFill(sx,sy,sw,groundY-sy,argb("#080a10"));
+        continue;
+      }
+      const auto&south=game.tile(tx,ty+1);
+      const int wallHeight=hills::faceHeight(t,south);
+      const bool southFace=(hills::rim(game,tx,ty)&hills::South)&&wallHeight>0;
+      const int baseY=worldY((ty+1)*TileSize-hills::edgeLift(south,t));
+      const int sh=worldY(row.bottom)-sy;
+      cBlend(sx,sy,sw,southFace?baseY-sy:sh,0xff131a2bu,t.terrain==Terrain::Water?110:118);
     }
   }
   void drawWorld(){
@@ -1012,7 +988,7 @@ struct Frontend {
         cBlend(sx, sy, 1, worldY(row.bottom) - sy, 0xff102039, 40);
       }
     }
-    buildFogTexture(left,top,right,bottom);
+    buildFogMask(left,top,right,bottom);
     drawBuildingRange();drawGroundEffects();
     drawSortedScene(z);
     drawBuildingSelection();drawProjectiles();drawEffects();
@@ -1027,7 +1003,7 @@ struct Frontend {
       const int w=std::abs(startX-mx),h=std::abs(startY-my);
       if(w>0&&h>0){const std::uint32_t sel=argb("#f0d17b");cFill(x,y,w,1,sel);cFill(x,y+h-1,w,1,sel);cFill(x,y,1,h,sel);cFill(x+w-1,y,1,h,sel);}}
     drawWeather();
-    drawFogTexture();
+    drawFogTiles(left,top,right,bottom);
   }
   double trainingTime(UnitKind k)const{switch(k){case UnitKind::Villager:return 5;case UnitKind::Warden:return 12;case UnitKind::Spearman:return 6;case UnitKind::Swordsman:return 8;case UnitKind::Archer:return 6.5;case UnitKind::Sunweaver:return 9;case UnitKind::PrismPaladin:return 12;default:return 1;}}
   std::pair<int,int> specFootprint(BuildingKind b)const{return buildingFootprint(b);}
