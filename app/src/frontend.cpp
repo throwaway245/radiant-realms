@@ -36,8 +36,7 @@ const BuildingKind BuildKeys[]={BuildingKind::Cottage,BuildingKind::LumberCamp,B
 const UnitKind TrainKeys[]={UnitKind::Villager,UnitKind::Spearman,UnitKind::Swordsman,UnitKind::Archer,UnitKind::Sunweaver,UnitKind::PrismPaladin};
 const char* TechNames[]={"Fletching Guild","Masonry Fortifications","Royal Ironworks","Chivalric Order","Arcane Sanctification","Tempered Sun-Steel","Radiant Plate Mail","Gilded Steel Tools","Prismatic Rites"};
 int clampi(int x,int lo,int hi){return std::max(lo,std::min(hi,x));}
-// 5x7 bitmap font shared by the pixel canvas (and kept in sync with the tiny
-// fallback font in sdl_compat.hpp).
+// 5x7 bitmap font shared by the GPU canvas.
 const std::array<unsigned char,7>& glyphRows(char c){
   using G=std::array<unsigned char,7>;
   static const std::array<G,96> table=[](){
@@ -75,12 +74,16 @@ const std::array<unsigned char,7>& glyphRows(char c){
 // Optional offline capture used by tools/screenshot.sh and CI smoke checks: when
 // RR_SCREENSHOT is set, the game renders one frame, writes it out, and exits.
 #ifdef RR_HAS_SDL
-static void saveScreenshot(RRDisplay*display){
-  const char*path=std::getenv("RR_SCREENSHOT");if(!path||!*path||!display||!display->renderer)return;
-  // Read the back buffer through the renderer: the window is renderer-backed, so
-  // SDL_GetWindowSurface would not see the presented frame.
-  SDL_Surface*surface=SDL_RenderReadPixels(display->renderer,nullptr);
+static void saveScreenshot(GpuCanvas*canvas,int width,int height){
+  const char*path=std::getenv("RR_SCREENSHOT");if(!path||!*path||!canvas)return;
+  std::vector<Uint8> pixels;SDL_PixelFormat format=SDL_PIXELFORMAT_UNKNOWN;
+  if(!canvas->readPixels(pixels,format)){std::cerr<<"screenshot GPU readback: "<<SDL_GetError()<<"\n";return;}
+  SDL_Surface*surface=SDL_CreateSurface(width,height,SDL_PIXELFORMAT_RGBA32);
   if(!surface){std::cerr<<"screenshot: "<<SDL_GetError()<<"\n";return;}
+  if(!SDL_ConvertPixels(width,height,format,pixels.data(),width*4,SDL_PIXELFORMAT_RGBA32,surface->pixels,surface->pitch)){
+    std::cerr<<"screenshot pixel conversion: "<<SDL_GetError()<<"\n";
+    SDL_DestroySurface(surface);return;
+  }
   if(!IMG_SavePNG(surface,path))std::cerr<<"screenshot: "<<SDL_GetError()<<"\n";
   else std::cout<<"screenshot written to "<<path<<"\n";
   SDL_DestroySurface(surface);
@@ -98,15 +101,14 @@ struct Frontend {
   struct ArtImage{std::vector<std::uint32_t> pixels;int width{},height{};};
   std::unordered_map<std::string,ArtImage> artImages;
   std::unique_ptr<GpuCanvas> gpuCanvas;
+  bool graphicsReady{};
   MainMenu menu;
   std::optional<EditorUI> editor;
   bool exitRequested{};
   bool editing() const { return editor && !editor->testing; }
 #endif
-  RRDisplay* display{}; RRWindow window{}; RRGC gc{}; int screen{}; Engine game;
-  // The native path batches scene geometry on the GPU; the pixel canvas remains
-  // the renderer-backed fallback. Its fog mask is CPU-only and never uploaded.
-  SDL_Texture* pixelCanvas{}; std::vector<std::uint32_t> pixelBuffer; std::vector<Uint8> fogMaskPixels; int canvasW{RenderCanvasW}, canvasH{RenderCanvasH}; double uToCanvas{1.0}, vToCanvas{1.0};
+  RRDisplay* display{}; RRWindow window{}; int screen{}; Engine game;
+  std::vector<Uint8> fogMaskPixels; int canvasW{RenderCanvasW}, canvasH{RenderCanvasH}; double uToCanvas{1.0}, vToCanvas{1.0};
   bool fogClipDrawing{};
   int uiW{0}, uiH{0}; double u{1.0}; int uiOffX{0}, uiOffY{0}; bool uiMode{false};
   double viewZ{1}, viewOX{0}, viewOY{0};
@@ -121,7 +123,7 @@ struct Frontend {
   bool techMenu{},helpMenu{};
   BuildingKind placement{BuildingKind::LumberCamp}; WorkerRole selectedRole{WorkerRole::Wood};
   int lastX{},lastY{},selectStartX{},selectStartY{};double selectStartWX{},selectStartWY{};std::string savePath;std::unordered_map<std::string,unsigned long> colors;std::chrono::steady_clock::time_point lastUnitClick{};UnitKind lastUnitKind{UnitKind::Villager};bool hasLastUnitClick{};bool minimapDragging{},finishing{};int mouseX{},mouseY{};bool victoryShown{},defeatShown{};int shotFrames{};
-  explicit Frontend(RRDisplay*d,int s,RRWindow w,RRGC g):display(d),window(w),gc(g),screen(s),game(0,0,245){
+  explicit Frontend(RRDisplay*d,int s,RRWindow w):display(d),window(w),screen(s),game(0,0,245){
     // Offline captures must not clobber (or inherit) the player's real save.
     // Captures normally run on a throwaway save so a developer's real campaign is
     // never touched; RR_SAVE lets a specific campaign be rendered instead.
@@ -227,7 +229,7 @@ struct Frontend {
     loadArt("menu/map_ui.png", "map_lock", false, 48, 108, 40, 40);
     loadArt("menu/map_ui.png", "map_focus", false, 88, 108, 40, 40);
     loadArt("menu/map_ui.png", "map_caption", false, 128, 108, 180, 48);
-    createPixelCanvas();
+    graphicsReady=createGpuCanvas();
 #endif
     if(!game.load(savePath))game.restart();
     if (std::getenv("RR_SCREENSHOT")) {
@@ -254,7 +256,7 @@ struct Frontend {
     ~FogClipScope() { frontend.fogClipDrawing = wasClipping; }
   };
 #ifdef RR_HAS_SDL
-  void shutdownGraphics(){gpuCanvas.reset();if(pixelCanvas){SDL_DestroyTexture(pixelCanvas);pixelCanvas=nullptr;}}
+  void shutdownGraphics(){gpuCanvas.reset();}
   bool loadArt(const char*file,const char*key,bool dim,int cropX=0,int cropY=0,int cropW=0,int cropH=0,bool hearth=false,bool keyedGrass=false){
     const std::string path=std::string(RR_ART_DIR)+"/"+file;SDL_Surface*source=IMG_Load(path.c_str());if(!source)return false;
     SDL_Surface*rgba=(source->format==SDL_PIXELFORMAT_RGBA32)?source:SDL_ConvertSurface(source,SDL_PIXELFORMAT_RGBA32);if(rgba!=source)SDL_DestroySurface(source);if(!rgba)return false;
@@ -286,7 +288,7 @@ struct Frontend {
     const auto column = [](int mask, int x) {
       return x < 8 ? ((mask & West) ? 0 : 1) : ((mask & East) ? 2 : 1);
     };
-    // Compose quadrants once for both GPU and software blits. A concave turn
+    // Compose quadrants once for the GPU atlas. A concave turn
     // folds the side border around a missing diagonal, not across the cell.
     for (int mask = 1; mask < 256; ++mask) {
       if (((mask & NW) && (mask & (North | West))) || ((mask & NE) && (mask & (North | East))) ||
@@ -314,82 +316,21 @@ struct Frontend {
       artImages["hill_face_" + std::to_string(ends) + "_" + std::to_string(band)] = std::move(face);
     }
   }
-  // ---------------------------------------------------------------------
-  // Sprite blitting. Every sprite is resampled once per (size, flip) into a
-  // plain RGBA buffer and cached, so the per-frame cost of a tree, a unit frame
-  // or a ground cell is a straight row copy plus an alpha composite. This is
-  // what keeps hundreds of sprites per frame cheap.
-  // ---------------------------------------------------------------------
-  struct ScaledImage{int w{},h{};bool opaque{true};std::vector<std::uint32_t> pixels;};
-  std::unordered_map<std::uint64_t,ScaledImage> scaledArt[2];  // [flip]
-  size_t scaledBytes{};
-  static std::uint64_t spriteCacheKey(const std::string&key,int w,int h){
-    const std::uint32_t hash=std::hash<std::string>{}(key)&0xffffffffu;
-    return (static_cast<std::uint64_t>(hash)<<24)|(static_cast<std::uint64_t>(w&0xfff)<<12)|static_cast<std::uint64_t>(h&0xfff);
-  }
-  const ScaledImage* scaledSprite(const std::string&key,int w,int h,bool flip){
-    auto&cache=scaledArt[flip?1:0];
-    const std::uint64_t cacheKey=spriteCacheKey(key,w,h);
-    auto found=cache.find(cacheKey);
-    if(found!=cache.end())return &found->second;
-    auto it=artImages.find(key);if(it==artImages.end())return nullptr;
-    const ArtImage&art=it->second;
-    if(scaledBytes>24u*1024u*1024u){scaledArt[0].clear();scaledArt[1].clear();scaledBytes=0;}
-    ScaledImage scaled;scaled.w=w;scaled.h=h;scaled.pixels.resize(static_cast<size_t>(w)*h);
-    const double sx=static_cast<double>(art.width)/w,sy=static_cast<double>(art.height)/h;
-    for(int y=0;y<h;++y){
-      const int srcY=std::min(art.height-1,static_cast<int>(y*sy));const std::uint32_t*srcRow=art.pixels.data()+static_cast<size_t>(srcY)*art.width;
-      std::uint32_t*dstRow=scaled.pixels.data()+static_cast<size_t>(y)*w;
-      for(int x=0;x<w;++x){
-        int srcX=static_cast<int>(x*sx);if(flip)srcX=art.width-1-srcX;srcX=std::clamp(srcX,0,art.width-1);
-        dstRow[x]=srcRow[srcX];
-      }
-    }
-    // Ground cells and most building art are fully opaque; flagging that lets the
-    // blit fall back to a plain row copy instead of per-pixel alpha maths.
-    scaled.opaque=std::all_of(scaled.pixels.begin(),scaled.pixels.end(),[](std::uint32_t pixel){return (pixel>>24)==255u;});
-    scaledBytes+=scaled.pixels.size()*sizeof(std::uint32_t);
-    return &cache.emplace(cacheKey,std::move(scaled)).first->second;
-  }
+  // Sprite geometry and sampling are handled by the SDL_GPU atlas pipeline.
   bool blitArt(const std::string&key,int dstX,int dstY,int dstW,int dstH,bool flip,double opacity){
-    if(dstW<=0||dstH<=0)return false;
+    if(dstW<=0||dstH<=0||!gpuCanvas||!gpuCanvas->ready())return false;
     const int alpha=static_cast<int>(std::clamp(opacity,0.0,1.0)*255);if(alpha<=0)return false;
-#ifdef RR_HAS_SDL
-    if(gpuCanvas&&gpuCanvas->ready()){
-      if(dstX>=canvasW||dstY>=canvasH||dstX+dstW<=0||dstY+dstH<=0)return true;
-      if(fogClipDrawing){
-        return gpuCanvas->spriteMasked(key,dstX,dstY,dstW,dstH,flip,static_cast<Uint8>(alpha),
-          fogMaskPixels.data(),canvasW,canvasH);
-      }
-      return gpuCanvas->sprite(key,dstX,dstY,dstW,dstH,flip,static_cast<Uint8>(alpha));
-    }
-#endif
-    const ScaledImage*scaled=scaledSprite(key,dstW,dstH,flip);if(!scaled)return false;
-    // Cull sprites that are fully outside the canvas before touching pixels.
     if(dstX>=canvasW||dstY>=canvasH||dstX+dstW<=0||dstY+dstH<=0)return true;
-    int x0=std::max(0,dstX),y0=std::max(0,dstY),x1=std::min(canvasW,dstX+dstW),y1=std::min(canvasH,dstY+dstH);
-    if(x0>=x1||y0>=y1)return true;
-    for(int y=y0;y<y1;++y){
-      const std::uint32_t*src=scaled->pixels.data()+static_cast<size_t>(y-dstY)*dstW+(x0-dstX);
-      std::uint32_t*dst=pixelBuffer.data()+static_cast<size_t>(y)*canvasW+x0;
-      if(scaled->opaque&&alpha>=255&&!fogClipDrawing){std::memcpy(dst,src,static_cast<size_t>(x1-x0)*sizeof(std::uint32_t));continue;}
-      for(int x=x0;x<x1;++x,++src,++dst){
-        if(fogClipDrawing&&fogged(x,y))continue;
-        const std::uint32_t s=*src;const unsigned sa=((s>>24)&255)*static_cast<unsigned>(alpha)/255;if(!sa)continue;
-        const unsigned sr=(s>>16)&255,sg=(s>>8)&255,sb=s&255;
-        if(sa>=255){*dst=0xff000000u|(sr<<16)|(sg<<8)|sb;continue;}
-        const std::uint32_t d=*dst;const unsigned dr=(d>>16)&255,dg=(d>>8)&255,db=d&255;
-        *dst=0xff000000u|((((sr*sa+dr*(255-sa))/255)&255)<<16)|((((sg*sa+dg*(255-sa))/255)&255)<<8)|(((sb*sa+db*(255-sa))/255)&255);
-      }
+    if(fogClipDrawing){
+      return gpuCanvas->spriteMasked(key,dstX,dstY,dstW,dstH,flip,static_cast<Uint8>(alpha),
+        fogMaskPixels.data(),canvasW,canvasH);
     }
-    return true;
+    return gpuCanvas->sprite(key,dstX,dstY,dstW,dstH,flip,static_cast<Uint8>(alpha));
   }
   bool drawArt(const std::string&key,int x,int y,int w,int h,bool flip=false,double opacity=1.0){return blitArt(key,x,y,w,h,flip,opacity);}
 #endif
   // ---------------------------------------------------------------------
-  // Canvas-space helpers retain the crisp pixel grid on every backend. The
-  // native path streams ordered vertices into SDL_GPU; the CPU pixel buffer
-  // remains for renderer-backed captures and fallback drivers.
+  // Canvas-space helpers retain the crisp pixel grid while queuing GPU vertices.
   // ---------------------------------------------------------------------
   double blitScale()const{return canvasW>0&&canvasH>0?std::min(static_cast<double>(ViewW)/canvasW,static_cast<double>(ViewH)/canvasH):1.0;}
   double viewportOffsetX()const{return (ViewW-canvasW*blitScale())*.5;}
@@ -400,25 +341,23 @@ struct Frontend {
     (void)viewW;(void)viewH;
     return RenderCanvasW;
   }
-  void createPixelCanvas(){
+  bool createGpuCanvas(){
 #ifdef RR_HAS_SDL
     canvasW=pickCanvasWidth(ViewW,ViewH);canvasH=RenderCanvasH;
     uToCanvas=static_cast<double>(canvasW)/DesignW;vToCanvas=static_cast<double>(canvasH)/DesignH;
     fogMaskPixels.assign(static_cast<size_t>(canvasW)*canvasH,0);
-    if(gpuCanvas&&gpuCanvas->ready()){gpuCanvas->resize(canvasW,canvasH);return;}
-    if(display->gpu){
-      std::unordered_map<std::string,GpuCanvas::ImageView> views;views.reserve(artImages.size());
-      for(const auto&entry:artImages)views.emplace(entry.first,GpuCanvas::ImageView{entry.second.pixels.data(),entry.second.width,entry.second.height});
-      gpuCanvas=std::make_unique<GpuCanvas>(display->gpu);
-      if(gpuCanvas->initialize(views,canvasW,canvasH,window,RR_GPU_SHADER_DIR))return;
+    if(!display->gpu){SDL_Log("SDL_GPU device is missing; rendering cannot continue.");return false;}
+    std::unordered_map<std::string,GpuCanvas::ImageView> views;views.reserve(artImages.size());
+    for(const auto&entry:artImages)views.emplace(entry.first,GpuCanvas::ImageView{entry.second.pixels.data(),entry.second.width,entry.second.height});
+    gpuCanvas=std::make_unique<GpuCanvas>(display->gpu);
+    if(!gpuCanvas->initialize(views,canvasW,canvasH,window,RR_GPU_SHADER_DIR)){
+      SDL_Log("Could not initialize the SDL_GPU scene pipeline: %s",SDL_GetError());
       gpuCanvas.reset();
-      SDL_Log("SDL_GPU scene pipeline unavailable; falling back to SDL_Render: %s",SDL_GetError());
-      if(!rrUseRendererFallback(display))std::cerr<<"renderer fallback: "<<SDL_GetError()<<"\n";
+      return false;
     }
-    pixelBuffer.assign(static_cast<size_t>(canvasW)*canvasH,0xff10151bu);
-    if(pixelCanvas)SDL_DestroyTexture(pixelCanvas);
-    pixelCanvas=SDL_CreateTexture(display->renderer,SDL_PIXELFORMAT_ARGB8888,SDL_TEXTUREACCESS_STREAMING,canvasW,canvasH);
-    if(pixelCanvas){SDL_SetTextureScaleMode(pixelCanvas,SDL_SCALEMODE_NEAREST);SDL_SetTextureBlendMode(pixelCanvas,SDL_BLENDMODE_NONE);}else std::cerr<<"pixel canvas: "<<SDL_GetError()<<"\n";
+    return true;
+#else
+    return false;
 #endif
   }
   static std::uint32_t argb(const char*hex){if(!hex||hex[0]!='#')return 0xff000000u;unsigned r=0,g=0,b=0;std::sscanf(hex,"#%2x%2x%2x",&r,&g,&b);return 0xff000000u|(r<<16)|(g<<8)|b;}
@@ -438,28 +377,20 @@ struct Frontend {
       }
     }
   }
-  void clearPixelCanvas(std::uint32_t colour){
+  void clearFrame(std::uint32_t colour){
 #ifdef RR_HAS_SDL
-    if(gpuCanvas&&gpuCanvas->ready()){gpuCanvas->beginFrame(colour);return;}
+    if(gpuCanvas&&gpuCanvas->ready())gpuCanvas->beginFrame(colour);
 #endif
-    std::fill(pixelBuffer.begin(),pixelBuffer.end(),colour);}
+  }
   // Opaque axis-aligned fill in canvas space.
   void cFill(int x,int y,int w,int h,std::uint32_t colour){
     int x0=std::max(0,x),y0=std::max(0,y),x1=std::min(canvasW,x+w),y1=std::min(canvasH,y+h);
     if(x0>=x1||y0>=y1)return;
 #ifdef RR_HAS_SDL
-    if(gpuCanvas&&gpuCanvas->ready()){
-      if(fogClipDrawing)forEachVisibleFogRun(x0,y0,x1,y1,[&](int runX,int row,int runW){gpuCanvas->fill(runX,row,runW,1,colour);});
-      else gpuCanvas->fill(x0,y0,x1-x0,y1-y0,colour);
-      return;
-    }
+    if(!gpuCanvas||!gpuCanvas->ready())return;
+    if(fogClipDrawing)forEachVisibleFogRun(x0,y0,x1,y1,[&](int runX,int row,int runW){gpuCanvas->fill(runX,row,runW,1,colour);});
+    else gpuCanvas->fill(x0,y0,x1-x0,y1-y0,colour);
 #endif
-    if(fogClipDrawing){
-      forEachVisibleFogRun(x0,y0,x1,y1,[&](int runX,int row,int runW){
-        std::uint32_t*target=pixelBuffer.data()+static_cast<size_t>(row)*canvasW;
-        std::fill(target+runX,target+runX+runW,colour);
-      });
-    }else for(int row=y0;row<y1;++row){std::uint32_t*target=pixelBuffer.data()+static_cast<size_t>(row)*canvasW;std::fill(target+x0,target+x1,colour);}
   }
   // Alpha-blended fill; alpha 0-255 scaled by pct/100.
   void cBlend(int x,int y,int w,int h,std::uint32_t colour,int alpha){
@@ -468,27 +399,17 @@ struct Frontend {
     if(x0>=x1||y0>=y1)return;
     if(alpha>=255){cFill(x0,y0,x1-x0,y1-y0,colour);return;}
 #ifdef RR_HAS_SDL
-    if(gpuCanvas&&gpuCanvas->ready()){
-      if(fogClipDrawing)forEachVisibleFogRun(x0,y0,x1,y1,[&](int runX,int row,int runW){gpuCanvas->fill(runX,row,runW,1,colour,static_cast<Uint8>(std::min(255,alpha)));});
-      else gpuCanvas->fill(x0,y0,x1-x0,y1-y0,colour,static_cast<Uint8>(std::min(255,alpha)));
-      return;
-    }
+    if(!gpuCanvas||!gpuCanvas->ready())return;
+    if(fogClipDrawing)forEachVisibleFogRun(x0,y0,x1,y1,[&](int runX,int row,int runW){gpuCanvas->fill(runX,row,runW,1,colour,static_cast<Uint8>(std::min(255,alpha)));});
+    else gpuCanvas->fill(x0,y0,x1-x0,y1-y0,colour,static_cast<Uint8>(std::min(255,alpha)));
 #endif
-    const unsigned sr=(colour>>16)&255,sg=(colour>>8)&255,sb=colour&255,sa=static_cast<unsigned>(std::min(255,alpha));
-    const auto blendRun=[&](int runX,int row,int runW){
-      std::uint32_t*target=pixelBuffer.data()+static_cast<size_t>(row)*canvasW+runX;
-      for(int col=0;col<runW;++col,++target){const std::uint32_t dst=*target;const unsigned dr=(dst>>16)&255,dg=(dst>>8)&255,db=dst&255;
-        *target=0xff000000u|((((sr*sa+dr*(255-sa))/255)&255)<<16)|((((sg*sa+dg*(255-sa))/255)&255)<<8)|(((sb*sa+db*(255-sa))/255)&255);}
-    };
-    if(fogClipDrawing)forEachVisibleFogRun(x0,y0,x1,y1,blendRun);
-    else for(int row=y0;row<y1;++row)blendRun(x0,row,x1-x0);
   }
   void cSet(int x,int y,std::uint32_t colour){if(x<0||y<0||x>=canvasW||y>=canvasH)return;
     if(fogClipDrawing&&fogged(x,y))return;
 #ifdef RR_HAS_SDL
-    if(gpuCanvas&&gpuCanvas->ready()){gpuCanvas->fill(x,y,1,1,colour);return;}
+    if(gpuCanvas&&gpuCanvas->ready())gpuCanvas->fill(x,y,1,1,colour);
 #endif
-    pixelBuffer[static_cast<size_t>(y)*canvasW+x]=colour;}
+  }
   // One ring of an ellipse outline / fill. The radius is squeezed vertically to
   // fake the ground plane of the top-down camera and to keep 32px tiles square
   // on screen (orthographic, 45 degree vertical angle from the camera).
@@ -525,32 +446,10 @@ struct Frontend {
         for(int col=0;col<5;++col)if(bits&(1u<<(4-col))){if(scale==1)cSet(x+col,y-7+row,colour);else cFill(x+col*scale,y-7*scale+row*scale,scale,scale,colour);}}
       x+=6*scale;}
   }
-  void presentPixelCanvas(){
+  void presentFrame(){
 #ifdef RR_HAS_SDL
-    if(gpuCanvas&&gpuCanvas->ready()){
-      if(!gpuCanvas->present(window))SDL_Log("SDL_GPU frame submission failed: %s",SDL_GetError());
-      return;
-    }
-    if(!pixelCanvas)return;
-    void* texturePixels=nullptr;int texturePitch=0;
-    if(SDL_LockTexture(pixelCanvas,nullptr,&texturePixels,&texturePitch)){
-      const auto* source=reinterpret_cast<const std::uint8_t*>(pixelBuffer.data());
-      auto* target=static_cast<std::uint8_t*>(texturePixels);
-      const size_t rowBytes=static_cast<size_t>(canvasW)*sizeof(std::uint32_t);
-      for(int row=0;row<canvasH;++row)
-        std::memcpy(target+static_cast<size_t>(row)*texturePitch,
-                    source+static_cast<size_t>(row)*rowBytes,rowBytes);
-      SDL_UnlockTexture(pixelCanvas);
-    }else if(!SDL_UpdateTexture(pixelCanvas,nullptr,pixelBuffer.data(),canvasW*static_cast<int>(sizeof(std::uint32_t)))){
-      SDL_Log("Could not upload the pixel canvas: %s",SDL_GetError());
-      return;
-    }
-    const double scale=blitScale();
-    const SDL_FRect dst{static_cast<float>(viewportOffsetX()),static_cast<float>(viewportOffsetY()),static_cast<float>(canvasW*scale),static_cast<float>(canvasH*scale)};
-    SDL_SetRenderDrawColor(display->renderer,8,10,16,255);
-    SDL_RenderClear(display->renderer);
-    SDL_RenderTexture(display->renderer,pixelCanvas,nullptr,&dst);
-    SDL_RenderPresent(display->renderer);
+    if(gpuCanvas&&gpuCanvas->ready()&&!gpuCanvas->present(window))
+      SDL_Log("SDL_GPU frame submission failed: %s",SDL_GetError());
 #endif
   }
 
@@ -656,7 +555,6 @@ struct Frontend {
 
   void resizeView(int width,int height){
     ViewW=std::max(320,width);ViewH=std::max(180,height);
-    createPixelCanvas();
     clampCamera();
   }
   void centerOnKeep(){for(const auto&b:game.buildings())if(b.id==game.keepId()){const double z=viewZoom();camX=b.x-canvasW*.5/z;camY=hills::surfaceY(game,b.x,b.y)-canvasH*.52/z;clampCamera();return;}}
@@ -902,7 +800,7 @@ struct Frontend {
     }
   }
   void drawWorld(){
-    const double z=viewZoom();clearPixelCanvas(argb(game.authored() ? "#080a10" : "#10151b"));
+    const double z=viewZoom();clearFrame(argb(game.authored() ? "#080a10" : "#10151b"));
     // Cache the scrolling view once per frame: every world-space draw call
     // multiplies by it, so the per-call cost stays one multiply.
     viewZ=z;viewOX=-std::lround(camX*z);viewOY=-std::lround(camY*z);
@@ -1094,12 +992,10 @@ struct Frontend {
       circle(x+2*s,y-10*s,2*s,"#bc635c","#533947");
     }
     if(game.selectedNode()==&n){
-      rrSetLineStyle(display,gc,std::max(1u,static_cast<unsigned>(std::round(3*z))),LineSolid,CapButt,JoinMiter);
       cEllipse(x-static_cast<int>(22*z)+int(static_cast<unsigned>(44*z))/2,
                y-static_cast<int>(13*z)+int(static_cast<unsigned>(26*z))/2,
                int(static_cast<unsigned>(44*z))/2,int(static_cast<unsigned>(26*z))/2,
                argb("#f5da78"),false,std::max(1,int(3*z)));
-      rrSetLineStyle(display,gc,1,LineSolid,CapButt,JoinMiter);
     }
   }
   static const char* decorationKey(DecorationKind kind) {
@@ -2111,7 +2007,7 @@ struct Frontend {
   }
 
   void drawWorldMap() {
-    clearPixelCanvas(0xff2d416e);
+    clearFrame(0xff2d416e);
     drawArt("world_map", 0, 0, canvasW, canvasH);
     drawArt("map_title", 316, 6, 328, 68);
     const auto& map = menu.map;
@@ -2152,11 +2048,11 @@ struct Frontend {
         }
       }
     }
-    presentPixelCanvas();
+    presentFrame();
   }
 
   void drawMainMenu() {
-    clearPixelCanvas(0xff0c1429);
+    clearFrame(0xff0c1429);
     drawArt("menu_valley", 0, 0, canvasW, canvasH);
 
     // Sunlit pollen drifts through the foreground, clear of the title and buttons.
@@ -2187,7 +2083,7 @@ struct Frontend {
       cFill(editor.x, editor.y - liftEditor, editor.w, editor.h, 0xff34405c);
       cText(editor.x + 74, editor.y + 34 - liftEditor, "Level Editor", 0xffffda85, false, 2);
     }
-    presentPixelCanvas();
+    presentFrame();
   }
 
   // Per-stage render timing, reported by RR_BENCH when a capture run exits.
@@ -2202,7 +2098,7 @@ struct Frontend {
       if (editor) editorButton({EditorUI::Back, EditorAction::Menu, "Back to editor [Esc]"});
     }
     const auto presentStart=std::chrono::steady_clock::now();
-    presentPixelCanvas();
+    presentFrame();
     const auto end=std::chrono::steady_clock::now();
     stageNs[0]+=std::chrono::duration_cast<std::chrono::nanoseconds>(hudStart-worldStart).count();
     stageNs[1]+=std::chrono::duration_cast<std::chrono::nanoseconds>(presentStart-hudStart).count();
@@ -2261,13 +2157,18 @@ int runFrontend() {
   if(!display){std::cerr<<"Could not initialize the game display.\n";return 1;}
   const int screen=rrDefaultScreen(display);
   RRWindow window=rrCreateWindow(display,rrRootWindow(display,screen),40,40,ViewW,ViewH,1,rrBlack(display,screen),rrBlack(display,screen));
-  if(!window){std::cerr<<"Could not create the game window.\n";rrCloseDisplay(display);return 1;}
+  if(!window){std::cerr<<"Could not create the SDL_GPU game window: "<<SDL_GetError()<<"\n";rrCloseDisplay(display);return 1;}
   rrSetWindowTitle(display,window,"Radiant Realms - Arc Lands");
   rrSelectInput(display,window,ExposureMask|KeyPressMask|KeyReleaseMask|ButtonPressMask|ButtonReleaseMask|PointerMotionMask|StructureNotifyMask);
   RRAtom wmDelete=rrQuitToken(display,"WM_DELETE_WINDOW",False);rrRegisterQuit(display,window,&wmDelete,1);
   RRSizeHints hints{};hints.flags=PMinSize;hints.min_width=DesignW;hints.min_height=DesignH;rrSetMinimumSize(display,window,&hints);
-  RRGC gc=rrCreateGC(display,window,0,nullptr);rrShowWindow(display,window);
-  Frontend ui(display,screen,window,gc);gameAudio.open();bool running=true;
+  rrShowWindow(display,window);
+  Frontend ui(display,screen,window);
+  if(!ui.graphicsReady){
+    std::cerr<<"Could not initialize the required SDL_GPU scene renderer.\n";
+    ui.shutdownGraphics();rrDestroyWindow(display,window);rrCloseDisplay(display);return 1;
+  }
+  gameAudio.open();bool running=true;
   auto previous=std::chrono::steady_clock::now(),lastSave=previous;
   while(running && !ui.exitRequested){
     const auto frameStart=std::chrono::steady_clock::now();
@@ -2388,19 +2289,18 @@ int runFrontend() {
       }
     }
     if(std::getenv("RR_SCREENSHOT")){static const char*shotEnv=std::getenv("RR_SCREENSHOT_FRAMES");const int frames=shotEnv?std::max(1,std::atoi(shotEnv)):1;
-      if(++ui.shotFrames>=frames){saveScreenshot(display);running=false;
+      if(++ui.shotFrames>=frames){saveScreenshot(ui.gpuCanvas.get(),ui.canvasW,ui.canvasH);running=false;
         if(ui.benchFrames&&std::getenv("RR_BENCH"))std::cout<<"world "<<(ui.stageNs[0]/1000/ui.benchFrames)<<" hud "<<(ui.stageNs[1]/1000/ui.benchFrames)<<" present "<<(ui.stageNs[2]/1000/ui.benchFrames)<<" us/frame over "<<ui.benchFrames<<" frames\n";}}
 #endif
-    // VSync already paces accelerated rendering; sleeping again here caps high
-    // refresh displays to roughly 60 Hz and adds input latency. Keep a precise
-    // 60 Hz limit only for fallback renderers without presentation sync.
+    // VSync paces accelerated rendering; only cap frames when SDL_GPU cannot
+    // enable swapchain synchronization.
     if(!display->vsync){const auto elapsed=std::chrono::steady_clock::now()-frameStart;const auto target=std::chrono::duration<double>(1.0/60.0);if(elapsed<target)SDL_DelayPrecise(static_cast<Uint64>((target-elapsed).count()*1'000'000'000.0));}
   }
   // Preserve first-run save creation, but never rewrite a campaign from the menu.
   std::error_code error;
   if (!ui.game.authored() && (!ui.menu.active() || (!std::getenv("RR_SCREENSHOT") && !std::filesystem::exists(ui.savePath, error) && !error)))
     ui.game.save(ui.savePath);
-  gameAudio.close();ui.shutdownGraphics();rrFreeGC(display,gc);rrDestroyWindow(display,window);rrCloseDisplay(display);return 0;
+  gameAudio.close();ui.shutdownGraphics();rrDestroyWindow(display,window);rrCloseDisplay(display);return 0;
 }
 
 } // namespace radiant

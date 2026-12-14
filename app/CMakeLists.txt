@@ -6,9 +6,10 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 
 include(FetchContent)
 set(SKIP_INSTALL_ALL ON CACHE BOOL "" FORCE)
-# SDL3 is pinned to the current GPU API used by the direct scene renderer. The
-# game batches atlas sprites and UI primitives into SDL_GPU swapchain passes,
-# with SDL_Render kept as a compatibility fallback.
+# SDL3 is pinned to the GPU API used by the scene renderer. All game frames are
+# batched from the atlas directly into SDL_GPU render passes.
+set(SDL_GPU ON CACHE BOOL "" FORCE)
+set(SDL_RENDER OFF CACHE BOOL "" FORCE)
 set(SDL_SHARED OFF CACHE BOOL "" FORCE)
 set(SDL_STATIC ON CACHE BOOL "" FORCE)
 set(SDL_TEST OFF CACHE BOOL "" FORCE)
@@ -119,4 +120,4 @@ else()
   target_compile_options(frontend-tests PRIVATE -UNDEBUG)
 endif()
 add_test(NAME frontend-tests COMMAND frontend-tests)
-set_tests_properties(frontend-tests PROPERTIES ENVIRONMENT "SDL_VIDEODRIVER=dummy;RR_FORCE_RENDERER=1")
+set_tests_properties(frontend-tests PROPERTIES ENVIRONMENT "SDL_VIDEODRIVER=dummy")
