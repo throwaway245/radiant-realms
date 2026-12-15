@@ -111,6 +111,9 @@ class Engine {
   void restart();
   void startLevel(const Level& level, LevelMode mode);
   bool authored() const { return authored_; }
+  // The redesigned test level's horde is entrenched and never sends raid
+  // waves; authored and fixture maps keep the periodic raids.
+  bool wavesEnabled() const { return !defaultWorld_; }
   bool save(const std::string& path) const;
   bool load(const std::string& path);
 
