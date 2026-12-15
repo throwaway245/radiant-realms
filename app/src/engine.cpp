@@ -110,7 +110,7 @@ Engine::Engine(int width,int height,std::uint32_t seed)
 void Engine::resetState(){
   weatherSeed_=seed_^0xa53c9e17u;if(weatherSeed_==0)weatherSeed_=1;
   resources_={240,150,220,110};nextId_=1;keepId_=-1;selectedBuildingId_=-1;selectedNodeIndex_=-1;keepTier_=1;
-  elapsed_=0;seasonTimer_=180;weatherTimer_=55;raidTimer_=105;fogTimer_=0;passiveTimer_=0;wave_=0;kills_=0;
+  elapsed_=0;seasonTimer_=180;weatherTimer_=55;raidTimer_=defaultWorld_?0:105;fogTimer_=0;passiveTimer_=0;wave_=0;kills_=0;
   campsRazed_=0;trainedSoldiers_=0;builtLumberCamp_=false;heroReviveTimer_=0;stance_=ArmyStance::Defend;
   weather_=Weather::Clear;speed_=1;winter_=paused_=defeated_=won_=false;techs_.clear();relics_.clear();
   relicChoices_.clear();relicChoicePending_=false;workerRoles_.fill(0);banner_.clear();bannerTimer_=0;
@@ -170,77 +170,40 @@ void Engine::restart(){
   authored_ = false;
   resetState();
   generateWorld();
-  const double cx=homeX_,cy=homeY_,t=TileSize;
+  const double mapCx=width_*TileSize/2.0,mapCy=height_*TileSize/2.0,t=TileSize;
+  if(defaultWorld_){
+    homeX_=mapCx+frontier::VillageDx*t;
+    homeY_=mapCy+frontier::VillageDy*t;
+  }
+  const double cx=homeX_,cy=homeY_;
   addBuilding(BuildingKind::Keep,Faction::Player,cx,cy);keepId_=buildings_.back().id;selectedBuildingId_=keepId_;
   if(defaultWorld_){
-    // Sunhaven: a fortified Arc Lands market town organized into four distinct
-    // quarters with open cardinal avenues, corner bastions, and outer watchtowers.
-    const std::pair<BuildingKind,std::pair<double,double>> town[]={
-      // Northwest Quarter — Garrison & Forge
-      {BuildingKind::Barracks,{-10.5,-5.0}},
-      {BuildingKind::Blacksmith,{-5.5,-13.0}},
-      {BuildingKind::Cottage,{-6.0,-9.5}},
-      {BuildingKind::Cottage,{-12.5,-10.5}},
-      // Northeast Quarter — Residences, Mill & Quarry Yard
-      {BuildingKind::Cottage,{6.5,-6.0}},
-      {BuildingKind::Cottage,{11.5,-6.5}},
-      {BuildingKind::Cottage,{6.5,-12.0}},
-      {BuildingKind::Windmill,{15.5,-5.5}},
-      {BuildingKind::Quarry,{15.5,-12.0}},
-      // Southwest Quarter — Archery Grounds & Timber Yard
-      {BuildingKind::ArcheryRange,{-10.5,5.5}},
-      {BuildingKind::Cottage,{-6.0,10.0}},
-      {BuildingKind::Cottage,{-12.0,11.5}},
-      {BuildingKind::LumberCamp,{-16.5,10.5}},
-      // Southeast Quarter — Sanctuary Promenade & Granary
-      {BuildingKind::SunSanctum,{7.5,6.0}},
-      {BuildingKind::Windmill,{15.0,6.0}},
-      {BuildingKind::Cottage,{6.5,12.0}},
-      {BuildingKind::Cottage,{12.5,12.0}},
-      // Corner Bastion Watchtowers & Forward Road Outposts
-      {BuildingKind::Watchtower,{-21.0,-17.0}},
-      {BuildingKind::Watchtower,{21.0,-17.0}},
-      {BuildingKind::Watchtower,{-21.0,17.0}},
-      {BuildingKind::Watchtower,{21.0,17.0}},
-      {BuildingKind::Watchtower,{-5.0,23.0}},
-      {BuildingKind::Watchtower,{25.0,-21.0}},
+    // Oakhaven Hamlet: a small, unwalled rural village tucked into a sunlit
+    // clearing in the southeast corner of the expanded frontier valley.
+    const std::pair<BuildingKind,std::pair<double,double>> village[]={
+      {BuildingKind::Cottage,{-6.0,-4.0}},
+      {BuildingKind::Cottage,{7.0,-2.0}},
+      {BuildingKind::Cottage,{-6.5,5.0}},
+      {BuildingKind::Windmill,{4.0,7.5}},
     };
-    for(const auto&entry:town){
+    for(const auto&entry:village){
       addBuilding(entry.first,Faction::Player,cx+entry.second.first*t,cy+entry.second.second*t);
-      if(entry.first==BuildingKind::Barracks){buildings_.back().rallyX=cx-7.5*t;buildings_.back().rallyY=cy-1.0*t;}
-      else if(entry.first==BuildingKind::ArcheryRange){buildings_.back().rallyX=cx-7.5*t;buildings_.back().rallyY=cy+2.5*t;}
-    }
-    // Contiguous fortified curtain wall flush with the 4 corner Watchtowers,
-    // leaving wide 6-tile-clear gateways on all four cardinal roads.
-    for(int step=3;step<=19;++step){
-      const double d=step+0.5;
-      addBuilding(BuildingKind::StoneWall,Faction::Player,cx-d*t,cy-17.0*t);
-      addBuilding(BuildingKind::StoneWall,Faction::Player,cx+d*t,cy-17.0*t);
-      addBuilding(BuildingKind::StoneWall,Faction::Player,cx-d*t,cy+17.0*t);
-      addBuilding(BuildingKind::StoneWall,Faction::Player,cx+d*t,cy+17.0*t);
-    }
-    for(int step=3;step<=15;++step){
-      const double d=step+0.5;
-      addBuilding(BuildingKind::StoneWall,Faction::Player,cx-21.0*t,cy-d*t);
-      addBuilding(BuildingKind::StoneWall,Faction::Player,cx-21.0*t,cy+d*t);
-      addBuilding(BuildingKind::StoneWall,Faction::Player,cx+21.0*t,cy-d*t);
-      addBuilding(BuildingKind::StoneWall,Faction::Player,cx+21.0*t,cy+d*t);
     }
     // Four distinct Enemy Camps across the frontier (10 enemy structures total):
-    // 1. Dreadspire Acropolis (NE): Stronghold on the L2 summit, 2 Huts + 2 Towers on L1.
-    addBuilding(BuildingKind::Stronghold,Faction::Enemy,cx+64.0*t,cy-55.0*t);
-    addBuilding(BuildingKind::EnemyHut,Faction::Enemy,cx+51.0*t,cy-59.0*t);
-    addBuilding(BuildingKind::EnemyHut,Faction::Enemy,cx+73.0*t,cy-45.0*t);
-    addBuilding(BuildingKind::EnemyTower,Faction::Enemy,cx+49.0*t,cy-46.0*t);
-    addBuilding(BuildingKind::EnemyTower,Faction::Enemy,cx+63.0*t,cy-40.0*t);
-    // 2. Blightwood Outpost (SW)
-    addBuilding(BuildingKind::EnemyHut,Faction::Enemy,cx-66.0*t,cy+47.0*t);
-    addBuilding(BuildingKind::EnemyTower,Faction::Enemy,cx-59.0*t,cy+43.0*t);
-    // 3. Ironcrag Raider Camp (NW)
-    addBuilding(BuildingKind::EnemyHut,Faction::Enemy,cx-74.0*t,cy-26.0*t);
-    // 4. Ashridge Watch (SE)
-    addBuilding(BuildingKind::EnemyHut,Faction::Enemy,cx+70.0*t,cy+46.0*t);
-    addBuilding(BuildingKind::EnemyTower,Faction::Enemy,cx+63.0*t,cy+42.0*t);
+    // 1. Blackmire Citadel (NW, far across the valley from Oakhaven): Stronghold on L2, 2 Huts + 2 Towers on L1.
+    addBuilding(BuildingKind::Stronghold,Faction::Enemy,mapCx-73.0*t,mapCy-57.0*t);
+    addBuilding(BuildingKind::EnemyHut,Faction::Enemy,mapCx-86.0*t,mapCy-42.0*t);
+    addBuilding(BuildingKind::EnemyHut,Faction::Enemy,mapCx-62.0*t,mapCy-62.0*t);
+    addBuilding(BuildingKind::EnemyTower,Faction::Enemy,mapCx-65.0*t,mapCy-43.0*t);
+    addBuilding(BuildingKind::EnemyTower,Faction::Enemy,mapCx-80.0*t,mapCy-40.0*t);
+    // 2. Ashen Watch (NE)
+    addBuilding(BuildingKind::EnemyHut,Faction::Enemy,mapCx+58.0*t,mapCy-56.0*t);
+    addBuilding(BuildingKind::EnemyTower,Faction::Enemy,mapCx+50.0*t,mapCy-51.0*t);
+    // 3. Mirefang Camp (SW)
+    addBuilding(BuildingKind::EnemyHut,Faction::Enemy,mapCx-72.0*t,mapCy+42.0*t);
+    addBuilding(BuildingKind::EnemyTower,Faction::Enemy,mapCx-64.0*t,mapCy+39.0*t);
+    // 4. Blightcairn Outpost (W-Central)
+    addBuilding(BuildingKind::EnemyHut,Faction::Enemy,mapCx-78.0*t,mapCy-6.0*t);
   }else{
     addBuilding(BuildingKind::Cottage,Faction::Player,cx-4.25*t,cy-.85*t);
     addBuilding(BuildingKind::Cottage,Faction::Player,cx-4.85*t,cy+2.13*t);
@@ -252,25 +215,19 @@ void Engine::restart(){
   }
   if(defaultWorld_){
     const WorkerRole roles[]={
-      WorkerRole::Wood,WorkerRole::Wood,WorkerRole::Wood,
-      WorkerRole::Food,WorkerRole::Food,WorkerRole::Food,
-      WorkerRole::Stone,WorkerRole::Stone,WorkerRole::Gold,WorkerRole::Build};
+      WorkerRole::Wood,WorkerRole::Wood,WorkerRole::Food,WorkerRole::Stone};
     const double posts[][2]={
-      {-14.5,11.0},{-18.5,7.5},{-18.0,-8.0},
-      {13.0,-3.5},{13.0,7.5},{4.0,-14.0},
-      {18.0,-11.5},{17.5,-9.0},{-16.5,2.5},{-3.5,-11.0}};
+      {10.0,3.0},{6.0,11.0},{-8.0,7.0},{-9.0,-2.5}};
     for(size_t i=0;i<std::size(roles);++i){
       addUnit(UnitKind::Villager,Faction::Player,cx+posts[i][0]*t,cy+posts[i][1]*t);
       units_.back().role=roles[i];
       workerRoles_[index(roles[i])]++;
     }
-    addUnit(UnitKind::Warden,Faction::Player,cx+0.5*t,cy+3.4*t);
-    const std::pair<UnitKind,std::pair<double,double>> garrison[]={
-      {UnitKind::Spearman,{-1.6,15.0}},{UnitKind::Spearman,{1.6,15.0}},
-      {UnitKind::Spearman,{18.5,-1.4}},{UnitKind::Spearman,{-18.5,1.4}},
-      {UnitKind::Archer,{-1.6,-15.0}},{UnitKind::Archer,{18.5,1.6}},
+    addUnit(UnitKind::Warden,Faction::Player,cx+0.5*t,cy+3.2*t);
+    const std::pair<UnitKind,std::pair<double,double>> watch[]={
+      {UnitKind::Spearman,{-7.5,0.8}},{UnitKind::Spearman,{-1.5,-5.8}},
     };
-    for(const auto&g:garrison)addUnit(g.first,Faction::Player,cx+g.second.first*t,cy+g.second.second*t);
+    for(const auto&g:watch)addUnit(g.first,Faction::Player,cx+g.second.first*t,cy+g.second.second*t);
   }else{
     const WorkerRole roles[]={WorkerRole::Wood,WorkerRole::Wood,WorkerRole::Food,WorkerRole::Stone};
     const double posts[][2]={{-6.18,-.40},{-7.30,1.30},{6.52,.56},{-1.52,-3.13}};
@@ -315,12 +272,14 @@ void Engine::generateWorld(){
 
   if(defaultWorld_){
     // -------------------------------------------------------------------
-    // Redesigned Arc Lands Test Level (224 x 192):
-    // Mountain-ringed valley with organic meadows, Silvermere Lake & islet,
-    // the winding Azure River crossed by three cobbled bridges, winding
-    // dirt roads, 8 multi-level terraced hills (elevations 1-3), corrupted
-    // Dreadlands, multi-biome forests, orchards, quarries, gold veins, and
-    // world-wide handcrafted props.
+    // Redesigned Arc Lands Test Level (256 x 224):
+    // Expanded mountain-ringed valley with Oakhaven Hamlet tucked in the
+    // southeast clearing, Moonwater River + Whispering Brook + Westfen
+    // Stream, 6 lakes/tarns with a central sanctuary islet, 5 cobbled
+    // bridges, winding dirt roads, 7 multi-level terraced hills (up to L3
+    // at Crownpeak Mesa), corrupted Dreadlands leading to Blackmire Citadel
+    // in the northwest, multi-biome forests, orchards, quarries, gold veins,
+    // and handcrafted set dressing.
     // -------------------------------------------------------------------
     for(int y=0;y<height_;++y)for(int x=0;x<width_;++x){
       auto&cell=tiles_[static_cast<size_t>(y*width_+x)];
@@ -346,7 +305,7 @@ void Engine::generateWorld(){
       }
     }
 
-    // Apply all 8 multi-level terraced hills (levels 1, 2, 3 and ramps a, b, c).
+    // Apply all 7 multi-level terraced hills (levels 1, 2, 3 and ramps a, b, c).
     for(const auto&hill:frontier::hillTemplates()){
       int y=cy+hill.dy;
       for(const auto row:hill.rows){
@@ -365,7 +324,7 @@ void Engine::generateWorld(){
       }
     }
 
-    // Ensure any corrupted hill approach keeps its dread soil and roads climb ramps cleanly.
+    // Keep unpaved grass ramps styled as worn dirt trails.
     for(int y=3;y<height_-3;++y)for(int x=3;x<width_-3;++x){
       auto&cell=tiles_[static_cast<size_t>(y*width_+x)];
       if(cell.slope()&&cell.terrain==Terrain::Grass)cell.terrain=Terrain::Dirt;
@@ -387,12 +346,13 @@ void Engine::generateWorld(){
       if(!c.dry()||c.slope()||c.terrain==Terrain::Dirt||c.terrain==Terrain::Cobble||c.terrain==Terrain::Sand)return false;
       if(allowMeadowOnly&&c.terrain!=Terrain::Meadow)return false;
       const int dx=x-cx,dy=y-cy;
-      if(std::abs(dx)<=24&&std::abs(dy)<=20)return false; // keep Sunhaven & ring road open
-      // Keep town farmsteads and enemy camp hearts clear of forest trees.
-      if(std::hypot(dx-64,dy+55)<7||std::hypot(dx-51,dy+59)<5||std::hypot(dx-73,dy+45)<5)return false;
-      if(std::hypot(dx-49,dy+46)<5||std::hypot(dx-63,dy+40)<5)return false;
-      if(std::hypot(dx+66,dy-47)<6||std::hypot(dx+59,dy-43)<5)return false;
-      if(std::hypot(dx+74,dy+26)<6||std::hypot(dx-70,dy-46)<6||std::hypot(dx-63,dy-42)<5)return false;
+      // Keep Oakhaven village clearing & building expansion meadow open.
+      if(std::hypot(dx-frontier::VillageDx,dy-frontier::VillageDy)<12.5)return false;
+      // Keep enemy camp hearts clear of forest trees.
+      if(std::hypot(dx+73,dy+57)<7||std::hypot(dx+86,dy+42)<5||std::hypot(dx+62,dy+62)<5)return false;
+      if(std::hypot(dx+65,dy+43)<5||std::hypot(dx+80,dy+40)<5)return false;
+      if(std::hypot(dx-58,dy+56)<6||std::hypot(dx-50,dy+51)<5)return false;
+      if(std::hypot(dx+72,dy-42)<6||std::hypot(dx+64,dy-39)<5||std::hypot(dx+78,dy+6)<6)return false;
       // Avoid cramming trees right onto sheer cliff edges.
       if(c.elevated()){
         if(c.cliffTo(tile(x-1,y))||c.cliffTo(tile(x+1,y))||c.cliffTo(tile(x,y-1))||c.cliffTo(tile(x,y+1)))return false;
@@ -400,41 +360,47 @@ void Engine::generateWorld(){
       return true;
     };
 
-    // 1. Multi-biome organic woodland belts (Pinewoods in N/NW, Oaklands in W/S/SE,
-    //    border deepwoods hugging the cliff rim, and sparse ashen woods near Dreadspire).
+    // 1. Multi-biome organic woodland belts (Pinewoods in N/NW & rim, Oaklands across S/SE).
     for(int y=5;y<height_-5;y+=2)for(int x=5;x<width_-5;x+=2){
-      const std::uint32_t h=frontier::coordHash(x,y,101u);
+      const std::uint32_t h=frontier::coordHash(x,y,103u);
       const int tx=x+static_cast<int>(h&1u);
       const int ty=y+static_cast<int>((h>>1)&1u);
       if(!cellClearForNode(tx,ty))continue;
       const double dx=tx-cx+0.5,dy=ty-cy+0.5;
-      // Keep wheat farm fields outside Sunhaven clear of trees.
-      if((dx>24&&dx<32&&dy>3&&dy<15)||(dy<-23&&dy>-31&&std::abs(dx)<15)||(dy>22&&dy<28&&std::abs(dx)<15))continue;
-      if(dx<-26&&dx>-33&&dy>4&&dy<11)continue;
+      // Keep village wheat fields & Southmeadow homestead plots clear of trees.
+      if(dx>61&&dx<70&&dy>50&&dy<59)continue;
+      if(dx>23&&dx<30&&dy>46&&dy<53)continue;
       if(frontier::roadDistance(dx,dy)<1.8)continue;
-      const double rimDist=std::hypot(dx/104.5,dy/88.5);
-      const double forestNoise=frontier::smoothValueNoise(dx*0.095,dy*0.095,211u)*0.65+
-                               frontier::smoothValueNoise(dx*0.21,dy*0.21,307u)*0.35;
+      const double rimDist=std::hypot(dx/119.5,dy/103.5);
+      const double forestNoise=frontier::smoothValueNoise(dx*0.09,dy*0.09,223u)*0.65+
+                               frontier::smoothValueNoise(dx*0.20,dy*0.20,313u)*0.35;
       const bool borderWood=rimDist>0.82;
       const bool corrupted=tile(tx,ty).terrain==Terrain::Corrupted;
       const bool meadow=tile(tx,ty).terrain==Terrain::Meadow;
-      const double threshold=borderWood?0.42:corrupted?0.78:meadow?0.78:0.53;
+      const double threshold=borderWood?0.43:corrupted?0.78:meadow?0.78:0.54;
       if(forestNoise<threshold)continue;
-      // Regional species mix: fir-dominant in northern/mountain pines, oak-dominant in sunlit southern glades.
-      const bool northern=dy<-10||rimDist>0.85;
+      const bool northern=dy<-14||rimDist>0.85;
       const bool oak=northern?((h>>4)%4u==0u):((h>>4)%3u!=0u);
       nodes_.push_back({nextId_++,NodeKind::Tree,(tx+.5)*TileSize,(ty+.5)*TileSize,180,oak});
     }
-    // Scenic lone oak on Silvermere's central islet!
-    nodes_.push_back({nextId_++,NodeKind::Tree,(cx-56.5)*TileSize,(cy-41.5)*TileSize,180,true});
+    // Starter oak edge comfortably east & south of Oakhaven so villagers can chop immediately.
+    for(auto [dx,dy]:std::initializer_list<std::pair<int,int>>{
+          {72,49},{74,51},{73,53},{75,54},{66,61},{68,62},{63,62},{65,64},{71,61},{73,63}}){
+      const int tx=cx+dx,ty=cy+dy;
+      if(cellClearForNode(tx,ty))
+        nodes_.push_back({nextId_++,NodeKind::Tree,(tx+.5)*TileSize,(ty+.5)*TileSize,180,true});
+    }
+    // Scenic lone oak on Heartland Lake's sanctuary islet.
+    nodes_.push_back({nextId_++,NodeKind::Tree,(cx-4.5)*TileSize,(cy-2.5)*TileSize,180,true});
 
-    // 2. Manicured berry orchards near Sunhaven + wild highland berry glades.
+    // 2. Village berry orchards and wild meadow berry glades.
     const int berryGroves[][2]={
-      {-28,-16},{28,-16},{-28,16},{28,16},   // accessible starter orchards outside the walls
-      {-17,-25},{17,-25},{-17,24},{17,24},   // suburban outer farm orchards
-      {-10,-39},{10,-38},{-20,42},{19,46},   // mid-valley meadow orchards
-      {-42,42},{-12,62},{-32,-38},{41,44},   // scenic upland & lakeside glades
-      {-42,6},{31,12},{-6,-59},{-76,0},      // pasture & highland wild berries
+      {50,58},{70,56},               // accessible starter orchards right beside Oakhaven
+      {42,60},{42,36},               // close expansion groves
+      {20,44},{34,28},{6,69},        // Southmeadow, Meadowbrook & Southhaven Bluff
+      {64,-12},{30,-30},{72,3},      // Ironridge, Dawnspire & Amberpool glades
+      {-30,6},{-42,20},{-48,50},     // Westvale, Mosswood & Reedmere glades
+      {-24,-52},{-4,-66},            // Northspring & Crownpeak alpine glades
     };
     const int berryOffsets[][2]={{-2,-1},{0,-2},{2,-1},{-2,1},{0,1},{2,1},{-1,3},{1,3}};
     for(size_t g=0;g<std::size(berryGroves);++g)for(size_t i=0;i<std::size(berryOffsets);++i){
@@ -442,13 +408,12 @@ void Engine::generateWorld(){
       const int by=cy+berryGroves[g][1]+berryOffsets[i][1];
       if(!cellClearForNode(bx,by))continue;
       const double wx=(bx+.5)*TileSize,wy=(by+.5)*TileSize;
-      // Clear overlapping trees so manicured orchards stay bright and open.
       nodes_.erase(std::remove_if(nodes_.begin(),nodes_.end(),[&](const Node&n){return n.kind==NodeKind::Tree&&dist(n.x,n.y,wx,wy)<TileSize*1.4;}),nodes_.end());
       if(std::any_of(nodes_.begin(),nodes_.end(),[&](const Node&n){return dist(n.x,n.y,wx,wy)<TileSize*1.2;}))continue;
       nodes_.push_back({nextId_++,NodeKind::Berry,wx,wy,180,false});
     }
 
-    // 3. Stone Quarries & Gold Veins (starter deposits clear of roads + rich contested highland mines).
+    // 3. Stone Quarries & Gold Veins (starter deposits near Oakhaven + rich contested highland mines).
     auto addMineral=[&](int dx,int dy,NodeKind kind,int amount){
       const int tx=cx+dx,ty=cy+dy;
       if(tx<4||ty<4||tx>=width_-4||ty>=height_-4)return;
@@ -458,34 +423,34 @@ void Engine::generateWorld(){
       nodes_.erase(std::remove_if(nodes_.begin(),nodes_.end(),[&](const Node&n){return dist(n.x,n.y,wx,wy)<TileSize*1.4;}),nodes_.end());
       nodes_.push_back({nextId_++,kind,wx,wy,amount,false});
     };
-    // Starter Stone & Gold cleanly outside Sunhaven's ring road
+    // Starter Stone & Gold pockets near Oakhaven Hamlet (SE)
     for(auto [dx,dy]:std::initializer_list<std::pair<int,int>>{
-          {28,-13},{30,-11},{29,-9},{-28,-12},{-29,-9},{-28,12},{-30,14},{-20,-24},{20,-25}})
+          {48,43},{46,45},{49,41},{73,41},{75,43},{72,39}})
       addMineral(dx,dy,NodeKind::Stone,260);
     for(auto [dx,dy]:std::initializer_list<std::pair<int,int>>{
-          {28,16},{30,17},{-29,-16},{-31,-15}})
+          {74,58},{76,59},{46,56},{44,57}})
       addMineral(dx,dy,NodeKind::Gold,280);
-    // Mid-map Quarries (Westwatch Ridge, Suncrest Plateau L1, Silvermere Cove, Ironback Bluff, Goldenspire L1)
+    // Mid-valley Quarries (Oakhaven Overlook, Ironridge L1, Dawnspire L1, Mosswood Rise, Southhaven Bluff)
     for(auto [dx,dy]:std::initializer_list<std::pair<int,int>>{
-          {-36,-15},{-34,-14},{-38,-13},           // Westwatch Ridge
-          {34,-15},{36,-13},{34,-11},{37,-10},     // Suncrest Quarry Shelf
-          {-48,-33},{-50,-32},{-38,-48},{-36,-47}, // Silvermere rocky coves
-          {-79,-3},{-77,-1},{-81,2},{-76,3},       // Ironback Bluff
-          {37,42},{39,40},{37,46},{48,47},         // Goldenspire Quarry Basin
-          {-15,-65},{2,-65},{12,-54},{14,-52},     // Highcrown & Northern Tarn quarries
-          {46,-36},{48,-35},{-58,34},{-56,35},     // Outlying frontier stone pockets
+          {83,35},{85,37},{82,38},                 // Oakhaven Overlook L1
+          {54,-18},{56,-17},{65,-16},{66,-14},     // Ironridge Bastion quarry shelf
+          {22,-38},{24,-36},{34,-37},{35,-35},     // Dawnspire Plateau quarry shelf
+          {-46,15},{-44,16},{-42,14},{-47,18},     // Mosswood Rise L1
+          {-1,65},{1,66},{11,66},{13,65},          // Southhaven Bluff flanking stones
+          {-12,-73},{7,-73},{14,-58},{16,-56},     // Crownpeak foothills
+          {-60,-46},{-58,-44},{-64,34},{-62,35},   // Western frontier stone pockets
         })
       addMineral(dx,dy,NodeKind::Stone,300);
-    // Rich Contested Highland Gold Veins!
+    // Rich Contested Highland Gold Veins
     for(auto [dx,dy]:std::initializer_list<std::pair<int,int>>{
-          {-8,-67},{-6,-68},{-4,-67},              // Highcrown Mesa L3 Royal Summit!
-          {41,-17},{43,-16},{42,-14},              // Suncrest Plateau L2 Crown!
-          {42,42},{44,43},{43,45},{45,44},         // Goldenspire Terraces L2 Mines!
-          {-78,-5},{-76,-5},                       // Ironback L2 Peak
-          {-68,-32},{-66,-31},{-44,-54},{-42,-53}, // Ironcrag Gorge & Silvermere North Cove
-          {72,-61},{74,-59},{57,-61},              // Dreadspire Treasury Veins
-          {-43,45},{-41,46},                       // Willow Rise Vein
-          {-12,64},{-10,64},                       // Southguard Knoll Vein
+          {-4,-73},{-2,-74},{0,-73},               // Crownpeak Mesa L3 Royal Summit
+          {60,-17},{62,-16},{61,-14},              // Ironridge Bastion L2 Crown
+          {29,-37},{31,-36},{30,-34},              // Dawnspire Plateau L2 Crown
+          {-80,-61},{-78,-62},{-64,-49},           // Blackmire Citadel Treasury Veins
+          {56,-61},{58,-60},                       // Ashen Watch gold pocket
+          {-76,45},{-74,46},                       // Mirefang gold pocket
+          {-46,19},{-44,20},                       // Mosswood Rise gold
+          {5,71},{7,71},                           // Southhaven Bluff gold
         })
       addMineral(dx,dy,NodeKind::Gold,320);
 
@@ -499,36 +464,34 @@ void Engine::generateWorld(){
       if(std::any_of(nodes_.begin(),nodes_.end(),[&](const Node&n){return dist(n.x,n.y,wx,wy)<TileSize*0.85;}))return;
       decorations_.push_back({kind,wx,wy});
     };
-    // Sunhaven Market Plaza, Craft Yards, Silvermere Fishing Camp & Enemy Camps
+    // Oakhaven Village, Bridgehead Camps, Amberpool Pier & Enemy Strongholds
     for(auto [dx,dy]:std::initializer_list<std::pair<double,double>>{
-          {-3.6,3.2},{4.2,-3.4},{-18.5,-1.8},{18.2,2.2},{1.8,24.8},{-43.5,-35.5},
-          {57.5,-53.5},{-62.5,48.5},{66.5,48.5}})
+          {63.0,45.5},{54.0,51.0},{61.2,52.8},{56.0,25.5},{74.5,11.0},
+          {-70.5,-54.0},{-83.0,-44.0},{55.5,-53.5},{-69.5,43.5}})
       addDeco(DecorationKind::Wagon,dx,dy);
     for(auto [dx,dy]:std::initializer_list<std::pair<double,double>>{
-          {2.6,3.4},{3.2,3.1},{-4.2,2.2},{-7.6,-12.5},{-7.0,-13.2},{-14.2,-5.0},
-          {-14.0,5.5},{-18.0,9.5},{-18.5,10.2},{13.5,-12.2},{17.2,-11.2},{17.0,-4.2},
-          {16.8,7.4},{4.8,6.8},{9.8,6.6},{-3.6,-15.5},{3.6,15.5},{-23.2,3.4},{23.4,-3.4},
-          {-4.0,25.4},{4.0,35.0},{-38.5,19.5},{42.2,25.5},{-46.8,-35.5},{-45.8,-35.0},
-          {-5.0,-63.0},{52.5,-57.0},{70.5,-44.5},{61.0,-52.5},{-68.0,45.5},{-71.5,-25.5},{72.2,44.5}})
+          {58.2,44.2},{62.5,44.5},{55.4,45.6},{65.4,47.2},{62.6,55.8},{65.6,54.2},
+          {55.2,53.2},{52.6,45.6},{56.8,24.2},{29.8,20.5},{1.8,25.6},{-16.5,-38.5},
+          {-37.5,-16.5},{75.2,10.5},{76.2,10.8},{-1.2,-69.0},{-84.2,-40.5},
+          {-60.2,-60.5},{-68.5,-56.5},{59.5,-54.5},{-70.2,40.5},{-76.2,-4.5}})
       addDeco(DecorationKind::Crate,dx,dy);
     for(auto [dx,dy]:std::initializer_list<std::pair<double,double>>{
-          {-2.8,3.6},{3.8,2.2},{-4.6,-9.2},{8.2,-5.8},{8.2,11.6},{-7.8,10.0},
-          {13.4,-6.2},{13.4,4.8},{5.5,7.4},{9.4,5.4},{-3.6,15.5},{3.6,-15.5},
-          {-47.2,-35.8},{-55.5,-41.2},{50.2,-57.2},{-64.0,48.8},{68.2,47.8}})
+          {58.6,45.2},{61.8,45.2},{55.6,46.4},{68.0,47.2},{65.2,56.4},{54.4,54.2},
+          {74.8,11.6},{75.8,12.2},{-6.5,-3.2},{-63.5,-60.5},{-73.5,40.8},{57.0,-54.0}})
       addDeco(DecorationKind::Jar,dx,dy);
-    // Ornamental saplings tucked into Sunhaven's garden lawns & sanctuary
+    // Ornamental saplings tucked along Oakhaven's lanes and gardens
     for(auto [dx,dy]:std::initializer_list<std::pair<double,double>>{
-          {-4.0,-6.2},{4.2,-8.5},{10.5,-3.6},{10.2,9.2},{-14.8,2.8},{4.2,9.2},{-8.2,-13.8},{10.2,-13.5}})
+          {56.5,42.5},{63.5,43.0},{69.5,48.5},{51.5,51.2},{60.5,57.5},{55.8,56.2}})
       addDeco(DecorationKind::Sapling,dx,dy);
-    // Scattered Woodland Mushrooms, Young Saplings & Scenic Rocks across the entire valley!
+    // Scattered Woodland Mushrooms, Young Saplings & Scenic Rocks across the valley
     for(int y=6;y<height_-6;y+=3)for(int x=6;x<width_-6;x+=3){
-      const std::uint32_t h=frontier::coordHash(x,y,709u);
+      const std::uint32_t h=frontier::coordHash(x,y,719u);
       const int tx=x+static_cast<int>(h%3u);
       const int ty=y+static_cast<int>((h>>2)%3u);
       const auto&c=tile(tx,ty);
       if(!c.dry()||c.slope()||c.terrain==Terrain::Cobble)continue;
       const double dx=tx-cx+0.5,dy=ty-cy+0.5;
-      if(std::abs(dx)<20&&std::abs(dy)<16)continue;
+      if(std::hypot(dx-frontier::VillageDx,dy-frontier::VillageDy)<10.0)continue;
       if(frontier::roadDistance(dx,dy)<1.2)continue;
       const bool nearWater=frontier::waterSignedDistance(dx,dy)<2.2;
       const bool onHill=c.elevated();
@@ -756,7 +719,7 @@ bool Engine::solarFlare(double x,double y){Unit* hero=nullptr;for(auto&u:units_)
   for(auto&u:units_)if(dist(x,y,u.x,u.y)<=118){if(u.faction==Faction::Enemy)u.hp-=std::max(2.0,85.0-u.armor);else u.hp=std::min(u.maxHp,u.hp+55);}
   for(auto&b:buildings_)if(b.faction==Faction::Enemy&&dist(x,y,b.x,b.y)<=135)b.hp-=65;
   sound_.playSolarFlare();showBanner("Solar Flare!");return true;}
-void Engine::callWaveEarly(){if(defeated_||won_)return;sound_.playWaveHorn();resources_.gold+=60;spawnRaid();}
+void Engine::callWaveEarly(){if(defeated_||won_||defaultWorld_)return;sound_.playWaveHorn();resources_.gold+=60;spawnRaid();}
 
 bool Engine::hasRelic(Relic r)const{return std::find(relics_.begin(),relics_.end(),r)!=relics_.end();}
 void Engine::offerRelics(){if(relicChoicePending_)return;std::vector<Relic> pool={Relic::VanguardBanner,Relic::SunfeatherQuiver,Relic::GoldenHarvest,Relic::Hearthstone,Relic::LionheartCrest,Relic::ArclandsConduit,Relic::RadiantPrism};pool.erase(std::remove_if(pool.begin(),pool.end(),[&](Relic r){return hasRelic(r);}),pool.end());if(pool.empty()){resources_.gold+=80;return;}std::mt19937 rng(seed_+wave_*97+kills_);std::shuffle(pool.begin(),pool.end(),rng);relicChoices_.assign(pool.begin(),pool.begin()+std::min<size_t>(3,pool.size()));relicChoicePending_=true;paused_=true;sound_.playAscend();}
@@ -1158,6 +1121,6 @@ void Engine::spawnRaid(){
 
 double Engine::nextWeatherRandom(){std::uint32_t value=weatherSeed_;value^=value<<13;value^=value>>17;value^=value<<5;weatherSeed_=value;return static_cast<double>(weatherSeed_)/4294967296.0;}
 void Engine::update(double dt){if(paused_||defeated_||won_)return;const double rawDt=std::max(0.0,dt);dt=std::min(rawDt,.05)*speed_;elapsed_+=dt;if(bannerTimer_>0){bannerTimer_-=rawDt;if(bannerTimer_<=0)banner_.clear();}bool climateChanged=false;seasonTimer_-=dt;if(seasonTimer_<=0){winter_=!winter_;seasonTimer_+=180;if(winter_&&weather_==Weather::Rain)weather_=Weather::Snow;if(!winter_&&weather_==Weather::Snow)weather_=Weather::Rain;for(auto&u:units_){u.path.clear();u.pathIndex=0;u.pathRetry=0;}climateChanged=true;showBanner(winter_?"Winter has arrived. Lakes and rivers freeze into walkable ice.":"Summer returns. The ice thaws and open water is impassable again.",6.0);if(!winter_){for(auto&u:units_)if(tile(static_cast<int>(u.x/TileSize),static_cast<int>(u.y/TileSize)).terrain==Terrain::Water){double best=1e30,bx=u.x,by=u.y;const int ux=static_cast<int>(u.x/TileSize),uy=static_cast<int>(u.y/TileSize);for(int radius=1;radius<=12&&best==1e30;++radius)for(int dy=-radius;dy<=radius;++dy)for(int dx=-radius;dx<=radius;++dx)if(std::max(std::abs(dx),std::abs(dy))==radius){const int tx=ux+dx,ty=uy+dy;if(tx<=0||ty<=0||tx>=width_-1||ty>=height_-1)continue;const double x=(tx+.5)*TileSize,y=(ty+.5)*TileSize;if(walkable(x,y)&&std::none_of(buildings_.begin(),buildings_.end(),[&](const Building&b){return std::abs(x-b.x)<b.width*TileSize*.46&&std::abs(y-b.y)<b.height*TileSize*.46;})){const double d=dist(u.x,u.y,x,y);if(d<best){best=d;bx=x;by=y;}}}if(best<1e30){u.x=bx;u.y=by;}u.path.clear();u.pathIndex=0;}}}weatherTimer_-=dt;if(weatherTimer_<=0){const Weather previous=weather_;const bool precipitation=nextWeatherRandom()<.34;weather_=precipitation?(winter_?Weather::Snow:Weather::Rain):Weather::Clear;weatherTimer_=precipitation?28+nextWeatherRandom()*32:75+nextWeatherRandom()*80;if(previous!=weather_){climateChanged=true;showBanner(weather_==Weather::Rain?"Rain moves across the realm. Unit and building vision is reduced.":weather_==Weather::Snow?"Snow begins to fall, muffling sight across the frontier.":"The sky clears and full vision is restored.",5.0);}}if(climateChanged){updateFog();fogTimer_=0;}
-  raidTimer_-=dt;if(raidTimer_<=0)spawnRaid();const bool heroAlive=std::any_of(units_.begin(),units_.end(),[](const Unit&u){return u.faction==Faction::Player&&u.kind==UnitKind::Warden;});if(!heroAlive){if(heroReviveTimer_<=0)heroReviveTimer_=20;else{heroReviveTimer_-=dt;if(heroReviveTimer_<=0){heroReviveTimer_=0;auto keep=std::find_if(buildings_.begin(),buildings_.end(),[&](const Building&b){return b.id==keepId_;});if(keep!=buildings_.end()&&addUnit(UnitKind::Warden,Faction::Player,keep->x,keep->y+keep->height*TileSize*.5+30,&*keep)){showBanner("Radiant Warden has revived at the Keep!");}}}}updateBuildings(dt);updateUnits(dt);updateProjectiles(dt);updateEffects(dt);updateEconomy(dt);if(enemyBuildingsRemaining()==0&&!won_){defeated_=false;won_=true;sound_.playVictory();showBanner("The frontier is secure.",10);}if(std::none_of(buildings_.begin(),buildings_.end(),[&](const Building&b){return b.id==keepId_;})&&!won_)defeated_=true;fogTimer_+=rawDt;if(fogTimer_>=.12){fogTimer_=0;updateFog();}}
+  if(!defaultWorld_){raidTimer_-=dt;if(raidTimer_<=0)spawnRaid();}const bool heroAlive=std::any_of(units_.begin(),units_.end(),[](const Unit&u){return u.faction==Faction::Player&&u.kind==UnitKind::Warden;});if(!heroAlive){if(heroReviveTimer_<=0)heroReviveTimer_=20;else{heroReviveTimer_-=dt;if(heroReviveTimer_<=0){heroReviveTimer_=0;auto keep=std::find_if(buildings_.begin(),buildings_.end(),[&](const Building&b){return b.id==keepId_;});if(keep!=buildings_.end()&&addUnit(UnitKind::Warden,Faction::Player,keep->x,keep->y+keep->height*TileSize*.5+30,&*keep)){showBanner("Radiant Warden has revived at the Keep!");}}}}updateBuildings(dt);updateUnits(dt);updateProjectiles(dt);updateEffects(dt);updateEconomy(dt);if(enemyBuildingsRemaining()==0&&!won_){defeated_=false;won_=true;sound_.playVictory();showBanner("The frontier is secure.",10);}if(std::none_of(buildings_.begin(),buildings_.end(),[&](const Building&b){return b.id==keepId_;})&&!won_)defeated_=true;fogTimer_+=rawDt;if(fogTimer_>=.12){fogTimer_=0;updateFog();}}
 
 } // namespace radiant
