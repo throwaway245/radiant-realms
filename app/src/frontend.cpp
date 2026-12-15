@@ -230,6 +230,7 @@ struct Frontend {
     loadArt("menu/map_ui.png", "map_lock", false, 48, 108, 40, 40);
     loadArt("menu/map_ui.png", "map_focus", false, 88, 108, 40, 40);
     loadArt("menu/map_ui.png", "map_caption", false, 128, 108, 180, 48);
+    loadShadowArt();
     graphicsReady=createGpuCanvas();
 #endif
     if(!game.load(savePath))game.restart();
@@ -316,6 +317,21 @@ struct Frontend {
         face.pixels[y * 16 + x] = sheet.pixels[(48 + band * 16 + y) * 48 + 16 * column(ends, x) + x];
       artImages["hill_face_" + std::to_string(ends) + "_" + std::to_string(band)] = std::move(face);
     }
+  }
+  // Procedural soft-shadow sprite: a black radial gradient that is most opaque at
+  // the centre and fades to nothing at the rim. footShadow() stretches it to each
+  // object's footprint, so every shadow is a horizontal ellipse with the same falloff.
+  void loadShadowArt(){
+    constexpr int W=128,H=48;
+    ArtImage shadow;shadow.width=W;shadow.height=H;shadow.pixels.assign(static_cast<size_t>(W)*H,0);
+    for(int y=0;y<H;++y)for(int x=0;x<W;++x){
+      const double u=(x+.5)/W*2-1,v=(y+.5)/H*2-1;
+      const double r=std::sqrt(u*u+v*v);
+      const double falloff=std::clamp(1.0-r,0.0,1.0);
+      const auto alpha=static_cast<std::uint32_t>(std::lround(std::pow(falloff,1.6)*0.62*255));
+      shadow.pixels[static_cast<size_t>(y)*W+x]=alpha<<24;
+    }
+    artImages["shadow_blob"]=std::move(shadow);
   }
   // Sprite geometry and sampling are handled by the SDL_GPU atlas pipeline.
   bool blitArt(const std::string&key,int dstX,int dstY,int dstW,int dstH,bool flip,double opacity){
@@ -937,18 +953,58 @@ struct Frontend {
       polygon(light,4,"#7a9b55",nullptr);
     }
   }
-  // Flat ground shadow under a node or unit sprite: a soft ellipse that anchors
-  // the sprite to the terrain without competing with the art.
-  void shadowEllipse(int cx,int cy,int rx,int ry,const char*shade="#34343a"){if(rx<=0||ry<=0)return;cEllipse(cx,cy,std::max(1,rx/2),std::max(1,ry/2),argb(shade),true);}
+  // Soft contact shadow: a radial-gradient ellipse (dark centre, fading to nothing
+  // at the rim) stretched to fullW x fullH pixels. Falls back to a flat ellipse when
+  // the GPU atlas is unavailable.
+  void shadowEllipse(int cx,int cy,int fullW,int fullH,double strength=1.0){
+    if(fullW<=0||fullH<=0)return;
+#ifdef RR_HAS_SDL
+    if(artImages.count("shadow_blob")){drawArt("shadow_blob",cx-fullW/2,cy-fullH/2,fullW,fullH,false,strength);return;}
+#endif
+    (void)strength;cEllipse(cx,cy,std::max(1,fullW/2),std::max(1,fullH/2),argb("#34343a"),true);
+  }
+  // Shadow centred on an object's foot point, sized from its footprint or sprite width.
+  // The height is squashed so the ellipse reads as lying flat on the ground.
+  void footShadow(int cx,int footY,double width,double strength=1.0){
+    const int w=static_cast<int>(std::lround(width));
+    if(w<=0)return;
+    shadowEllipse(cx,footY,w,std::max(2,static_cast<int>(std::lround(width*.4))),strength);
+  }
+  // Units use their sprite family's idle figure width, so the shadow tracks body size
+  // and does not pulse with the walk cycle.
+  double unitShadowWidth(const Unit&u,double z){
+#ifdef RR_HAS_SDL
+    const char*probe=u.kind==UnitKind::Villager?"worker_idle_0":u.kind==UnitKind::Spearman?"knight_idle_0":
+      (u.kind==UnitKind::Raider||u.kind==UnitKind::OrcBrute||u.kind==UnitKind::ShadowArcher||u.kind==UnitKind::DreadWarlord)?"slime_idle_0":nullptr;
+    if(probe){const auto it=artImages.find(probe);if(it!=artImages.end())return it->second.width*z*.75;}
+#endif
+    return 24*z*(u.kind==UnitKind::DreadWarlord?1.25:1.0);
+  }
+  // Ground footprint (px) of each frontier prop. Flat pads and wildflowers lie on the ground and get none.
+  static double frontierShadowWidth(frontier::PropKind kind,int s){
+    switch(kind){
+      case frontier::PropKind::Fence: return 18.0*s;
+      case frontier::PropKind::BridgePost: return 10.0*s;
+      case frontier::PropKind::Brazier: return 10.0*s;
+      case frontier::PropKind::WarBrazier: return 14.0*s;
+      case frontier::PropKind::DarkBanner: return 10.0*s;
+      case frontier::PropKind::WheatBed: return 30.0*s;
+      case frontier::PropKind::Handcart: return 32.0*s;
+      case frontier::PropKind::Reed: return 12.0*s;
+      case frontier::PropKind::StandingStone: return 16.0*s;
+      case frontier::PropKind::StoneWell: return 24.0*s;
+      default: return 0.0;
+    }
+  }
   void drawTreeSprite(int x,int y,int s,bool oak,int tileX,int tileY){
 #ifdef RR_HAS_SDL
-    const char*key=oak?"oak_tree":"fir_tree";auto it=artImages.find(key);if(it!=artImages.end()){static const double scales[]={.50,.55,.46,.61,.53,.43};std::uint32_t hash=static_cast<std::uint32_t>(tileX)*1664525u+static_cast<std::uint32_t>(tileY)*1013904223u;hash^=hash>>16;const unsigned variant=hash%6;const double z=viewZoom(),scale=scales[variant];const int w=std::max(1,static_cast<int>(std::round(it->second.width*scale*3*z))),h=std::max(1,static_cast<int>(std::round(it->second.height*scale*3*z)));shadowEllipse(x,y+static_cast<int>(3*z),static_cast<int>(std::max(2.0,w*.62)),static_cast<int>(std::max(2.0,9*z)));if(drawArt(key,x-w/2,y+static_cast<int>(16*z)-h,w,h,variant%2==0))return;}
+    const char*key=oak?"oak_tree":"fir_tree";auto it=artImages.find(key);if(it!=artImages.end()){static const double scales[]={.50,.55,.46,.61,.53,.43};std::uint32_t hash=static_cast<std::uint32_t>(tileX)*1664525u+static_cast<std::uint32_t>(tileY)*1013904223u;hash^=hash>>16;const unsigned variant=hash%6;const double z=viewZoom(),scale=scales[variant];const int w=std::max(1,static_cast<int>(std::round(it->second.width*scale*3*z))),h=std::max(1,static_cast<int>(std::round(it->second.height*scale*3*z)));footShadow(x,y+static_cast<int>(3*z),w*.62);if(drawArt(key,x-w/2,y+static_cast<int>(16*z)-h,w,h,variant%2==0))return;}
 #endif
     drawTree(x,y,s,oak);
   }
   bool drawRockSprite(int x,int y){
 #ifdef RR_HAS_SDL
-    const char*key="stone_big";auto it=artImages.find(key);if(it!=artImages.end()){const double z=viewZoom();const int w=static_cast<int>(std::round(it->second.width*.8*3*z)),h=static_cast<int>(std::round(it->second.height*.8*3*z));shadowEllipse(x,y+static_cast<int>(3*z),static_cast<int>(std::max(2.0,w*.68)),static_cast<int>(std::max(2.0,10*z)));if(!drawArt(key,x-w/2,y+static_cast<int>(16*z)-h,w,h))return false;auto small=artImages.find("stone_small");if(small!=artImages.end()){const int sw=static_cast<int>(std::round(small->second.width*.64*3*z)),sh=static_cast<int>(std::round(small->second.height*.64*3*z));drawArt("stone_small",x-static_cast<int>(20*z),y+static_cast<int>(16*z)-sh,sw,sh);}return true;}
+    const char*key="stone_big";auto it=artImages.find(key);if(it!=artImages.end()){const double z=viewZoom();const int w=static_cast<int>(std::round(it->second.width*.8*3*z)),h=static_cast<int>(std::round(it->second.height*.8*3*z));footShadow(x,y+static_cast<int>(3*z),w*.68);if(!drawArt(key,x-w/2,y+static_cast<int>(16*z)-h,w,h))return false;auto small=artImages.find("stone_small");if(small!=artImages.end()){const int sw=static_cast<int>(std::round(small->second.width*.64*3*z)),sh=static_cast<int>(std::round(small->second.height*.64*3*z));drawArt("stone_small",x-static_cast<int>(20*z),y+static_cast<int>(16*z)-sh,sw,sh);}return true;}
 #endif
     return false;
   }
@@ -963,13 +1019,14 @@ struct Frontend {
       const bool young=(treeHash%6u)==0;const auto sap=artImages.find("sapling");
       if(!game.authored()&&young&&sap!=artImages.end()){
         const int sw=static_cast<int>(22*z),sh=static_cast<int>(17*z);
-        shadowEllipse(x,y+static_cast<int>(3*z),static_cast<int>(std::max(2.0,20*z)),static_cast<int>(std::max(2.0,8*z)));
+        footShadow(x,y+static_cast<int>(3*z),sw*.9);
         drawArt("sapling",x-sw/2,y-sh,sw,sh);
       }else
 #endif
       drawTreeSprite(x,y,s,n.oak,static_cast<int>(n.x/TileSize),static_cast<int>(n.y/TileSize));
     }else if(n.kind==NodeKind::Stone||n.kind==NodeKind::Gold){
       if(!drawRockSprite(x,y)){
+        footShadow(x,y+3*s,22.0*s);
         rect(x-10*s,y-8*s,20*s,8*s,"#85898a","#3b4142");
         rect(x-8*s,y-14*s,16*s,8*s,"#b7b7ad","#3b4142");
         rect(x-3*s,y-19*s,9*s,7*s,"#85898a","#3b4142");
@@ -985,6 +1042,7 @@ struct Frontend {
         }
       }
     }else{
+      footShadow(x,y+s,24.0*s);
       circle(x-5*s,y-6*s,7*s,"#476951","#28352c");
       circle(x+5*s,y-7*s,7*s,"#7e9d56","#28352c");
       circle(x,y-9*s,7*s,"#60814e","#28352c");
@@ -1009,7 +1067,7 @@ struct Frontend {
     if (art == artImages.end()) return;
     const int w = static_cast<int>(art->second.width * z), h = static_cast<int>(art->second.height * z);
     const int x = worldX(d.x), foot = surfaceY(d.x, d.y, d.kind == DecorationKind::Wagon ? TileSize : 6);
-    shadowEllipse(x, foot - 1, w, std::max(2, w / 4));
+    footShadow(x, foot - 1, w);
     drawArt(key, x - w / 2, foot - h, w, h);
   }
   void drawFrontierProps(double layerMin=-1e30,double layerMax=1e30){
@@ -1028,6 +1086,7 @@ struct Frontend {
       if(!overlapsKnownFog(wx,wy,{TileSize*1.5,TileSize*1.5,TileSize*.5}))continue;
       const bool inSight=t.visible;
       const int x=worldX(wx),y=surfaceY(wx,wy);
+      footShadow(x,y+s,frontierShadowWidth(it->kind,s));
       switch(it->kind){
         case frontier::PropKind::Fence:
           rect(x-9*s,y-7*s,3*s,13*s,"#77523e","#382f32");
@@ -1113,14 +1172,14 @@ struct Frontend {
           break;
         }
         case frontier::PropKind::StandingStone: {
-          shadowEllipse(x,y+2*s,16*s,6*s,"#34343a");
+
           rect(x-5*s,y-18*s,10*s,19*s,"#7d8388","#2e3138");
           rect(x-3*s,y-21*s,6*s,4*s,"#a7aca8","#2e3138");
           if(inSight){FogClipScope clip(*this);rect(x-1*s,y-13*s,2*s,6*s,"#84c7c0");}
           break;
         }
         case frontier::PropKind::StoneWell: {
-          shadowEllipse(x,y+2*s,20*s,8*s,"#34343a");
+
           circle(x,y-2*s,7*s,"#8b8f91","#2e3138");
           circle(x,y-3*s,4*s,"#4c778c","#2e3138");
           rect(x-6*s,y-16*s,2*s,13*s,"#7b573f","#2e272c");
@@ -1172,7 +1231,7 @@ struct Frontend {
     const int sh=std::max(1,static_cast<int>(std::round(it->second.height*scale)));
     return drawArt(key,boxX+(w-sw)/2,footY-sh,sw,sh,false,1.0);
   }
-  void drawBuilding(const Building&b){const double z=viewZoom();{const bool keepLike=b.kind==BuildingKind::Keep||b.kind==BuildingKind::Stronghold,towerLike=b.kind==BuildingKind::Watchtower||b.kind==BuildingKind::EnemyTower;const double widthScale=keepLike?1.28:.95,heightScale=keepLike?1.25:towerLike?1.45:1.0;const int w=std::max(10,static_cast<int>(b.width*TileSize*z*widthScale)),h=std::max(10,static_cast<int>(b.height*TileSize*z*heightScale)),x=worldX(b.x)-w/2,footY=surfaceY(b.x,b.y,b.height*TileSize*.5),y=footY-h;const char*base=b.faction==Faction::Enemy?"#49364a":"#8a6846";const bool hostile=b.faction==Faction::Enemy;
+  void drawBuilding(const Building&b){const double z=viewZoom();{const bool keepLike=b.kind==BuildingKind::Keep||b.kind==BuildingKind::Stronghold,towerLike=b.kind==BuildingKind::Watchtower||b.kind==BuildingKind::EnemyTower;const double widthScale=keepLike?1.28:.95,heightScale=keepLike?1.25:towerLike?1.45:1.0;const int w=std::max(10,static_cast<int>(b.width*TileSize*z*widthScale)),h=std::max(10,static_cast<int>(b.height*TileSize*z*heightScale)),x=worldX(b.x)-w/2,footY=surfaceY(b.x,b.y,b.height*TileSize*.5),y=footY-h;const char*base=b.faction==Faction::Enemy?"#49364a":"#8a6846";const bool hostile=b.faction==Faction::Enemy;footShadow(x+w/2,footY,w);
       switch(b.kind){case BuildingKind::Keep:base="#bd934e";break;case BuildingKind::Cottage:base="#a87848";break;case BuildingKind::LumberCamp:base="#786348";break;case BuildingKind::Quarry:base="#858077";break;case BuildingKind::Windmill:base="#b79850";break;case BuildingKind::Barracks:base="#95744b";break;case BuildingKind::ArcheryRange:base="#7b7054";break;case BuildingKind::Watchtower:case BuildingKind::EnemyTower:base="#6a6674";break;case BuildingKind::Blacksmith:base="#75645f";break;case BuildingKind::SunSanctum:base="#b1955c";break;case BuildingKind::StoneWall:base="#797c7a";break;case BuildingKind::Stronghold:base="#633d50";break;case BuildingKind::EnemyHut:base="#79505a";break;}
       const bool tower=b.kind==BuildingKind::Watchtower||b.kind==BuildingKind::EnemyTower;const bool wall=b.kind==BuildingKind::StoneWall;const int roofH=wall?0:std::max(5,h/3);
       rect(x+2,y+h-4,w-4,4,"#323039");
@@ -1213,7 +1272,7 @@ struct Frontend {
       else if(b.hp<b.maxHp||hostile){const int bw=static_cast<int>(std::clamp(w,34*static_cast<int>(z),64*static_cast<int>(z))),bh=std::max(3,static_cast<int>(7*z)),bx=x+w/2-bw/2,by=y-10*static_cast<int>(z);rect(bx,by,bw,bh,"#362d31");rect(bx,by,static_cast<int>(bw*b.hp/b.maxHp),bh,hostile?"#cc6b68":"#8fbd6a");}
       if(!b.queue.empty()){const int bw=static_cast<int>(52*z),bh=std::max(3,static_cast<int>(5*z)),bx=x+w/2-bw/2,by=y+h-4*static_cast<int>(z);rect(bx,by,bw,bh,"#332d32");const double progress=std::clamp(1.0-b.queue.front().remaining/trainingTime(b.queue.front().kind),0.0,1.0);rect(bx,by,static_cast<int>(bw*progress),bh,"#e1ba68");}
     }}
-  void drawUnit(const Unit&u){const double z=viewZoom();const double scale=u.kind==UnitKind::DreadWarlord?1.25:1.0;const int x=worldX(u.x),y=surfaceY(u.x,u.y),cell=std::max(2,static_cast<int>(std::round(3*z*scale)));const int shadowW=static_cast<int>(24*z*scale),shadowH=static_cast<int>(12*z*scale);shadowEllipse(x,y+3,shadowW,shadowH);if(u.selected)cEllipse(x,y+static_cast<int>(2*z),std::max(2,static_cast<int>(16*z*scale)),std::max(2,static_cast<int>(9*z*scale)),argb("#b8cc73"),false,std::max(1,static_cast<int>(z)));if(!drawUnitSprite(u,x,y,z))drawPixelUnit(u,x,y,cell);if(u.kind==UnitKind::Villager&&u.carry>0){const char*bundle=u.carryKind==NodeKind::Tree?"#9b6943":u.carryKind==NodeKind::Gold?"#e6bf65":u.carryKind==NodeKind::Berry?"#bc635c":"#a7aaa5";const int bw=static_cast<int>(12*z),bh=static_cast<int>(9*z),bx=x-bw/2,by=y-10*cell+static_cast<int>(2*z);rect(bx,by,bw,bh,"#29272d");rect(bx+static_cast<int>(2*z),by+static_cast<int>(2*z),bw-static_cast<int>(4*z),bh-static_cast<int>(4*z),bundle);}if(u.hp<u.maxHp||u.selected||u.kind==UnitKind::DreadWarlord){const int bw=static_cast<int>((u.kind==UnitKind::DreadWarlord?44:28)*z),bh=std::max(3,static_cast<int>(5*z)),bx=x-bw/2,by=y-10*cell-bh-3;rect(bx,by,bw,bh,"#30282d");rect(bx,by,static_cast<int>(bw*u.hp/u.maxHp),bh,u.faction==Faction::Enemy?"#c45f57":"#92bd75");}}
+  void drawUnit(const Unit&u){const double z=viewZoom();const double scale=u.kind==UnitKind::DreadWarlord?1.25:1.0;const int x=worldX(u.x),y=surfaceY(u.x,u.y),cell=std::max(2,static_cast<int>(std::round(3*z*scale)));footShadow(x,y+3,unitShadowWidth(u,z));if(u.selected)cEllipse(x,y+static_cast<int>(2*z),std::max(2,static_cast<int>(16*z*scale)),std::max(2,static_cast<int>(9*z*scale)),argb("#b8cc73"),false,std::max(1,static_cast<int>(z)));if(!drawUnitSprite(u,x,y,z))drawPixelUnit(u,x,y,cell);if(u.kind==UnitKind::Villager&&u.carry>0){const char*bundle=u.carryKind==NodeKind::Tree?"#9b6943":u.carryKind==NodeKind::Gold?"#e6bf65":u.carryKind==NodeKind::Berry?"#bc635c":"#a7aaa5";const int bw=static_cast<int>(12*z),bh=static_cast<int>(9*z),bx=x-bw/2,by=y-10*cell+static_cast<int>(2*z);rect(bx,by,bw,bh,"#29272d");rect(bx+static_cast<int>(2*z),by+static_cast<int>(2*z),bw-static_cast<int>(4*z),bh-static_cast<int>(4*z),bundle);}if(u.hp<u.maxHp||u.selected||u.kind==UnitKind::DreadWarlord){const int bw=static_cast<int>((u.kind==UnitKind::DreadWarlord?44:28)*z),bh=std::max(3,static_cast<int>(5*z)),bx=x-bw/2,by=y-10*cell-bh-3;rect(bx,by,bw,bh,"#30282d");rect(bx,by,static_cast<int>(bw*u.hp/u.maxHp),bh,u.faction==Faction::Enemy?"#c45f57":"#92bd75");}}
   // ---------------------------------------------------------------------
   // Floating HUD panels, mirroring the browser prototype: stockpile bar,
   // objectives, raid watch, minimap, inspector and a tabbed command dock.
