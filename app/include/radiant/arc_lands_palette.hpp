@@ -2,27 +2,28 @@
 
 #include <array>
 #include <cmath>
+#include <cstddef>
 #include <cstdint>
 #include <unordered_map>
 
-// Ekko-64 master palette (https://lospec.com/palette-list/ekko-64), the palette
-// chosen for all Radiant Realms pixel art (see docs/PROJECT.md).
+// Arc Lands master palette (https://lospec.com/palette-list/arc-lands), the
+// palette chosen for all Radiant Realms pixel art (see docs/PROJECT.md).
 //
 // Artwork is snapped to this palette when it is loaded. Matching happens in
 // CIELAB, whose Euclidean distance (CIE76 delta E) tracks perceived color
 // difference far better than RGB distance, so each source pixel becomes the
 // palette color a human would judge closest to it.
-namespace radiant::ekko {
+namespace radiant::arc_lands {
 
 inline constexpr std::array<std::uint32_t, 64> kColors = {
-    0xfffffa, 0xe5e3e3, 0xbab2b6, 0x948690, 0x6b606e, 0x504254, 0x322b3b, 0x1e1b27,
-    0x0d0d0f, 0x4f4540, 0x695e57, 0x9a8d7a, 0xd5c9ab, 0xfbf2d0, 0xb5ae91, 0x83816c,
-    0x5a5c58, 0x383849, 0x94a285, 0x738369, 0x546851, 0x374c46, 0x2a3941, 0x242832,
-    0xc0d9d9, 0x789aac, 0x567183, 0x3e515e, 0xf5db93, 0xd9b56f, 0xbb9256, 0x9c7444,
-    0x795636, 0x553b2c, 0x362a29, 0x262026, 0x38222d, 0x542434, 0x752b39, 0x96413d,
-    0xb56246, 0xd88e4f, 0xefc15f, 0xc2b752, 0xa0a34b, 0x7e8940, 0x5e7745, 0x3d654d,
-    0x517f4e, 0x719d50, 0x97bd56, 0x2d416e, 0x3b6992, 0x518da3, 0x83c5cf, 0xbefbfb,
-    0x242849, 0x372b54, 0x4d3454, 0x67455f, 0x866170, 0xad827f, 0xe7b19e, 0xf2d3b5,
+    0x14181e, 0x20212a, 0x3a4758, 0x787c7f, 0x848492, 0xb2c7d1, 0xd7e3cb, 0xe8e8e4,
+    0xfaf0d7, 0x8b344e, 0x7c2935, 0x825356, 0xcc3838, 0xe0513e, 0xd8897a, 0xe19485,
+    0xf0644b, 0xa86756, 0x69432f, 0xf8ceaf, 0x9d6532, 0xaa6f37, 0xca8d4c, 0xf1a632,
+    0xf3c100, 0xf5d95c, 0x909436, 0xb1b642, 0xb1c34f, 0x6fa14a, 0x91cc6a, 0x6ead57,
+    0x4c9046, 0x31523a, 0x16a56e, 0x477362, 0x518471, 0x528f86, 0x87d8dc, 0x47b7c7,
+    0x126d80, 0x23b8e2, 0x0091d8, 0x2b74b9, 0x22598f, 0x9daec4, 0x2c7cdd, 0x435267,
+    0x265ca9, 0x4c5c75, 0x4c6389, 0x2f3d5a, 0x30406c, 0x838cad, 0x67657e, 0x2a2644,
+    0x443158, 0x76588c, 0xb395c8, 0xdb95d7, 0xac52a8, 0x722d6f, 0x933a65, 0x6b4551,
 };
 
 struct Lab {
@@ -46,9 +47,9 @@ inline Lab rgbToLab(std::uint8_t r, std::uint8_t g, std::uint8_t b) {
   return {116.f * fy - 16.f, 500.f * (fx - fy), 200.f * (fy - fz)};
 }
 
-inline const std::array<Lab, 64>& paletteLab() {
-  static const std::array<Lab, 64> table = [] {
-    std::array<Lab, 64> result{};
+inline const std::array<Lab, kColors.size()>& paletteLab() {
+  static const std::array<Lab, kColors.size()> table = [] {
+    std::array<Lab, kColors.size()> result{};
     for (size_t i = 0; i < kColors.size(); ++i) {
       const std::uint32_t c = kColors[i];
       result[i] = rgbToLab(static_cast<std::uint8_t>(c >> 16), static_cast<std::uint8_t>(c >> 8),
@@ -59,7 +60,7 @@ inline const std::array<Lab, 64>& paletteLab() {
   return table;
 }
 
-// Returns the Ekko-64 color (0xRRGGBB) that is perceptually closest to the input.
+// Returns the Arc Lands color (0xRRGGBB) that is perceptually closest to the input.
 // Results are memoised because sprite sheets reuse a small set of colors heavily.
 inline std::uint32_t nearest(std::uint8_t r, std::uint8_t g, std::uint8_t b) {
   static std::unordered_map<std::uint32_t, std::uint32_t> cache;
@@ -85,4 +86,4 @@ inline std::uint32_t nearest(std::uint8_t r, std::uint8_t g, std::uint8_t b) {
   return result;
 }
 
-}  // namespace radiant::ekko
+}  // namespace radiant::arc_lands
