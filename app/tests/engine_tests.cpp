@@ -183,95 +183,176 @@ int main() {
   game.restart();
   assert(game.elapsed() == 0);
   assert(game.resources().wood == 240);
-  // The redesigned Arc Lands test level is a sprawling valley with a fortified
-  // central town, multi-level terraced hills, a bridged river, corrupted camps,
-  // and a commanding northeastern stronghold.
-  Engine world;
-  assert(world.width() == 224 && world.height() == 192);
-  assert(world.tile(0, 0).terrain == Terrain::Cliff);
-  assert(world.tile(world.width(), world.height() / 2).terrain == Terrain::Void);
-  int water = 0, cobble = 0, sand = 0, corrupted = 0, maxElevation = 0;
-  for (int y = 0; y < world.height(); ++y) for (int x = 0; x < world.width(); ++x) {
-    const auto& cell = world.tile(x, y);
-    water += cell.terrain == Terrain::Water;
-    cobble += cell.terrain == Terrain::Cobble;
-    sand += cell.terrain == Terrain::Sand;
-    corrupted += cell.terrain == Terrain::Corrupted;
-    maxElevation = std::max(maxElevation, cell.elevation);
-  }
-  assert(water > 500 && cobble > 200 && sand > 200 && corrupted > 400);
-  assert(maxElevation == MaxElevation);
-  assert(world.decorations().size() >= 100);
-  const auto keep = std::find_if(world.buildings().begin(), world.buildings().end(), [](const Building& b) { return b.kind == BuildingKind::Keep; });
-  const auto stronghold = std::find_if(world.buildings().begin(), world.buildings().end(), [](const Building& b) { return b.kind == BuildingKind::Stronghold; });
-  assert(keep != world.buildings().end() && stronghold != world.buildings().end());
-  assert(world.enemyBuildingsRemaining() == 10);
-  assert(world.tileAt(stronghold->x, stronghold->y).elevation == 2);
-  assert(keep->x == world.width() * TileSize / 2.0 && keep->y == world.height() * TileSize / 2.0);
-  assert(stronghold->x > keep->x && stronghold->y < keep->y);
-  assert(std::hypot(stronghold->x - keep->x, stronghold->y - keep->y) > 70 * TileSize);
-  // Every building sits on uniform, flat, dry ground and every unit starts on walkable land.
-  for (const auto& b : world.buildings()) {
-    const int baseElev = world.tileAt(b.x, b.y).elevation;
-    const double hw = b.width * TileSize * .5 - 1, hh = b.height * TileSize * .5 - 1;
-    const int x0 = int(std::floor((b.x - hw) / TileSize)), x1 = int(std::floor((b.x + hw) / TileSize));
-    const int y0 = int(std::floor((b.y - hh) / TileSize)), y1 = int(std::floor((b.y + hh) / TileSize));
-    for (int ty = y0; ty <= y1; ++ty) for (int tx = x0; tx <= x1; ++tx) {
-      const auto& c = world.tile(tx, ty);
-      assert(c.dry() && !c.slope() && c.elevation == baseElev);
-    }
-  }
-  for (const auto& u : world.units()) assert(world.walkable(u.x, u.y));
-  // Every enemy camp and the Level-3 northern summit are reachable from Sunhaven.
+  // The Verdant Frontier test level: a larger valley with a small village in
+  // the south-east, terraced hills, three bridged river crossings and four
+  // static Dread camps. Unlike the old central fortified town, the player
+  // receives no walls, towers, barracks or garrison, and the enemy never
+  // sends raid waves against the settlement.
   {
-    const int W = world.width(), H = world.height();
-    std::vector<unsigned char> navBlocked(static_cast<size_t>(W * H), 0), visited(static_cast<size_t>(W * H), 0);
+    Engine world;
+    assert(world.width() == 288 && world.height() == 224);
+    assert(world.authored() == false);
+    assert(world.raidsEnabled() == false && world.wave() == 0 && world.waveTimer() == 0.0);
+    assert(world.tile(0, 0).terrain == Terrain::Cliff);
+    assert(world.tile(world.width(), world.height() / 2).terrain == Terrain::Void);
+    int water = 0, cobble = 0, sand = 0, corrupted = 0, maxElevation = 0, summitTiles = 0, slopes = 0;
+    for (int y = 0; y < world.height(); ++y) for (int x = 0; x < world.width(); ++x) {
+      const auto& cell = world.tile(x, y);
+      water += cell.terrain == Terrain::Water;
+      cobble += cell.terrain == Terrain::Cobble;
+      sand += cell.terrain == Terrain::Sand;
+      corrupted += cell.terrain == Terrain::Corrupted;
+      slopes += cell.slope();
+      maxElevation = std::max(maxElevation, cell.elevation);
+      summitTiles += cell.elevation == MaxElevation;
+    }
+    assert(water > 1000 && cobble > 350 && sand > 400 && corrupted > 1000);
+    assert(maxElevation == MaxElevation && summitTiles >= 20 && slopes > 20);
+    assert(world.decorations().size() >= 100);
+    assert(world.nodes().size() > 500);
+    assert(std::any_of(world.nodes().begin(), world.nodes().end(), [](const Node& node) { return node.amount >= 150; }));
+
+    const auto keep = std::find_if(world.buildings().begin(), world.buildings().end(), [](const Building& b) {
+      return b.kind == BuildingKind::Keep && b.faction == Faction::Player; });
+    const auto stronghold = std::find_if(world.buildings().begin(), world.buildings().end(), [](const Building& b) {
+      return b.kind == BuildingKind::Stronghold && b.faction == Faction::Enemy; });
+    assert(keep != world.buildings().end() && stronghold != world.buildings().end());
+    const double mapMidX = world.width() * TileSize * 0.5, mapMidY = world.height() * TileSize * 0.5;
+    // A modest hall in the south-east: east and south of the valley centre.
+    assert(keep->x - mapMidX > 60 * TileSize && keep->y - mapMidY > 35 * TileSize);
+    assert(world.tileAt(keep->x, keep->y).terrain == Terrain::Cobble);
+    assert(stronghold->x < mapMidX && stronghold->y < mapMidY);
+    assert(world.tileAt(stronghold->x, stronghold->y).elevation == 2);
+    assert(std::hypot(stronghold->x - keep->x, stronghold->y - keep->y) > 100 * TileSize);
+
+    int playerBuildings = 0, cottages = 0, fortificationsOrMilitary = 0, enemyBuildings = 0;
     for (const auto& b : world.buildings()) {
-      const double hx = b.width * TileSize * .5 + 7, hy = b.height * TileSize * .5 + 7;
-      const int x0 = std::max(0, int(std::ceil((b.x - hx) / TileSize - .5)));
-      const int x1 = std::min(W - 1, int(std::floor((b.x + hx) / TileSize - .5)));
-      const int y0 = std::max(0, int(std::ceil((b.y - hy) / TileSize - .5)));
-      const int y1 = std::min(H - 1, int(std::floor((b.y + hy) / TileSize - .5)));
-      for (int ty = y0; ty <= y1; ++ty) for (int tx = x0; tx <= x1; ++tx) navBlocked[static_cast<size_t>(ty * W + tx)] = 1;
+      if (b.faction == Faction::Enemy) { ++enemyBuildings; continue; }
+      ++playerBuildings;
+      if (b.kind == BuildingKind::Cottage) ++cottages;
+      if (b.kind == BuildingKind::Barracks || b.kind == BuildingKind::ArcheryRange ||
+          b.kind == BuildingKind::Watchtower || b.kind == BuildingKind::StoneWall ||
+          b.kind == BuildingKind::Blacksmith || b.kind == BuildingKind::SunSanctum) ++fortificationsOrMilitary;
     }
-    std::queue<std::pair<int, int>> open;
-    const int startX = W / 2, startY = H / 2 + 3;
-    visited[static_cast<size_t>(startY * W + startX)] = 1;
-    open.push({startX, startY});
-    constexpr int dxs[] = {1, -1, 0, 0}, dys[] = {0, 0, 1, -1};
-    while (!open.empty()) {
-      const auto [x, y] = open.front();
-      open.pop();
-      for (int d = 0; d < 4; ++d) {
-        const int nx = x + dxs[d], ny = y + dys[d];
-        if (nx < 0 || ny < 0 || nx >= W || ny >= H) continue;
-        const size_t idx = static_cast<size_t>(ny * W + nx);
-        if (visited[idx] || navBlocked[idx] || !world.canStep(x, y, nx, ny)) continue;
-        visited[idx] = 1;
-        open.push({nx, ny});
+    assert(playerBuildings == 5 && cottages == 3 && fortificationsOrMilitary == 0);
+    assert(enemyBuildings == 12);
+    assert(world.enemyBuildingsRemaining() == 12);
+    // No giant castle: the hall plus three cottages and a windmill is all the
+    // player owns. The small garrison is the Warden alone.
+    assert(world.populationCap() == 28);
+    int villagers = 0, playerSoldiers = 0, enemyWarlords = 0;
+    bool playerWarden = false;
+    for (const auto& u : world.units()) {
+      if (u.faction == Faction::Enemy) { enemyWarlords += u.kind == UnitKind::DreadWarlord; continue; }
+      if (u.kind == UnitKind::Villager) ++villagers;
+      else if (u.kind == UnitKind::Warden) playerWarden = true;
+      else ++playerSoldiers;
+    }
+    assert(villagers == 4 && playerWarden && playerSoldiers == 0 && enemyWarlords == 1);
+    // Nearby starter resources are visible from the hall's opening sight.
+    const int keepTx = int(keep->x / TileSize), keepTy = int(keep->y / TileSize);
+    assert(world.tile(keepTx, keepTy).visible);
+    int berriesNearHome = 0, stoneNearHome = 0, goldNearHome = 0;
+    for (const auto& n : world.nodes()) {
+      if (std::hypot(n.x - keep->x, n.y - keep->y) > 24 * TileSize || n.amount < 150) continue;
+      berriesNearHome += n.kind == NodeKind::Berry;
+      stoneNearHome += n.kind == NodeKind::Stone;
+      goldNearHome += n.kind == NodeKind::Gold;
+    }
+    assert(berriesNearHome >= 6 && stoneNearHome >= 6 && goldNearHome >= 3);
+
+    // Every building sits on uniform, flat, dry ground and every unit starts on walkable land.
+    for (const auto& b : world.buildings()) {
+      const int baseElev = world.tileAt(b.x, b.y).elevation;
+      const double hw = b.width * TileSize * .5 - 1, hh = b.height * TileSize * .5 - 1;
+      const int x0 = int(std::floor((b.x - hw) / TileSize)), x1 = int(std::floor((b.x + hw) / TileSize));
+      const int y0 = int(std::floor((b.y - hh) / TileSize)), y1 = int(std::floor((b.y + hh) / TileSize));
+      for (int ty = y0; ty <= y1; ++ty) for (int tx = x0; tx <= x1; ++tx) {
+        const auto& c = world.tile(tx, ty);
+        assert(c.dry() && !c.slope() && c.elevation == baseElev);
       }
     }
-    for (const auto& b : world.buildings()) if (b.faction == Faction::Enemy) {
-      const int bx = int(b.x / TileSize), by = int(b.y / TileSize);
-      bool reached = false;
-      for (int oy = -4; oy <= 4 && !reached; ++oy) for (int ox = -4; ox <= 4 && !reached; ++ox) {
-        const int tx = bx + ox, ty = by + oy;
-        if (tx >= 0 && ty >= 0 && tx < W && ty < H && visited[static_cast<size_t>(ty * W + tx)] &&
-            world.tile(tx, ty).elevation == world.tile(bx, by).elevation)
-          reached = true;
+    for (const auto& u : world.units()) assert(world.walkable(u.x, u.y));
+
+    // Everything of note is reachable on foot from Dawnmere's village lane:
+    // every Dread camp and structure, and the Level-3 Highcrown summit.
+    {
+      const int W = world.width(), H = world.height();
+      std::vector<unsigned char> navBlocked(static_cast<size_t>(W * H), 0), visited(static_cast<size_t>(W * H), 0);
+      for (const auto& b : world.buildings()) {
+        const double hx = b.width * TileSize * .5 + 7, hy = b.height * TileSize * .5 + 7;
+        const int x0 = std::max(0, int(std::ceil((b.x - hx) / TileSize - .5)));
+        const int x1 = std::min(W - 1, int(std::floor((b.x + hx) / TileSize - .5)));
+        const int y0 = std::max(0, int(std::ceil((b.y - hy) / TileSize - .5)));
+        const int y1 = std::min(H - 1, int(std::floor((b.y + hy) / TileSize - .5)));
+        for (int ty = y0; ty <= y1; ++ty) for (int tx = x0; tx <= x1; ++tx) navBlocked[static_cast<size_t>(ty * W + tx)] = 1;
       }
-      assert(reached);
+      std::queue<std::pair<int, int>> open;
+      const int startX = int(keep->x / TileSize), startY = int(keep->y / TileSize) + 3;
+      visited[static_cast<size_t>(startY * W + startX)] = 1;
+      open.push({startX, startY});
+      constexpr int dxs[] = {1, -1, 0, 0}, dys[] = {0, 0, 1, -1};
+      while (!open.empty()) {
+        const auto [x, y] = open.front();
+        open.pop();
+        for (int d = 0; d < 4; ++d) {
+          const int nx = x + dxs[d], ny = y + dys[d];
+          if (nx < 0 || ny < 0 || nx >= W || ny >= H) continue;
+          const size_t idx = static_cast<size_t>(ny * W + nx);
+          if (visited[idx] || navBlocked[idx] || !world.canStep(x, y, nx, ny)) continue;
+          visited[idx] = 1;
+          open.push({nx, ny});
+        }
+      }
+      for (const auto& b : world.buildings()) if (b.faction == Faction::Enemy) {
+        const int bx = int(b.x / TileSize), by = int(b.y / TileSize);
+        bool reached = false;
+        for (int oy = -4; oy <= 4 && !reached; ++oy) for (int ox = -4; ox <= 4 && !reached; ++ox) {
+          const int tx = bx + ox, ty = by + oy;
+          if (tx >= 0 && ty >= 0 && tx < W && ty < H && visited[static_cast<size_t>(ty * W + tx)] &&
+              world.tile(tx, ty).elevation == world.tile(bx, by).elevation) reached = true;
+        }
+        assert(reached);
+      }
+      bool reachedLevel3 = false;
+      for (int ty = 0; ty < H && !reachedLevel3; ++ty) for (int tx = 0; tx < W; ++tx)
+        if (visited[static_cast<size_t>(ty * W + tx)] && world.tile(tx, ty).elevation == MaxElevation) reachedLevel3 = true;
+      assert(reachedLevel3);
     }
-    bool reachedLevel3 = false;
-    for (int ty = 0; ty < H && !reachedLevel3; ++ty) for (int tx = 0; tx < W; ++tx)
-      if (visited[static_cast<size_t>(ty * W + tx)] && world.tile(tx, ty).elevation == MaxElevation) reachedLevel3 = true;
-    assert(reachedLevel3);
+
+    // Raid-free: simulate beyond the old 105-second raid interval. The Dread
+    // Horde stays in its camps: no wave arrives, no banner calls one, and even
+    // the early-raid horn cannot conjure one or pay its old gold bonus.
+    const auto countEnemyUnits = [&] {
+      return std::count_if(world.units().begin(), world.units().end(), [](const Unit& u) { return u.faction == Faction::Enemy; });
+    };
+    const int enemiesBeforeWait = countEnemyUnits();
+    for (int i = 0; i < 2300; ++i) world.update(0.05);
+    assert(world.wave() == 0 && world.waveNumber() == 0 && world.waveTimer() == 0.0);
+    assert(countEnemyUnits() == enemiesBeforeWait);
+    // The old horn paid 60 gold synchronously, even while paused. Neither the
+    // horn nor a following update may summon a raiding party here.
+    const int goldBeforeHorn = world.resources().gold;
+    world.callWaveEarly();
+    assert(world.resources().gold == goldBeforeHorn);
+    assert(countEnemyUnits() == enemiesBeforeWait);
+    world.update(0.05);
+    assert(world.wave() == 0 && countEnemyUnits() == enemiesBeforeWait);
+    assert(world.raidsEnabled() == false);
+    assert(world.save(testPath("radiant-realms-world.save")));
+    Engine resumed;
+    assert(resumed.load(testPath("radiant-realms-world.save")));
+    assert(resumed.width() == world.width() && resumed.height() == world.height());
+    assert(resumed.raidsEnabled() == false && resumed.wave() == 0 && resumed.waveTimer() == 0.0);
+    assert(resumed.enemyBuildingsRemaining() == 12);
+    assert(resumed.buildings().size() == world.buildings().size());
+    const int resumedEnemies = std::count_if(resumed.units().begin(), resumed.units().end(), [](const Unit& u) { return u.faction == Faction::Enemy; });
+    const int resumedGold = resumed.resources().gold;
+    resumed.callWaveEarly();
+    resumed.update(0.05);
+    assert(resumed.wave() == 0 && resumed.resources().gold >= resumedGold);
+    assert(std::count_if(resumed.units().begin(), resumed.units().end(), [](const Unit& u) { return u.faction == Faction::Enemy; }) == resumedEnemies);
   }
-  assert(std::any_of(world.nodes().begin(), world.nodes().end(), [](const Node& node) { return node.amount >= 150; }));
-  assert(world.save(testPath("radiant-realms-world.save")));
-  Engine resumed;
-  assert(resumed.load(testPath("radiant-realms-world.save")));
-  assert(resumed.width() == world.width() && resumed.height() == world.height());
 
   Engine waveTest(56, 40, 8);
   auto enemyCount = [&] { return std::count_if(waveTest.units().begin(), waveTest.units().end(), [](const Unit& u) { return u.faction == Faction::Enemy; }); };
@@ -420,7 +501,10 @@ int main() {
 
   Engine rallyTest(56, 40, 101);const auto rallyBarracks=std::find_if(rallyTest.buildings().begin(),rallyTest.buildings().end(),[](const Building&b){return b.faction==Faction::Player&&b.kind==BuildingKind::Barracks;});assert(rallyBarracks!=rallyTest.buildings().end());const int rallyBarracksId=rallyBarracks->id;double rallyX=-1,rallyY=-1;for(int y=0;y<rallyTest.height()&&rallyX<0;++y)for(int x=0;x<rallyTest.width();++x){const auto&t=rallyTest.tile(x,y);const double px=(x+.5)*TileSize,py=(y+.5)*TileSize;if(t.seen&&rallyTest.walkable(px,py)&&std::none_of(rallyTest.buildings().begin(),rallyTest.buildings().end(),[&](const Building&b){return std::abs(px-b.x)<b.width*TileSize*.5+8&&std::abs(py-b.y)<b.height*TileSize*.5+8;})){rallyX=px;rallyY=py;break;}}assert(rallyX>=0&&rallyTest.setRallyPoint(rallyBarracksId,rallyX,rallyY));assert(rallyTest.canSetRallyPoint(rallyTest.keepId())&&rallyTest.setRallyPoint(rallyTest.keepId(),rallyX,rallyY));assert(!rallyTest.setRallyPoint(rallyBarracksId,rallyBarracks->x,rallyBarracks->y));assert(!rallyTest.setRallyPoint(-1,rallyX,rallyY));assert(rallyTest.save(testPath("radiant-realms-rally.save")));Engine rallyLoaded(56,40,102);assert(rallyLoaded.load(testPath("radiant-realms-rally.save")));const auto loadedBarracks=std::find_if(rallyLoaded.buildings().begin(),rallyLoaded.buildings().end(),[&](const Building&b){return b.id==rallyBarracksId;});assert(loadedBarracks!=rallyLoaded.buildings().end()&&loadedBarracks->rallySet&&loadedBarracks->rallyX==rallyX&&loadedBarracks->rallyY==rallyY);assert(rallyLoaded.queueTraining(rallyBarracksId,UnitKind::Spearman));int rallyMaxUnitId=0;for(const auto&u:rallyLoaded.units())rallyMaxUnitId=std::max(rallyMaxUnitId,u.id);for(int i=0;i<150;++i)rallyLoaded.update(.05);const auto ralliedUnit=std::find_if(rallyLoaded.units().begin(),rallyLoaded.units().end(),[&](const Unit&u){return u.id>rallyMaxUnitId&&u.kind==UnitKind::Spearman;});assert(ralliedUnit!=rallyLoaded.units().end()&&ralliedUnit->order==UnitOrder::Move&&ralliedUnit->targetX==rallyX&&ralliedUnit->targetY==rallyY);
 
-  Engine longRun(0,0,245);for(int i=0;i<6000&&!longRun.won()&&!longRun.defeated();++i)longRun.update(.05);assert(longRun.waveNumber()>=2);for(const auto&u:longRun.units())assert(std::isfinite(u.x)&&std::isfinite(u.y)&&std::isfinite(u.hp));
+  // Long-run stability of the raid-free Verdant Frontier: the old default world
+  // was expected to have sent at least two waves by now; now the Dread Horde
+  // never marches, so the wave counter must stay at zero and nothing may become NaN.
+  Engine longRun(0,0,245);for(int i=0;i<6000&&!longRun.won()&&!longRun.defeated();++i)longRun.update(.05);assert(longRun.waveNumber()==0&&!longRun.won()&&!longRun.defeated()&&longRun.enemyBuildingsRemaining()==12);for(const auto&u:longRun.units())assert(std::isfinite(u.x)&&std::isfinite(u.y)&&std::isfinite(u.hp));
 
   Engine climate(28, 20, 91);
   for (int i = 0; i < 650; ++i) climate.update(.05);

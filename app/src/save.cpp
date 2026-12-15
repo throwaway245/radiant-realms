@@ -87,6 +87,9 @@ bool Engine::load(const std::string& path) {
     for (auto& u : units_) { int id; if (!(in >> id >> u.postX >> u.postY >> u.fleeTimer) || id != u.id) return false; u.fleeTimer = std::max(0.0, u.fleeTimer); }
   }
   for(auto&u:units_){auto blocked=[&](double x,double y){if(!walkable(x,y))return true;for(const auto&b:buildings_)if(std::abs(x-b.x)<b.width*TileSize*.5+7&&std::abs(y-b.y)<b.height*TileSize*.5+7)return true;return false;};if(!blocked(u.x,u.y))continue;const int ux=static_cast<int>(u.x/TileSize),uy=static_cast<int>(u.y/TileSize);double best=1e30,bx=u.x,by=u.y;for(int radius=1;radius<=18&&best==1e30;++radius)for(int dy=-radius;dy<=radius;++dy)for(int dx=-radius;dx<=radius;++dx)if(std::max(std::abs(dx),std::abs(dy))==radius){const int tx=ux+dx,ty=uy+dy;if(tx<=0||ty<=0||tx>=width_-1||ty>=height_-1)continue;const double x=(tx+.5)*TileSize,y=(ty+.5)*TileSize;if(!blocked(x,y)){const double d=std::hypot(u.x-x,u.y-y);if(d<best){best=d;bx=x;by=y;}}}if(best<1e30){u.x=bx;u.y=by;u.path.clear();u.pathIndex=0;}}
+  // The authored Verdant Frontier test level is permanently raid-free, even
+  // when resuming a save created before raids were switched off.
+  if (!raidsEnabled_) { raidTimer_ = 0.0; wave_ = 0; }
   selectedBuildingId_=keepId_;
   updateFog();return true;
 }

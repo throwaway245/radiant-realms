@@ -65,7 +65,7 @@ FetchContent_MakeAvailable(SDL3)
 FetchContent_Declare(SDL3_image URL https://codeload.github.com/libsdl-org/SDL_image/tar.gz/refs/tags/release-3.4.10)
 FetchContent_MakeAvailable(SDL3_image)
 
-add_library(radiant_engine src/engine.cpp src/level.cpp src/level_editor.cpp src/presentation.cpp src/save.cpp src/sound.cpp)
+add_library(radiant_engine src/engine.cpp src/dawnmere.cpp src/level.cpp src/level_editor.cpp src/presentation.cpp src/save.cpp src/sound.cpp)
 target_include_directories(radiant_engine PUBLIC include)
 if(MSVC)
   target_compile_options(radiant_engine PRIVATE /W4)
