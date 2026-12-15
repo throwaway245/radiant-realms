@@ -22,6 +22,7 @@
 #include "radiant/sdl_compat.hpp"
 #include "radiant/gpu_canvas.hpp"
 #include "radiant/main_menu.hpp"
+#include "radiant/studio_splash.hpp"
 #include <SDL3_image/SDL_image.h>
 #include <memory>
 #endif
@@ -2163,12 +2164,21 @@ int runFrontend() {
   RRAtom wmDelete=rrQuitToken(display,"WM_DELETE_WINDOW",False);rrRegisterQuit(display,window,&wmDelete,1);
   RRSizeHints hints{};hints.flags=PMinSize;hints.min_width=DesignW;hints.min_height=DesignH;rrSetMinimumSize(display,window,&hints);
   rrShowWindow(display,window);
+  StudioSplash studioSplash;
+  if (!std::getenv("RR_SCREENSHOT")) beginStudioSplash(studioSplash, display, window);
   Frontend ui(display,screen,window);
   if(!ui.graphicsReady){
     std::cerr<<"Could not initialize the required SDL_GPU scene renderer.\n";
+    studioSplash.canvas.reset();
     ui.shutdownGraphics();rrDestroyWindow(display,window);rrCloseDisplay(display);return 1;
   }
-  gameAudio.open();bool running=true;
+  gameAudio.open();
+  if (studioSplash.canvas) {
+    finishStudioSplash(studioSplash, display, window);
+    SDL_WaitForGPUIdle(display->gpu);
+    studioSplash.canvas.reset();
+  }
+  bool running=true;
   auto previous=std::chrono::steady_clock::now(),lastSave=previous;
   while(running && !ui.exitRequested){
     const auto frameStart=std::chrono::steady_clock::now();

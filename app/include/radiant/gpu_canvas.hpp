@@ -29,7 +29,7 @@ public:
   bool spriteMasked(const std::string& key, int x, int y, int width, int height,
                     bool flip, Uint8 opacity, const Uint8* fogMask,
                     int fogWidth, int fogHeight);
-  bool present(SDL_Window* window);
+  bool present(SDL_Window* window, std::uint32_t letterboxColor = 0xff080a10u);
   bool readPixels(std::vector<Uint8>& pixels, SDL_PixelFormat& format);
   void shutdown();
   bool ready() const { return ready_; }
