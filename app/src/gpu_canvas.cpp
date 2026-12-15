@@ -44,12 +44,14 @@ GpuCanvas::GpuCanvas(SDL_GPUDevice* device) : device_(device) { instances_.reser
 GpuCanvas::~GpuCanvas() { shutdown(); }
 
 bool GpuCanvas::initialize(const std::unordered_map<std::string, ImageView>& images,
-                           int width, int height, SDL_Window* window, const char* shaderDirectory) {
+                           int width, int height, SDL_Window* window, const char* shaderDirectory,
+                           bool directToWindow) {
   if (!device_ || !shaderDirectory) return false;
+  directToWindow_ = directToWindow;
   width_ = std::max(1, width); height_ = std::max(1, height);
   if (!createPipeline(shaderDirectory, window) || !createAtlas(images) ||
       !ensureInstanceCapacity(instanceCapacity_) || !createQuadBuffer() ||
-      !createCanvasTarget() || !createPresentationBuffer()) {
+      (!directToWindow_ && (!createCanvasTarget() || !createPresentationBuffer()))) {
     shutdown();
     return false;
   }
@@ -108,7 +110,8 @@ bool GpuCanvas::createPipeline(const char* shaderDirectory, SDL_Window* window) 
   if (!pipeline_) { SDL_Log("SDL_GPU pipeline creation failed: %s", SDL_GetError()); return false; }
 
   SDL_GPUSamplerCreateInfo sampler{};
-  sampler.min_filter = SDL_GPU_FILTER_NEAREST; sampler.mag_filter = SDL_GPU_FILTER_NEAREST;
+  const SDL_GPUFilter filter = directToWindow_ ? SDL_GPU_FILTER_LINEAR : SDL_GPU_FILTER_NEAREST;
+  sampler.min_filter = sampler.mag_filter = filter;
   sampler.mipmap_mode = SDL_GPU_SAMPLERMIPMAPMODE_NEAREST;
   sampler.address_mode_u = sampler.address_mode_v = sampler.address_mode_w = SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
   sampler.max_anisotropy = 1.0f; sampler.compare_op = SDL_GPU_COMPAREOP_ALWAYS;
@@ -266,6 +269,10 @@ bool GpuCanvas::ensureInstanceCapacity(std::size_t instances) {
 void GpuCanvas::resize(int width, int height) {
   width = std::max(1, width); height = std::max(1, height);
   if (width == width_ && height == height_) return;
+  if (directToWindow_) {
+    width_ = width; height_ = height;
+    return;
+  }
   SDL_WaitForGPUIdle(device_);
   width_ = width; height_ = height;
   createCanvasTarget();
@@ -349,7 +356,7 @@ bool GpuCanvas::spriteMasked(const std::string& key, int x, int y, int width, in
 }
 
 bool GpuCanvas::present(SDL_Window* window, std::uint32_t letterboxColor) {
-  if (!ready_ || !window) return false;
+  if (!ready_ || directToWindow_ || !window) return false;
   SDL_GPUCommandBuffer* command = SDL_AcquireGPUCommandBuffer(device_);
   if (!command) return false;
   SDL_GPUTexture* swapchain = nullptr; Uint32 pixelWidth = 0, pixelHeight = 0;
@@ -413,6 +420,70 @@ bool GpuCanvas::present(SDL_Window* window, std::uint32_t letterboxColor) {
   SDL_BindGPUFragmentSamplers(output, 0, &presentSampler, 1);
   SDL_DrawGPUPrimitives(output, 4, 1, 0, 0);
   SDL_EndGPURenderPass(output);
+  return SDL_SubmitGPUCommandBuffer(command);
+}
+
+bool GpuCanvas::presentDirect(SDL_Window* window, std::uint32_t clearColor) {
+  if (!ready_ || !directToWindow_ || !window) return false;
+  SDL_GPUCommandBuffer* command = SDL_AcquireGPUCommandBuffer(device_);
+  if (!command) return false;
+  SDL_GPUTexture* swapchain = nullptr;
+  Uint32 pixelWidth = 0, pixelHeight = 0;
+  if (!SDL_AcquireGPUSwapchainTexture(command, window, &swapchain, &pixelWidth, &pixelHeight)) {
+    SDL_CancelGPUCommandBuffer(command);
+    return false;
+  }
+  if (!swapchain) return SDL_SubmitGPUCommandBuffer(command);
+
+  if (!instances_.empty()) {
+    if (!ensureInstanceCapacity(instances_.size())) {
+      SDL_CancelGPUCommandBuffer(command);
+      return false;
+    }
+    void* memory = SDL_MapGPUTransferBuffer(device_, instanceUpload_, true);
+    if (!memory) {
+      SDL_CancelGPUCommandBuffer(command);
+      return false;
+    }
+    const Uint32 byteSize = static_cast<Uint32>(instances_.size() * sizeof(Instance));
+    std::memcpy(memory, instances_.data(), byteSize);
+    SDL_UnmapGPUTransferBuffer(device_, instanceUpload_);
+    SDL_GPUCopyPass* copy = SDL_BeginGPUCopyPass(command);
+    if (!copy) {
+      SDL_CancelGPUCommandBuffer(command);
+      return false;
+    }
+    const SDL_GPUTransferBufferLocation source{instanceUpload_, 0};
+    const SDL_GPUBufferRegion destination{instanceBuffer_, 0, byteSize};
+    SDL_UploadToGPUBuffer(copy, &source, &destination, true);
+    SDL_EndGPUCopyPass(copy);
+  }
+
+  SDL_GPUColorTargetInfo target{};
+  target.texture = swapchain;
+  target.clear_color = {static_cast<float>((clearColor >> 16) & 255) / 255.0f,
+                        static_cast<float>((clearColor >> 8) & 255) / 255.0f,
+                        static_cast<float>(clearColor & 255) / 255.0f,
+                        static_cast<float>((clearColor >> 24) & 255) / 255.0f};
+  target.load_op = SDL_GPU_LOADOP_CLEAR;
+  target.store_op = SDL_GPU_STOREOP_STORE;
+  SDL_GPURenderPass* pass = SDL_BeginGPURenderPass(command, &target, 1, nullptr);
+  if (!pass) {
+    SDL_CancelGPUCommandBuffer(command);
+    return false;
+  }
+  if (!instances_.empty()) {
+    const SDL_GPUViewport viewport{0.0f, 0.0f, static_cast<float>(pixelWidth),
+                                   static_cast<float>(pixelHeight), 0.0f, 1.0f};
+    SDL_SetGPUViewport(pass, &viewport);
+    SDL_BindGPUGraphicsPipeline(pass, pipeline_);
+    const SDL_GPUBufferBinding bindings[] = {{quadBuffer_, 0}, {instanceBuffer_, 0}};
+    SDL_BindGPUVertexBuffers(pass, 0, bindings, 2);
+    const SDL_GPUTextureSamplerBinding atlasSampler{atlas_, sampler_};
+    SDL_BindGPUFragmentSamplers(pass, 0, &atlasSampler, 1);
+    SDL_DrawGPUPrimitives(pass, 4, static_cast<Uint32>(instances_.size()), 0, 0);
+  }
+  SDL_EndGPURenderPass(pass);
   return SDL_SubmitGPUCommandBuffer(command);
 }
 

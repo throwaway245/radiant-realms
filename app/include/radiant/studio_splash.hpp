@@ -10,8 +10,9 @@
 namespace radiant {
 
 struct StudioSplash {
-  std::unique_ptr<GpuCanvas> canvas;
-  int x{}, y{}, size{};
+  std::unique_ptr<GpuCanvas> renderer;
+  int imageWidth{}, imageHeight{};
+  int x{}, y{}, width{}, height{};
   std::chrono::steady_clock::time_point minimumHoldUntil{};
 };
 

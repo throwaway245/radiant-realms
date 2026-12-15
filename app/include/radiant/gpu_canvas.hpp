@@ -20,7 +20,8 @@ public:
   GpuCanvas& operator=(const GpuCanvas&) = delete;
 
   bool initialize(const std::unordered_map<std::string, ImageView>& images,
-                  int width, int height, SDL_Window* window, const char* shaderDirectory);
+                  int width, int height, SDL_Window* window, const char* shaderDirectory,
+                  bool directToWindow = false);
   void resize(int width, int height);
   void beginFrame(std::uint32_t clearColor);
   void fill(int x, int y, int width, int height, std::uint32_t argb, Uint8 opacity = 255);
@@ -30,6 +31,7 @@ public:
                     bool flip, Uint8 opacity, const Uint8* fogMask,
                     int fogWidth, int fogHeight);
   bool present(SDL_Window* window, std::uint32_t letterboxColor = 0xff080a10u);
+  bool presentDirect(SDL_Window* window, std::uint32_t clearColor);
   bool readPixels(std::vector<Uint8>& pixels, SDL_PixelFormat& format);
   void shutdown();
   bool ready() const { return ready_; }
@@ -68,6 +70,7 @@ private:
   int width_{}, height_{};
   std::uint32_t clearColor_{0xff10151b};
   bool ready_{};
+  bool directToWindow_{};
   FillMerge lastFill_{};
   std::unordered_map<std::string, AtlasRect> atlasRects_;
   std::vector<Instance> instances_;
