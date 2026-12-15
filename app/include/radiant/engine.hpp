@@ -148,6 +148,7 @@ class Engine {
   int keepTier() const { return keepTier_; }
   int population() const;
   int populationCap() const;
+  bool wavesEnabled() const { return wavesEnabled_; }
   int waveNumber() const { return wave_; }
   double waveTimer() const { return raidTimer_; }
   double heroCooldown() const;
@@ -205,7 +206,7 @@ class Engine {
   SoundEngine sound_;
   ArmyStance stance_{ArmyStance::Defend};
   int speed_{1};
-  bool winter_{false}, paused_{false}, defeated_{false}, won_{false};
+  bool wavesEnabled_{true}, winter_{false}, paused_{false}, defeated_{false}, won_{false};
   void resetState();
   void generateWorld();
   void addBuilding(BuildingKind kind, Faction faction, double x, double y, double progress = 1.0);
