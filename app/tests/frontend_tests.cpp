@@ -1,6 +1,7 @@
 #include "radiant/arc_lands_palette.hpp"
 #include "radiant/sdl_compat.hpp"
 #include "radiant/main_menu.hpp"
+#include "radiant/shadow.hpp"
 
 #include <algorithm>
 #include <cassert>
@@ -151,6 +152,90 @@ int main(int argc, char** argv) {
                                             static_cast<std::uint8_t>(sample));
       assert(std::find(kColors.begin(), kColors.end(), snapped) != kColors.end());
     }
+  }
+
+  // Procedural contact shadows must be horizontally stretched, symmetric,
+  // palette-colored radial gradients that peak at the center and fade to zero
+  // at the outer border, and scale monotonically with object size.
+  {
+    namespace shadow = radiant::shadow;
+    assert(shadow::kTextureWidth > shadow::kTextureHeight);
+    assert(shadow::falloff(0.0) == 1.0);
+    assert(shadow::falloff(-0.5) == 1.0);
+    assert(shadow::falloff(1.0) == 0.0);
+    assert(shadow::falloff(2.0) == 0.0);
+    double prev = shadow::falloff(0.0);
+    for (int i = 1; i <= 20; ++i) {
+      const double r = i / 20.0;
+      const double cur = shadow::falloff(r * r);
+      assert(cur < prev);
+      prev = cur;
+    }
+
+    const int w = shadow::kTextureWidth;
+    const int h = shadow::kTextureHeight;
+    const auto tex = shadow::buildTexture(w, h);
+    assert(tex.size() == static_cast<std::size_t>(w) * static_cast<std::size_t>(h));
+    const auto pixel = [&](int px, int py) {
+      return tex[static_cast<std::size_t>(py) * static_cast<std::size_t>(w) + static_cast<std::size_t>(px)];
+    };
+    const auto alpha = [&](int px, int py) { return (pixel(px, py) >> 24) & 0xffu; };
+
+    assert(alpha(w / 2, h / 2) == 255u);
+    assert(alpha(w / 2 - 1, h / 2 - 1) == 255u);
+    for (int px = 0; px < w; ++px) {
+      assert(alpha(px, 0) == 0u && alpha(px, h - 1) == 0u);
+    }
+    for (int py = 0; py < h; ++py) {
+      assert(alpha(0, py) == 0u && alpha(w - 1, py) == 0u);
+    }
+    for (int py = 0; py < h; ++py) {
+      for (int px = 0; px < w; ++px) {
+        assert((pixel(px, py) & 0x00ffffffu) == shadow::kColor);
+        assert(pixel(px, py) == pixel(w - 1 - px, py));
+        assert(pixel(px, py) == pixel(px, h - 1 - py));
+      }
+    }
+    // Alpha decreases monotonically outward along both axes and the diagonal.
+    for (int px = w / 2 + 1; px < w; ++px) {
+      assert(alpha(px, h / 2) <= alpha(px - 1, h / 2));
+    }
+    for (int py = h / 2 + 1; py < h; ++py) {
+      assert(alpha(w / 2, py) <= alpha(w / 2, py - 1));
+    }
+    for (int step = 1; step < h / 2; ++step) {
+      assert(alpha(w / 2 + step * 2, h / 2 + step) <= alpha(w / 2 + (step - 1) * 2, h / 2 + step - 1));
+    }
+    // Intermediate values verify a true gradient rather than a flat disc.
+    const auto midAlpha = alpha(w / 2 + w / 4, h / 2);
+    assert(midAlpha > 30u && midAlpha < 225u);
+
+    // Odd, non-power-of-two sizes remain symmetric and invalid sizes return empty.
+    const auto odd = shadow::buildTexture(15, 9);
+    assert(odd.size() == 15u * 9u);
+    for (int py = 0; py < 9; ++py) {
+      for (int px = 0; px < 15; ++px) {
+        assert(odd[static_cast<std::size_t>(py * 15 + px)] ==
+               odd[static_cast<std::size_t>(py * 15 + (14 - px))]);
+        assert(odd[static_cast<std::size_t>(py * 15 + px)] ==
+               odd[static_cast<std::size_t>((8 - py) * 15 + px)]);
+      }
+    }
+    assert(shadow::buildTexture(0, 10).empty());
+    assert(shadow::buildTexture(10, -1).empty());
+
+    const auto small = shadow::ellipseForWidth(100, 200, 16.0);
+    const auto medium = shadow::ellipseForWidth(100, 200, 48.0);
+    const auto large = shadow::ellipseForWidth(100, 200, 120.0);
+    assert(small.cx == 100 && small.cy == 200);
+    assert(small.width > small.height && small.height >= 1);
+    assert(medium.width > small.width && medium.height > small.height);
+    assert(large.width > medium.width && large.height > medium.height);
+    assert(large.width > large.height);
+    const auto tiny = shadow::ellipseForWidth(10, 20, 1.0, 1.0, 2.0, 1.5);
+    assert(tiny.width > tiny.height && tiny.height >= 1 && tiny.opacity == 1.0);
+    const auto empty = shadow::ellipseForWidth(10, 20, 0.0);
+    assert(empty.width == 0 && empty.height == 0 && empty.opacity == 0.0);
   }
 
   rrCloseDisplay(display);
