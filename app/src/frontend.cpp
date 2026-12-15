@@ -1288,7 +1288,7 @@ struct Frontend {
     const int bw[5]={44,30,34,34,26};const int bx=uiW-12-196;int bxv=bx;
     bevel(bxv,10,bw[0],22,"#2f3542");text(bxv+7,25,game.paused()?"PLAY":"HOLD","#d7d1c3");
     bevel(bxv+48,10,bw[1],22,"#2f3542");text(bxv+56,25,"x"+std::to_string(game.speed()),"#d7d1c3");
-    bevel(bxv+82,10,bw[2],22,"#2f3542");text(bxv+88,25,"HORN","#d7d1c3");
+    bevel(bxv+82,10,bw[2],22,game.raidsEnabled()?"#2f3542":"#28302f");text(bxv+88,25,game.raidsEnabled()?"HORN":"CALM",game.raidsEnabled()?"#d7d1c3":"#8fb08f");
     bevel(bxv+120,10,bw[3],22,audioMuted()?"#4a3238":"#2f3542");text(bxv+126,25,audioMuted()?"SFX0":"SFX1",audioMuted()?"#8d6a6d":"#d7d1c3");
     bevel(bxv+158,10,bw[4],22,"#2f3542");text(bxv+167,25,"?","#d7d1c3");
   }
@@ -1312,13 +1312,23 @@ struct Frontend {
   void drawRaidWatch(){
     const int w=200,x=uiW-w-24,y=HEADER+16;
     panel(x,y,w,62);
-    rect(x+10,y+14,34,34,"#40323b","#76564f");iconSwords(x+27,y+31,1);
-    text(x+52,y+18,"NEXT RAID","#b8a59a");
-    pixelText(x+52,y+31,clockString(game.waveTimer()),game.waveTimer()<16?"#e36f63":"#e3a087");
-    text(x+w-14-6*static_cast<int>(("WAVE "+std::to_string(game.wave()+1)).size()),y+18,"WAVE "+std::to_string(game.wave()+1),"#ad9b98");
-    const double interval=105.0;
-    rect(x+10,y+52,w-20,3,"#352e39");rect(x+10,y+52,static_cast<int>((w-20)*std::clamp(game.waveTimer()/interval,0.0,1.0)),3,"#a5695d");
-    text(x+10,y+50,"","#ad9b98");
+    rect(x+10,y+14,34,34,game.raidsEnabled()?"#40323b":"#2f3b33",game.raidsEnabled()?"#76564f":"#6f8f6a");
+    if(game.raidsEnabled())iconSwords(x+27,y+31,1);else iconShield(x+27,y+31,1);
+    if(game.raidsEnabled()){
+      text(x+52,y+18,"NEXT RAID","#b8a59a");
+      pixelText(x+52,y+31,clockString(game.waveTimer()),game.waveTimer()<16?"#e36f63":"#e3a087");
+      text(x+w-14-6*static_cast<int>(("WAVE "+std::to_string(game.wave()+1)).size()),y+18,"WAVE "+std::to_string(game.wave()+1),"#ad9b98");
+      const double interval=105.0;
+      rect(x+10,y+52,w-20,3,"#352e39");rect(x+10,y+52,static_cast<int>((w-20)*std::clamp(game.waveTimer()/interval,0.0,1.0)),3,"#a5695d");
+      text(x+10,y+50,"","#ad9b98");
+    }else{
+      // The rebuilt test level is peaceful: no Dread Horde marches on the hamlet.
+      text(x+52,y+18,"RAID WATCH","#9ec79b");
+      pixelText(x+52,y+31,"NO RAIDS","#b9d9a4");
+      text(x+w-14-6*static_cast<int>(std::string("QUIET").size()),y+18,"QUIET","#8f9499");
+      rect(x+10,y+52,w-20,3,"#352e39");rect(x+10,y+52,w-20,3,"#5c8a5f");
+      text(x+14,y+36,"","#ad9b98");
+    }
   }
 
 
@@ -1375,9 +1385,9 @@ struct Frontend {
     if(game.relicChoicePending())tip="Choose your relic to continue.";
     else if(!game.builtLumberCamp()&&game.resources().wood>=55)tip="Open BUILD and place a Lumber Camp on open ground.";
     else if(!game.builtLumberCamp())tip="Gather 55 wood, then build a Lumber Camp.";
-    else if(game.trainedSoldiers()<2)tip="Queue two soldiers from ARMY to man the walls.";
-    else if(game.enemyBuildingsRemaining()>0)tip="Scout outward - raider camps hide in the fog.";
-    else tip="The frontier is quiet... for now.";
+    else if(game.trainedSoldiers()<2)tip="Queue two soldiers from ARMY to guard the hamlet.";
+    else if(game.enemyBuildingsRemaining()>0)tip=game.raidsEnabled()?"Scout outward - raider camps hide in the fog.":"Scout outward - the Horde still holds the frontier.";
+    else tip=game.raidsEnabled()?"The frontier is quiet... for now.":"The frontier is yours. The hamlet can grow.";
     if(textWidth(tip)>w-44){const auto mid=tip.rfind(' ',tip.size()/2);const std::string first=tip.substr(0,mid==std::string::npos?tip.size()/2:mid),second=tip.substr(mid==std::string::npos?tip.size()/2:mid+1);
       text(x+34,y+18,first,"#bfb7a5");text(x+34,y+32,second,"#bfb7a5");}
     else text(x+34,y+24,tip,"#bfb7a5");
@@ -1458,7 +1468,7 @@ struct Frontend {
       text(x+32,gy,labels[i],done?"#a8bc8b":"#e1d3b8");
       if(i==1)text(x+w-30,gy,std::to_string(std::min(2,game.trainedSoldiers()))+"/2","#a6aaac");}
     line(x+14,y+126,x+w-14,y+126,"#3d3c46");
-    text(x+14,y+144,"ARC LANDS     WAVE "+std::to_string(game.wave()+1),"#6f7079");
+    text(x+14,y+144,game.raidsEnabled()?"ARC LANDS     WAVE "+std::to_string(game.wave()+1):"ARC LANDS     AT PEACE","#6f7079");
   }
 
   std::vector<std::uint32_t> minimapCache; std::uint32_t minimapSignature{};

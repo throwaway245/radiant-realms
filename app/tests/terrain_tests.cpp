@@ -42,7 +42,7 @@ void generatedMaps() {
       }
     }
     assert(summits > 20 && faces > 0 && openings > 0);
-    if (game.width() == 224) assert(highest == MaxElevation);
+    if (game.width() == 248) assert(highest == MaxElevation);
   }
 }
 

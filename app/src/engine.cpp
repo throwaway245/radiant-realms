@@ -125,6 +125,7 @@ void Engine::startLevel(const Level& level, LevelMode mode) {
   authored_ = true;
   resetState();
   paused_ = mode == LevelMode::Edit;
+  raidsEnabled_ = true;  // Authored playtests keep the raid-wave rules.
   tiles_.resize(width_ * height_);
   for (int y = 0; y < height_; ++y) {
     for (int x = 0; x < width_; ++x) {
@@ -169,62 +170,30 @@ void Engine::restart(){
   height_ = originalHeight_;
   authored_ = false;
   resetState();
+  // The authored test level never sends raid waves; custom playtests still do.
+  raidsEnabled_ = !defaultWorld_;
   generateWorld();
   const double cx=homeX_,cy=homeY_,t=TileSize;
-  addBuilding(BuildingKind::Keep,Faction::Player,cx,cy);keepId_=buildings_.back().id;selectedBuildingId_=keepId_;
+  // The test level opens on a small south-east hamlet; custom maps keep a
+  // centred keep so playtests stay symmetric.
+  const double kx=defaultWorld_?cx+frontier::VillageX*t:cx,ky=defaultWorld_?cy+frontier::VillageY*t:cy;
+  addBuilding(BuildingKind::Keep,Faction::Player,kx,ky);keepId_=buildings_.back().id;selectedBuildingId_=keepId_;
   if(defaultWorld_){
-    // Sunhaven: a fortified Arc Lands market town organized into four distinct
-    // quarters with open cardinal avenues, corner bastions, and outer watchtowers.
+    // A small south-east hamlet instead of a giant walled castle: the Keep hall
+    // stands on the market square with four cottages, a windmill, a timber yard
+    // and a barracks around it, all fenced by open farmland.
     const std::pair<BuildingKind,std::pair<double,double>> town[]={
-      // Northwest Quarter — Garrison & Forge
-      {BuildingKind::Barracks,{-10.5,-5.0}},
-      {BuildingKind::Blacksmith,{-5.5,-13.0}},
-      {BuildingKind::Cottage,{-6.0,-9.5}},
-      {BuildingKind::Cottage,{-12.5,-10.5}},
-      // Northeast Quarter — Residences, Mill & Quarry Yard
-      {BuildingKind::Cottage,{6.5,-6.0}},
-      {BuildingKind::Cottage,{11.5,-6.5}},
-      {BuildingKind::Cottage,{6.5,-12.0}},
-      {BuildingKind::Windmill,{15.5,-5.5}},
-      {BuildingKind::Quarry,{15.5,-12.0}},
-      // Southwest Quarter — Archery Grounds & Timber Yard
-      {BuildingKind::ArcheryRange,{-10.5,5.5}},
-      {BuildingKind::Cottage,{-6.0,10.0}},
-      {BuildingKind::Cottage,{-12.0,11.5}},
-      {BuildingKind::LumberCamp,{-16.5,10.5}},
-      // Southeast Quarter — Sanctuary Promenade & Granary
-      {BuildingKind::SunSanctum,{7.5,6.0}},
-      {BuildingKind::Windmill,{15.0,6.0}},
-      {BuildingKind::Cottage,{6.5,12.0}},
-      {BuildingKind::Cottage,{12.5,12.0}},
-      // Corner Bastion Watchtowers & Forward Road Outposts
-      {BuildingKind::Watchtower,{-21.0,-17.0}},
-      {BuildingKind::Watchtower,{21.0,-17.0}},
-      {BuildingKind::Watchtower,{-21.0,17.0}},
-      {BuildingKind::Watchtower,{21.0,17.0}},
-      {BuildingKind::Watchtower,{-5.0,23.0}},
-      {BuildingKind::Watchtower,{25.0,-21.0}},
+      {BuildingKind::Cottage,{-4.5,-4.5}},
+      {BuildingKind::Cottage,{-4.5,4.5}},
+      {BuildingKind::Cottage,{4.5,-4.5}},
+      {BuildingKind::Cottage,{4.5,4.5}},
+      {BuildingKind::Windmill,{0.0,-6.8}},
+      {BuildingKind::LumberCamp,{6.8,-6.8}},
+      {BuildingKind::Barracks,{0.0,6.8}},
     };
     for(const auto&entry:town){
-      addBuilding(entry.first,Faction::Player,cx+entry.second.first*t,cy+entry.second.second*t);
-      if(entry.first==BuildingKind::Barracks){buildings_.back().rallyX=cx-7.5*t;buildings_.back().rallyY=cy-1.0*t;}
-      else if(entry.first==BuildingKind::ArcheryRange){buildings_.back().rallyX=cx-7.5*t;buildings_.back().rallyY=cy+2.5*t;}
-    }
-    // Contiguous fortified curtain wall flush with the 4 corner Watchtowers,
-    // leaving wide 6-tile-clear gateways on all four cardinal roads.
-    for(int step=3;step<=19;++step){
-      const double d=step+0.5;
-      addBuilding(BuildingKind::StoneWall,Faction::Player,cx-d*t,cy-17.0*t);
-      addBuilding(BuildingKind::StoneWall,Faction::Player,cx+d*t,cy-17.0*t);
-      addBuilding(BuildingKind::StoneWall,Faction::Player,cx-d*t,cy+17.0*t);
-      addBuilding(BuildingKind::StoneWall,Faction::Player,cx+d*t,cy+17.0*t);
-    }
-    for(int step=3;step<=15;++step){
-      const double d=step+0.5;
-      addBuilding(BuildingKind::StoneWall,Faction::Player,cx-21.0*t,cy-d*t);
-      addBuilding(BuildingKind::StoneWall,Faction::Player,cx-21.0*t,cy+d*t);
-      addBuilding(BuildingKind::StoneWall,Faction::Player,cx+21.0*t,cy-d*t);
-      addBuilding(BuildingKind::StoneWall,Faction::Player,cx+21.0*t,cy+d*t);
+      addBuilding(entry.first,Faction::Player,kx+entry.second.first*t,ky+entry.second.second*t);
+      if(entry.first==BuildingKind::Barracks){buildings_.back().rallyX=kx-2.5*t;buildings_.back().rallyY=ky+2.2*t;}
     }
     // Four distinct Enemy Camps across the frontier (10 enemy structures total):
     // 1. Dreadspire Acropolis (NE): Stronghold on the L2 summit, 2 Huts + 2 Towers on L1.
@@ -252,25 +221,22 @@ void Engine::restart(){
   }
   if(defaultWorld_){
     const WorkerRole roles[]={
-      WorkerRole::Wood,WorkerRole::Wood,WorkerRole::Wood,
-      WorkerRole::Food,WorkerRole::Food,WorkerRole::Food,
-      WorkerRole::Stone,WorkerRole::Stone,WorkerRole::Gold,WorkerRole::Build};
+      WorkerRole::Wood,WorkerRole::Wood,WorkerRole::Food,
+      WorkerRole::Food,WorkerRole::Stone,WorkerRole::Gold};
     const double posts[][2]={
-      {-14.5,11.0},{-18.5,7.5},{-18.0,-8.0},
-      {13.0,-3.5},{13.0,7.5},{4.0,-14.0},
-      {18.0,-11.5},{17.5,-9.0},{-16.5,2.5},{-3.5,-11.0}};
+      {-11.5,-7.5},{-13.5,3.5},{11.5,-9.5},
+      {13.5,3.5},{-14.5,-13.0},{13.5,12.0}};
     for(size_t i=0;i<std::size(roles);++i){
-      addUnit(UnitKind::Villager,Faction::Player,cx+posts[i][0]*t,cy+posts[i][1]*t);
+      addUnit(UnitKind::Villager,Faction::Player,kx+posts[i][0]*t,ky+posts[i][1]*t);
       units_.back().role=roles[i];
       workerRoles_[index(roles[i])]++;
     }
-    addUnit(UnitKind::Warden,Faction::Player,cx+0.5*t,cy+3.4*t);
+    addUnit(UnitKind::Warden,Faction::Player,kx+0.5*t,ky+3.6*t);
     const std::pair<UnitKind,std::pair<double,double>> garrison[]={
-      {UnitKind::Spearman,{-1.6,15.0}},{UnitKind::Spearman,{1.6,15.0}},
-      {UnitKind::Spearman,{18.5,-1.4}},{UnitKind::Spearman,{-18.5,1.4}},
-      {UnitKind::Archer,{-1.6,-15.0}},{UnitKind::Archer,{18.5,1.6}},
+      {UnitKind::Spearman,{-3.6,10.5}},{UnitKind::Spearman,{3.6,10.5}},
+      {UnitKind::Archer,{-0.6,-10.5}},
     };
-    for(const auto&g:garrison)addUnit(g.first,Faction::Player,cx+g.second.first*t,cy+g.second.second*t);
+    for(const auto&g:garrison)addUnit(g.first,Faction::Player,kx+g.second.first*t,ky+g.second.second*t);
   }else{
     const WorkerRole roles[]={WorkerRole::Wood,WorkerRole::Wood,WorkerRole::Food,WorkerRole::Stone};
     const double posts[][2]={{-6.18,-.40},{-7.30,1.30},{6.52,.56},{-1.52,-3.13}};
@@ -387,7 +353,8 @@ void Engine::generateWorld(){
       if(!c.dry()||c.slope()||c.terrain==Terrain::Dirt||c.terrain==Terrain::Cobble||c.terrain==Terrain::Sand)return false;
       if(allowMeadowOnly&&c.terrain!=Terrain::Meadow)return false;
       const int dx=x-cx,dy=y-cy;
-      if(std::abs(dx)<=24&&std::abs(dy)<=20)return false; // keep Sunhaven & ring road open
+      // Keep the south-east hamlet, its green and loop road clear of trees.
+      if(std::hypot(dx-frontier::VillageX,dy-frontier::VillageY)<=20)return false;
       // Keep town farmsteads and enemy camp hearts clear of forest trees.
       if(std::hypot(dx-64,dy+55)<7||std::hypot(dx-51,dy+59)<5||std::hypot(dx-73,dy+45)<5)return false;
       if(std::hypot(dx-49,dy+46)<5||std::hypot(dx-63,dy+40)<5)return false;
@@ -408,11 +375,10 @@ void Engine::generateWorld(){
       const int ty=y+static_cast<int>((h>>1)&1u);
       if(!cellClearForNode(tx,ty))continue;
       const double dx=tx-cx+0.5,dy=ty-cy+0.5;
-      // Keep wheat farm fields outside Sunhaven clear of trees.
-      if((dx>24&&dx<32&&dy>3&&dy<15)||(dy<-23&&dy>-31&&std::abs(dx)<15)||(dy>22&&dy<28&&std::abs(dx)<15))continue;
-      if(dx<-26&&dx>-33&&dy>4&&dy<11)continue;
+      // Keep the hamlet fields, yards and lanes open.
+      if(std::hypot(dx-frontier::VillageX,dy-frontier::VillageY)<19.0)continue;
       if(frontier::roadDistance(dx,dy)<1.8)continue;
-      const double rimDist=std::hypot(dx/104.5,dy/88.5);
+      const double rimDist=std::hypot(dx/frontier::ValleyHalfWidth,dy/frontier::ValleyHalfHeight);
       const double forestNoise=frontier::smoothValueNoise(dx*0.095,dy*0.095,211u)*0.65+
                                frontier::smoothValueNoise(dx*0.21,dy*0.21,307u)*0.35;
       const bool borderWood=rimDist>0.82;
@@ -458,12 +424,12 @@ void Engine::generateWorld(){
       nodes_.erase(std::remove_if(nodes_.begin(),nodes_.end(),[&](const Node&n){return dist(n.x,n.y,wx,wy)<TileSize*1.4;}),nodes_.end());
       nodes_.push_back({nextId_++,kind,wx,wy,amount,false});
     };
-    // Starter Stone & Gold cleanly outside Sunhaven's ring road
+    // Starter Stone & Gold within reach of the south-east hamlet
     for(auto [dx,dy]:std::initializer_list<std::pair<int,int>>{
-          {28,-13},{30,-11},{29,-9},{-28,-12},{-29,-9},{-28,12},{-30,14},{-20,-24},{20,-25}})
+          {30,50},{28,48},{31,46},{28,54},{53,56},{55,60}})
       addMineral(dx,dy,NodeKind::Stone,260);
     for(auto [dx,dy]:std::initializer_list<std::pair<int,int>>{
-          {28,16},{30,17},{-29,-16},{-31,-15}})
+          {51,69},{48,71},{52,64}})
       addMineral(dx,dy,NodeKind::Gold,280);
     // Mid-map Quarries (Westwatch Ridge, Suncrest Plateau L1, Silvermere Cove, Ironback Bluff, Goldenspire L1)
     for(auto [dx,dy]:std::initializer_list<std::pair<int,int>>{
@@ -499,27 +465,35 @@ void Engine::generateWorld(){
       if(std::any_of(nodes_.begin(),nodes_.end(),[&](const Node&n){return dist(n.x,n.y,wx,wy)<TileSize*0.85;}))return;
       decorations_.push_back({kind,wx,wy});
     };
-    // Sunhaven Market Plaza, Craft Yards, Silvermere Fishing Camp & Enemy Camps
+    // Hamlet Market Yard & Craft Stalls (anchored to the south-east village)
+    auto hamletDeco=[&](DecorationKind kind,double dx,double dy){addDeco(kind,dx+frontier::VillageX,dy+frontier::VillageY);};
     for(auto [dx,dy]:std::initializer_list<std::pair<double,double>>{
-          {-3.6,3.2},{4.2,-3.4},{-18.5,-1.8},{18.2,2.2},{1.8,24.8},{-43.5,-35.5},
-          {57.5,-53.5},{-62.5,48.5},{66.5,48.5}})
+          {-3.6,3.2},{4.2,-3.4},{-8.6,-7.4},{8.4,7.6},{0.4,9.6}})
+      hamletDeco(DecorationKind::Wagon,dx,dy);
+    for(auto [dx,dy]:std::initializer_list<std::pair<double,double>>{
+          {-43.5,-35.5},{57.5,-53.5},{-62.5,48.5},{66.5,48.5}})
       addDeco(DecorationKind::Wagon,dx,dy);
     for(auto [dx,dy]:std::initializer_list<std::pair<double,double>>{
-          {2.6,3.4},{3.2,3.1},{-4.2,2.2},{-7.6,-12.5},{-7.0,-13.2},{-14.2,-5.0},
-          {-14.0,5.5},{-18.0,9.5},{-18.5,10.2},{13.5,-12.2},{17.2,-11.2},{17.0,-4.2},
-          {16.8,7.4},{4.8,6.8},{9.8,6.6},{-3.6,-15.5},{3.6,15.5},{-23.2,3.4},{23.4,-3.4},
-          {-4.0,25.4},{4.0,35.0},{-38.5,19.5},{42.2,25.5},{-46.8,-35.5},{-45.8,-35.0},
-          {-5.0,-63.0},{52.5,-57.0},{70.5,-44.5},{61.0,-52.5},{-68.0,45.5},{-71.5,-25.5},{72.2,44.5}})
+          {2.6,3.4},{3.2,3.1},{-4.2,2.2},{-7.6,-8.5},{-7.0,-9.2},{-9.2,-4.0},
+          {-9.0,4.5},{-9.5,7.5},{9.4,-6.2},{9.0,-3.2},{8.8,4.4},
+          {4.8,6.8},{9.8,6.6},{-3.6,-9.5},{3.6,9.5},{-9.4,3.4},{9.4,-3.4},
+          {-6.0,13.4},{6.0,15.4}})
+      hamletDeco(DecorationKind::Crate,dx,dy);
+    for(auto [dx,dy]:std::initializer_list<std::pair<double,double>>{
+          {42.2,25.5},{-38.5,19.5},{-46.8,-35.5},{-45.8,-35.0},{-5.0,-63.0},
+          {52.5,-57.0},{70.5,-44.5},{61.0,-52.5},{-68.0,45.5},{-71.5,-25.5},{72.2,44.5}})
       addDeco(DecorationKind::Crate,dx,dy);
     for(auto [dx,dy]:std::initializer_list<std::pair<double,double>>{
-          {-2.8,3.6},{3.8,2.2},{-4.6,-9.2},{8.2,-5.8},{8.2,11.6},{-7.8,10.0},
-          {13.4,-6.2},{13.4,4.8},{5.5,7.4},{9.4,5.4},{-3.6,15.5},{3.6,-15.5},
+          {-2.8,3.6},{3.8,2.2},{-4.6,-7.2},{6.2,-5.8},{-6.8,7.6},{-7.8,6.0},
+          {7.4,-6.2},{7.4,4.8},{5.5,7.4},{-3.6,9.5},{3.6,-9.5}})
+      hamletDeco(DecorationKind::Jar,dx,dy);
+    for(auto [dx,dy]:std::initializer_list<std::pair<double,double>>{
           {-47.2,-35.8},{-55.5,-41.2},{50.2,-57.2},{-64.0,48.8},{68.2,47.8}})
       addDeco(DecorationKind::Jar,dx,dy);
-    // Ornamental saplings tucked into Sunhaven's garden lawns & sanctuary
+    // Ornamental saplings tucked into the hamlet's garden lawns
     for(auto [dx,dy]:std::initializer_list<std::pair<double,double>>{
-          {-4.0,-6.2},{4.2,-8.5},{10.5,-3.6},{10.2,9.2},{-14.8,2.8},{4.2,9.2},{-8.2,-13.8},{10.2,-13.5}})
-      addDeco(DecorationKind::Sapling,dx,dy);
+          {-6.4,-6.2},{6.4,-8.5},{10.5,-3.6},{10.2,9.2},{-11.8,2.8},{6.2,9.2},{-8.2,-11.8},{10.2,-11.5}})
+      hamletDeco(DecorationKind::Sapling,dx,dy);
     // Scattered Woodland Mushrooms, Young Saplings & Scenic Rocks across the entire valley!
     for(int y=6;y<height_-6;y+=3)for(int x=6;x<width_-6;x+=3){
       const std::uint32_t h=frontier::coordHash(x,y,709u);
@@ -528,7 +502,7 @@ void Engine::generateWorld(){
       const auto&c=tile(tx,ty);
       if(!c.dry()||c.slope()||c.terrain==Terrain::Cobble)continue;
       const double dx=tx-cx+0.5,dy=ty-cy+0.5;
-      if(std::abs(dx)<20&&std::abs(dy)<16)continue;
+      if(std::hypot(dx-frontier::VillageX,dy-frontier::VillageY)<19.0)continue;
       if(frontier::roadDistance(dx,dy)<1.2)continue;
       const bool nearWater=frontier::waterSignedDistance(dx,dy)<2.2;
       const bool onHill=c.elevated();
@@ -756,7 +730,7 @@ bool Engine::solarFlare(double x,double y){Unit* hero=nullptr;for(auto&u:units_)
   for(auto&u:units_)if(dist(x,y,u.x,u.y)<=118){if(u.faction==Faction::Enemy)u.hp-=std::max(2.0,85.0-u.armor);else u.hp=std::min(u.maxHp,u.hp+55);}
   for(auto&b:buildings_)if(b.faction==Faction::Enemy&&dist(x,y,b.x,b.y)<=135)b.hp-=65;
   sound_.playSolarFlare();showBanner("Solar Flare!");return true;}
-void Engine::callWaveEarly(){if(defeated_||won_)return;sound_.playWaveHorn();resources_.gold+=60;spawnRaid();}
+void Engine::callWaveEarly(){if(!raidsEnabled_||defeated_||won_)return;sound_.playWaveHorn();resources_.gold+=60;spawnRaid();}
 
 bool Engine::hasRelic(Relic r)const{return std::find(relics_.begin(),relics_.end(),r)!=relics_.end();}
 void Engine::offerRelics(){if(relicChoicePending_)return;std::vector<Relic> pool={Relic::VanguardBanner,Relic::SunfeatherQuiver,Relic::GoldenHarvest,Relic::Hearthstone,Relic::LionheartCrest,Relic::ArclandsConduit,Relic::RadiantPrism};pool.erase(std::remove_if(pool.begin(),pool.end(),[&](Relic r){return hasRelic(r);}),pool.end());if(pool.empty()){resources_.gold+=80;return;}std::mt19937 rng(seed_+wave_*97+kills_);std::shuffle(pool.begin(),pool.end(),rng);relicChoices_.assign(pool.begin(),pool.begin()+std::min<size_t>(3,pool.size()));relicChoicePending_=true;paused_=true;sound_.playAscend();}
@@ -1158,6 +1132,6 @@ void Engine::spawnRaid(){
 
 double Engine::nextWeatherRandom(){std::uint32_t value=weatherSeed_;value^=value<<13;value^=value>>17;value^=value<<5;weatherSeed_=value;return static_cast<double>(weatherSeed_)/4294967296.0;}
 void Engine::update(double dt){if(paused_||defeated_||won_)return;const double rawDt=std::max(0.0,dt);dt=std::min(rawDt,.05)*speed_;elapsed_+=dt;if(bannerTimer_>0){bannerTimer_-=rawDt;if(bannerTimer_<=0)banner_.clear();}bool climateChanged=false;seasonTimer_-=dt;if(seasonTimer_<=0){winter_=!winter_;seasonTimer_+=180;if(winter_&&weather_==Weather::Rain)weather_=Weather::Snow;if(!winter_&&weather_==Weather::Snow)weather_=Weather::Rain;for(auto&u:units_){u.path.clear();u.pathIndex=0;u.pathRetry=0;}climateChanged=true;showBanner(winter_?"Winter has arrived. Lakes and rivers freeze into walkable ice.":"Summer returns. The ice thaws and open water is impassable again.",6.0);if(!winter_){for(auto&u:units_)if(tile(static_cast<int>(u.x/TileSize),static_cast<int>(u.y/TileSize)).terrain==Terrain::Water){double best=1e30,bx=u.x,by=u.y;const int ux=static_cast<int>(u.x/TileSize),uy=static_cast<int>(u.y/TileSize);for(int radius=1;radius<=12&&best==1e30;++radius)for(int dy=-radius;dy<=radius;++dy)for(int dx=-radius;dx<=radius;++dx)if(std::max(std::abs(dx),std::abs(dy))==radius){const int tx=ux+dx,ty=uy+dy;if(tx<=0||ty<=0||tx>=width_-1||ty>=height_-1)continue;const double x=(tx+.5)*TileSize,y=(ty+.5)*TileSize;if(walkable(x,y)&&std::none_of(buildings_.begin(),buildings_.end(),[&](const Building&b){return std::abs(x-b.x)<b.width*TileSize*.46&&std::abs(y-b.y)<b.height*TileSize*.46;})){const double d=dist(u.x,u.y,x,y);if(d<best){best=d;bx=x;by=y;}}}if(best<1e30){u.x=bx;u.y=by;}u.path.clear();u.pathIndex=0;}}}weatherTimer_-=dt;if(weatherTimer_<=0){const Weather previous=weather_;const bool precipitation=nextWeatherRandom()<.34;weather_=precipitation?(winter_?Weather::Snow:Weather::Rain):Weather::Clear;weatherTimer_=precipitation?28+nextWeatherRandom()*32:75+nextWeatherRandom()*80;if(previous!=weather_){climateChanged=true;showBanner(weather_==Weather::Rain?"Rain moves across the realm. Unit and building vision is reduced.":weather_==Weather::Snow?"Snow begins to fall, muffling sight across the frontier.":"The sky clears and full vision is restored.",5.0);}}if(climateChanged){updateFog();fogTimer_=0;}
-  raidTimer_-=dt;if(raidTimer_<=0)spawnRaid();const bool heroAlive=std::any_of(units_.begin(),units_.end(),[](const Unit&u){return u.faction==Faction::Player&&u.kind==UnitKind::Warden;});if(!heroAlive){if(heroReviveTimer_<=0)heroReviveTimer_=20;else{heroReviveTimer_-=dt;if(heroReviveTimer_<=0){heroReviveTimer_=0;auto keep=std::find_if(buildings_.begin(),buildings_.end(),[&](const Building&b){return b.id==keepId_;});if(keep!=buildings_.end()&&addUnit(UnitKind::Warden,Faction::Player,keep->x,keep->y+keep->height*TileSize*.5+30,&*keep)){showBanner("Radiant Warden has revived at the Keep!");}}}}updateBuildings(dt);updateUnits(dt);updateProjectiles(dt);updateEffects(dt);updateEconomy(dt);if(enemyBuildingsRemaining()==0&&!won_){defeated_=false;won_=true;sound_.playVictory();showBanner("The frontier is secure.",10);}if(std::none_of(buildings_.begin(),buildings_.end(),[&](const Building&b){return b.id==keepId_;})&&!won_)defeated_=true;fogTimer_+=rawDt;if(fogTimer_>=.12){fogTimer_=0;updateFog();}}
+  if(raidsEnabled_){raidTimer_-=dt;if(raidTimer_<=0)spawnRaid();}const bool heroAlive=std::any_of(units_.begin(),units_.end(),[](const Unit&u){return u.faction==Faction::Player&&u.kind==UnitKind::Warden;});if(!heroAlive){if(heroReviveTimer_<=0)heroReviveTimer_=20;else{heroReviveTimer_-=dt;if(heroReviveTimer_<=0){heroReviveTimer_=0;auto keep=std::find_if(buildings_.begin(),buildings_.end(),[&](const Building&b){return b.id==keepId_;});if(keep!=buildings_.end()&&addUnit(UnitKind::Warden,Faction::Player,keep->x,keep->y+keep->height*TileSize*.5+30,&*keep)){showBanner("Radiant Warden has revived at the Keep!");}}}}updateBuildings(dt);updateUnits(dt);updateProjectiles(dt);updateEffects(dt);updateEconomy(dt);if(enemyBuildingsRemaining()==0&&!won_){defeated_=false;won_=true;sound_.playVictory();showBanner("The frontier is secure.",10);}if(std::none_of(buildings_.begin(),buildings_.end(),[&](const Building&b){return b.id==keepId_;})&&!won_)defeated_=true;fogTimer_+=rawDt;if(fogTimer_>=.12){fogTimer_=0;updateFog();}}
 
 } // namespace radiant

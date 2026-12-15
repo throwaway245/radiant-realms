@@ -183,11 +183,11 @@ int main() {
   game.restart();
   assert(game.elapsed() == 0);
   assert(game.resources().wood == 240);
-  // The redesigned Arc Lands test level is a sprawling valley with a fortified
-  // central town, multi-level terraced hills, a bridged river, corrupted camps,
-  // and a commanding northeastern stronghold.
+  // The rebuilt Arc Lands test level is a bigger valley with a small south-east
+  // hamlet, multi-level terraced hills, a bridged river, corrupted camps, and a
+  // commanding northeastern stronghold that never sends raid waves.
   Engine world;
-  assert(world.width() == 224 && world.height() == 192);
+  assert(world.width() == 248 && world.height() == 216);
   assert(world.tile(0, 0).terrain == Terrain::Cliff);
   assert(world.tile(world.width(), world.height() / 2).terrain == Terrain::Void);
   int water = 0, cobble = 0, sand = 0, corrupted = 0, maxElevation = 0;
@@ -207,7 +207,9 @@ int main() {
   assert(keep != world.buildings().end() && stronghold != world.buildings().end());
   assert(world.enemyBuildingsRemaining() == 10);
   assert(world.tileAt(stronghold->x, stronghold->y).elevation == 2);
-  assert(keep->x == world.width() * TileSize / 2.0 && keep->y == world.height() * TileSize / 2.0);
+  // The player starts in a small village in the south-east of the campaign map.
+  assert(keep->x == world.width() * TileSize / 2.0 + 40 * TileSize && keep->y == world.height() * TileSize / 2.0 + 60 * TileSize);
+  assert(keep->x > world.width() * TileSize / 2.0 && keep->y > world.height() * TileSize / 2.0);
   assert(stronghold->x > keep->x && stronghold->y < keep->y);
   assert(std::hypot(stronghold->x - keep->x, stronghold->y - keep->y) > 70 * TileSize);
   // Every building sits on uniform, flat, dry ground and every unit starts on walkable land.
@@ -420,7 +422,8 @@ int main() {
 
   Engine rallyTest(56, 40, 101);const auto rallyBarracks=std::find_if(rallyTest.buildings().begin(),rallyTest.buildings().end(),[](const Building&b){return b.faction==Faction::Player&&b.kind==BuildingKind::Barracks;});assert(rallyBarracks!=rallyTest.buildings().end());const int rallyBarracksId=rallyBarracks->id;double rallyX=-1,rallyY=-1;for(int y=0;y<rallyTest.height()&&rallyX<0;++y)for(int x=0;x<rallyTest.width();++x){const auto&t=rallyTest.tile(x,y);const double px=(x+.5)*TileSize,py=(y+.5)*TileSize;if(t.seen&&rallyTest.walkable(px,py)&&std::none_of(rallyTest.buildings().begin(),rallyTest.buildings().end(),[&](const Building&b){return std::abs(px-b.x)<b.width*TileSize*.5+8&&std::abs(py-b.y)<b.height*TileSize*.5+8;})){rallyX=px;rallyY=py;break;}}assert(rallyX>=0&&rallyTest.setRallyPoint(rallyBarracksId,rallyX,rallyY));assert(rallyTest.canSetRallyPoint(rallyTest.keepId())&&rallyTest.setRallyPoint(rallyTest.keepId(),rallyX,rallyY));assert(!rallyTest.setRallyPoint(rallyBarracksId,rallyBarracks->x,rallyBarracks->y));assert(!rallyTest.setRallyPoint(-1,rallyX,rallyY));assert(rallyTest.save(testPath("radiant-realms-rally.save")));Engine rallyLoaded(56,40,102);assert(rallyLoaded.load(testPath("radiant-realms-rally.save")));const auto loadedBarracks=std::find_if(rallyLoaded.buildings().begin(),rallyLoaded.buildings().end(),[&](const Building&b){return b.id==rallyBarracksId;});assert(loadedBarracks!=rallyLoaded.buildings().end()&&loadedBarracks->rallySet&&loadedBarracks->rallyX==rallyX&&loadedBarracks->rallyY==rallyY);assert(rallyLoaded.queueTraining(rallyBarracksId,UnitKind::Spearman));int rallyMaxUnitId=0;for(const auto&u:rallyLoaded.units())rallyMaxUnitId=std::max(rallyMaxUnitId,u.id);for(int i=0;i<150;++i)rallyLoaded.update(.05);const auto ralliedUnit=std::find_if(rallyLoaded.units().begin(),rallyLoaded.units().end(),[&](const Unit&u){return u.id>rallyMaxUnitId&&u.kind==UnitKind::Spearman;});assert(ralliedUnit!=rallyLoaded.units().end()&&ralliedUnit->order==UnitOrder::Move&&ralliedUnit->targetX==rallyX&&ralliedUnit->targetY==rallyY);
 
-  Engine longRun(0,0,245);for(int i=0;i<6000&&!longRun.won()&&!longRun.defeated();++i)longRun.update(.05);assert(longRun.waveNumber()>=2);for(const auto&u:longRun.units())assert(std::isfinite(u.x)&&std::isfinite(u.y)&&std::isfinite(u.hp));
+  // The test level is peaceful: a half-hour of simulation never summons a raid.
+  Engine longRun(0,0,245);assert(!longRun.raidsEnabled());for(int i=0;i<6000&&!longRun.won()&&!longRun.defeated();++i)longRun.update(.05);assert(longRun.waveNumber()==0);for(const auto&u:longRun.units())assert(std::isfinite(u.x)&&std::isfinite(u.y)&&std::isfinite(u.hp));
 
   Engine climate(28, 20, 91);
   for (int i = 0; i < 650; ++i) climate.update(.05);

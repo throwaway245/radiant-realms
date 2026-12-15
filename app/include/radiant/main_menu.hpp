@@ -13,7 +13,9 @@ struct WorldMap {
     int x, y;
   };
   static constexpr std::array<Level, 7> Levels{{
-    {"Test Level", 476, 262}, {"Amber Dunes", 746, 355}, {"Dreadspire", 763, 134},
+    // The campaign now opens in the south-east: a small village instead of the
+    // giant central castle the old marker sat on.
+    {"Test Level", 672, 360}, {"Amber Dunes", 746, 355}, {"Dreadspire", 763, 134},
     {"Frostfall", 337, 99}, {"Pinewatch", 168, 154}, {"Windmill Vale", 241, 359},
     {"Tidehaven", 466, 442}
   }};

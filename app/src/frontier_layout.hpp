@@ -10,10 +10,21 @@
 
 namespace radiant::frontier {
 
-constexpr int Width = 224;
-constexpr int Height = 192;
+// The rebuilt test level is a bit bigger than the old 224x192 valley so the
+// south-east lowlands have room for the player's home hamlet.
+constexpr int Width = 248;
+constexpr int Height = 216;
 constexpr int CenterX = Width / 2;
 constexpr int CenterY = Height / 2;
+
+// Mountain-ringed valley half extents.
+constexpr double ValleyHalfWidth = 116.5;
+constexpr double ValleyHalfHeight = 100.5;
+
+// Where the player starts: a small hamlet in the south-east of the valley
+// (positive dx is east, positive dy is south) instead of a walled capital.
+constexpr double VillageX = 40.0;
+constexpr double VillageY = 60.0;
 
 using Point = std::pair<double, double>;
 using Stroke = std::vector<Point>;
@@ -90,7 +101,7 @@ inline double ovalDistance(double x, double y, const Oval& o) {
 inline bool outsideValley(int x, int y) {
   if (x < 3 || y < 3 || x >= Width - 3 || y >= Height - 3) return true;
   const double dx = x - CenterX, dy = y - CenterY;
-  const double nx = dx / 104.5, ny = dy / 88.5;
+  const double nx = dx / ValleyHalfWidth, ny = dy / ValleyHalfHeight;
   const double angle = std::atan2(ny, nx);
   const double rim = 1.0 + 0.032 * std::sin(angle * 5.0 + 0.4) +
                      0.020 * std::cos(angle * 9.0 - 0.8) +
@@ -155,52 +166,63 @@ inline double waterSignedDistance(double dx, double dy) {
   return best;
 }
 
-// Sunhaven cobble plaza, four radial main avenues, and ancient summit shrines.
+// Hamlet market square, its two crossing lanes and cobble aprons, plus the
+// ancient summit shrines. Everything hamlet-shaped is anchored to VillageX/Y.
 inline bool inCobblePlaza(double dx, double dy) {
-  if (std::hypot(dx / 6.8, dy / 5.6) <= 1.0) return true;
-  if (std::abs(dx) <= 1.6 && std::abs(dy) <= 19.0) return true;
-  if (std::abs(dy) <= 1.6 && std::abs(dx) <= 23.0) return true;
-  // Forge & Sanctuary cobble aprons.
-  if (std::hypot((dx + 5.5) / 2.8, (dy + 12.0) / 2.0) <= 1.0) return true;
-  if (std::hypot((dx - 7.5) / 3.0, (dy - 6.0) / 2.4) <= 1.0) return true;
+  const double vx = dx - VillageX, vy = dy - VillageY;
+  if (std::hypot(vx / 5.2, vy / 4.4) <= 1.0) return true;
+  if (std::abs(vx) <= 1.6 && std::abs(vy) <= 15.0) return true;
+  if (std::abs(vy) <= 1.6 && std::abs(vx) <= 17.0) return true;
+  // Windmill & lumber yard cobble aprons.
+  if (std::hypot((vx + 6.0) / 2.6, (vy - 5.0) / 2.0) <= 1.0) return true;
+  if (std::hypot((vx - 7.5) / 2.8, (vy + 5.5) / 2.2) <= 1.0) return true;
   // Ancient cobble shrines on Highcrown Mesa L3 summit & Southguard Knoll.
   if (std::hypot((dx + 6.0) / 2.6, (dy + 64.0) / 2.0) <= 1.0) return true;
   if (std::hypot((dx + 11.0) / 2.5, (dy - 61.0) / 2.1) <= 1.0) return true;
   return false;
 }
 
-// Organic winding dirt road network connecting every region and quarter.
+// Organic winding dirt road network. Every route now hangs off the south-east
+// hamlet (VillageX, VillageY) and reaches the same regions as before.
 inline const std::vector<Stroke> roads{
-    // West Highroad -> West Timber Ford -> Blightwood Outpost
-    {{-21, 0}, {-28, 1}, {-35, 6}, {-36.5, 16}, {-32.0, 25}, {-34, 31}, {-50, 34}, {-60, 41}, {-66, 46}},
+    // Hamlet West Road -> West Timber Ford -> Blightwood Outpost
+    {{40, 60}, {27, 60}, {15, 58}, {3, 54}, {-9, 48}, {-21, 41}, {-31, 33},
+     {-36.5, 16}, {-32.0, 25}, {-34, 31}, {-50, 34}, {-60, 41}, {-66, 46}},
     // Northwest Spur -> Northwest Pinewood Bridge -> Ironcrag Camp
-    {{-28, 1}, {-39, -1}, {-50.2, -5.5}, {-58.0, -11.5}, {-66, -18}, {-73, -25}},
-    // North Trade Road -> Highcrown Mesa South Ramp
-    {{0, -17}, {0, -29}, {-3, -40}, {-6, -49}, {-6, -56}},
+    {{-21, 41}, {-27, 28}, {-31, 14}, {-36, 2}, {-44, -2}, {-50.2, -5.5},
+     {-58.0, -11.5}, {-66, -18}, {-73, -25}},
+    // Hamlet North Lane -> East Watch Bridge -> North Trade Road -> Highcrown Ramp
+    {{40, 60}, {47, 54}, {52, 46}, {52, 36}, {46, 30}, {40.5, 27.2}, {36, 18.8},
+     {30, 10}, {22, 4}, {16, 0}, {10, -4}, {4, -10}, {0, -17}, {0, -29},
+     {-3, -40}, {-6, -49}, {-6, -56}},
     // Silvermere Lakeside Trail -> Fishing Camp
     {{-2, -32}, {-16, -34}, {-30, -35}, {-45, -36}},
     // Northeast War Road -> Dreadspire West & South Assault Ramps
-    {{21, 0}, {26, -8}, {27, -22}, {34, -33}, {40, -44}, {46, -46}},
+    {{16, 0}, {26, -8}, {27, -22}, {34, -33}, {40, -44}, {46, -46}},
     {{34, -33}, {46, -33}, {59, -35}, {61, -39}},
-    // East Highroad -> East Watch Bridge -> Ashridge Watch
-    {{21, 0}, {28, 4}, {34, 11}, {36.0, 18.8}, {40.5, 27.2}, {53, 32}, {64, 39}, {69, 45}},
-    // South King's Road -> King's Stone Bridge -> Southguard Knoll
-    {{0, 17}, {0, 26.2}, {0, 34.2}, {0, 44}, {-7, 51}, {-11, 56}},
+    // East Watch Bridge -> East Highroad -> Ashridge Watch
+    {{36, 18.8}, {40.5, 27.2}, {53, 32}, {64, 39}, {69, 45}},
+    // Hamlet South Lane -> King's Stone Bridge -> Southguard Knoll
+    {{40, 73}, {30, 66}, {20, 56}, {11, 47}, {4, 40}, {1, 34.2}, {0, 26.2}, {0, 17}},
+    {{0, 34.2}, {0, 44}, {-7, 51}, {-11, 56}},
     // Southeast Goldenspire Trail
     {{0, 42}, {16, 45}, {29, 45}, {34, 45}},
     // Southwest Willow Rise Lane
     {{-32, 28}, {-22, 39}, {-32, 43}},
-    // Suburban Farm Ring outside Sunhaven's walls
-    {{-24, -18}, {-12, -21}, {12, -21}, {24, -18}, {25, 0}, {24, 18}, {12, 21}, {-12, 21}, {-24, 18}, {-25, 0}, {-24, -18}},
+    // Hamlet loop road around the market square
+    {{28, 60}, {40, 48}, {52, 60}, {40, 72}, {28, 60}},
+    // Hamlet East Road -> Ashridge Watch
+    {{40, 60}, {48, 56}, {56, 50}, {62, 48}, {69, 45}},
 };
 
-// Cozy narrower lanes inside Sunhaven's four quarters connecting buildings to avenues.
+// Cozy narrower lanes threading between the hamlet's cottages and yards.
 inline const std::vector<Stroke> townLanes{
-    {{-10.5, -1.5}, {-10.5, -5.0}, {-10.5, -10.0}, {-5.5, -10.0}, {-1.5, -10.0}},
-    {{1.5, -6.5}, {9.0, -6.5}, {15.5, -6.5}, {15.5, -11.5}},
-    {{-10.5, 1.5}, {-10.5, 5.5}, {-10.5, 10.5}, {-16.0, 10.5}},
-    {{-10.5, 10.5}, {-1.5, 10.5}},
-    {{1.5, 6.0}, {15.0, 6.0}, {15.0, 11.5}, {6.5, 11.5}, {1.5, 11.5}},
+    {{33, 55}, {33, 65}},
+    {{47, 55}, {47, 65}},
+    {{34, 54}, {46, 54}},
+    {{34, 66}, {46, 66}},
+    {{40, 52}, {40, 46}},
+    {{40, 68}, {40, 74}},
 };
 
 inline double roadDistance(double dx, double dy) {
@@ -214,8 +236,9 @@ inline double roadDistance(double dx, double dy) {
 }
 
 // Sunlit meadow clearings (smoothly stitched onto Grass via the 3x3 patch atlas).
-inline const std::array<Oval, 13> meadowGlades{{
-    {0, 0, 24, 20},        // Sunhaven valley lawn
+inline const std::array<Oval, 14> meadowGlades{{
+    {40, 60, 21, 17},      // Hamlet village green
+    {0, 0, 20, 17},        // Old valley lawn at the crossroads
     {-32, -38, 12, 9},     // Silvermere East Glade
     {-6, -40, 14, 10},     // Northern Orchard Vale
     {24, -34, 11, 9},      // Northeast Approach Glade
@@ -416,14 +439,18 @@ inline const std::vector<FrontierProp>& frontierProps() {
       out.push_back({kind, dx, dy, variant});
     };
 
-    // --- 1. Sunhaven Market Plaza, Town Gate & Bridgehead Braziers ---
+    // --- 1. Hamlet Square, Lane Ends & Bridgehead Braziers ---
+    auto hamlet = [&](PropKind kind, double x, double y, int variant = 0) {
+      add(kind, x + VillageX, y + VillageY, variant);
+    };
     for (auto [x, y] : std::initializer_list<Point>{
-             {-2.2, 2.5},   {2.2, 2.5},    {-2.2, -2.5},  {2.2, -2.5},   // Keep plaza corners
-             {-2.8, -16.2}, {2.8, -16.2},  {-2.8, -18.0}, {2.8, -18.0},  // North Gate
-             {-2.8, 16.2},  {2.8, 16.2},   {-2.8, 18.0},  {2.8, 18.0},   // South Gate
-             {-20.2, -2.8}, {-20.2, 2.8},  {-22.0, -2.8}, {-22.0, 2.8},  // West Gate
-             {20.2, -2.8},  {20.2, 2.8},   {22.0, -2.8},  {22.0, 2.8},   // East Gate
-             {-5.0, 24.5},  {25.0, -19.5},                               // Outpost Watchtowers
+             {-2.4, 2.4},   {2.4, 2.4},    {-2.4, -2.4},  {2.4, -2.4},   // Keep square corners
+             {-6.6, -6.6},  {6.6, -6.6},   {-6.6, 6.6},   {6.6, 6.6},    // Lane ends
+             {-6.6, -12.4}, {6.6, -12.4},  {-6.6, 13.4},  {6.6, 13.4},   // Lane mouths
+         }) {
+      hamlet(PropKind::Brazier, x, y);
+    }
+    for (auto [x, y] : std::initializer_list<Point>{
              {-2.6, 26.2},  {2.6, 26.2},   {-2.6, 34.0},  {2.6, 34.0},   // King's Stone Bridge
              {-38.6, 17.5}, {-34.5, 16.2}, {-34.2, 24.8}, {-29.8, 24.0}, // West Timber Ford
              {33.8, 19.2},  {38.2, 18.2},  {38.3, 27.4},  {42.6, 26.5},  // East Watch Bridge
@@ -433,11 +460,11 @@ inline const std::vector<FrontierProp>& frontierProps() {
       add(PropKind::Brazier, x, y);
     }
 
-    // --- 2. Sunhaven Market Well & Village Wells ---
+    // --- 2. Hamlet Square Well & Farmyard Wells ---
     for (auto [x, y] : std::initializer_list<Point>{
              {-4.5, -3.5}, {9.0, -9.5}, {-9.0, 8.2},
          }) {
-      add(PropKind::StoneWell, x, y);
+      hamlet(PropKind::StoneWell, x, y);
     }
 
     // --- 3. Timber Bridge Railings / Posts along all 4 River Crossings + Silvermere Pier ---
@@ -460,59 +487,52 @@ inline const std::vector<FrontierProp>& frontierProps() {
       add(PropKind::BridgePost, x, y);
     }
 
-    // --- 4. Town & Farmstead Wooden Fences ---
+    // --- 4. Hamlet Square, Cottage Gardens & Farmyard Fences ---
     for (auto [x, y] : std::initializer_list<Point>{
-             // Plaza borders
-             {-5.2, -2.6}, {-4.2, -2.6}, {4.2, -2.6}, {5.2, -2.6},
-             {-5.2, 2.8},  {-4.2, 2.8},  {4.2, 2.8},  {5.2, 2.8},
-             // Barracks training yard
-             {-13.2, -3.2}, {-12.2, -3.2}, {-11.2, -3.2}, {-8.8, -3.2}, {-7.8, -3.2},
-             // Archery Range lane
-             {-13.2, 7.6}, {-12.2, 7.6}, {-11.2, 7.6}, {-8.8, 7.6}, {-7.8, 7.6},
-             // Sanctuary garden border
-             {5.2, 8.2}, {6.2, 8.2}, {8.8, 8.2}, {9.8, 8.2},
-             // East Granary farm fences
-             {13.0, -2.8}, {14.0, -2.8}, {16.8, -2.8}, {17.8, -2.8},
-             {13.0, 8.4},  {14.0, 8.4},  {16.8, 8.4},  {17.8, 8.4},
-             // Outer farmstead fences (East, North, South, West)
-             {25.5, 4.5},  {26.5, 4.5},  {27.5, 4.5},  {28.5, 4.5},
-             {25.5, 13.5}, {26.5, 13.5}, {27.5, 13.5}, {28.5, 13.5},
-             {-14.0, -24.5}, {-13.0, -24.5}, {-12.0, -24.5}, {-11.0, -24.5},
-             {6.0, -24.5},   {7.0, -24.5},   {8.0, -24.5},   {9.0, -24.5},
-             {-14.0, 23.0},  {-13.0, 23.0},  {-12.0, 23.0},  {-11.0, 23.0},
-             {8.0, 23.0},    {9.0, 23.0},    {10.0, 23.0},   {11.0, 23.0},
+             // Market square borders
+             {-5.8, -3.2}, {-4.8, -3.2}, {4.8, -3.2}, {5.8, -3.2},
+             {-5.8, 3.6},  {-4.8, 3.6},  {4.8, 3.6},  {5.8, 3.6},
+             // Windmill paddock (north of the square)
+             {-1.8, -8.8}, {-0.8, -8.8}, {0.2, -8.8}, {1.2, -8.8},
+             // Barracks yard (south of the square)
+             {-2.8, 8.8}, {-1.8, 8.8}, {1.8, 8.8}, {2.8, 8.8},
+             // West cottage garden fence
+             {-8.4, -4.6}, {-8.4, -3.6}, {-8.4, -2.6}, {-8.4, 3.4},
+             {-8.4, 4.4},  {-8.4, 5.4},  {-8.4, 6.4},
+             // East orchard fence
+             {9.4, -4.6}, {9.4, -3.6}, {9.4, 4.4}, {9.4, 5.4},
          }) {
-      add(PropKind::Fence, x, y);
+      hamlet(PropKind::Fence, x, y);
     }
 
-    // --- 5. Golden Wheat & Crop Beds around the Windmills & Outer Farmsteads ---
+    // --- 5. Golden Wheat & Crop Beds around the Hamlet Fields ---
     for (auto [x, y] : std::initializer_list<Point>{
-             // Inside East Granary Quarter
-             {17.8, -4.6}, {17.8, -6.4}, {17.8, -1.6},
-             {17.8, 4.4},  {17.8, 6.2},  {17.8, 9.6},
-             // Outer East Windmill Fields
-             {26.2, 6.2},  {28.0, 6.2},  {29.8, 6.2},
-             {26.2, 8.2},  {28.0, 8.2},  {29.8, 8.2},
-             {26.2, 10.2}, {28.0, 10.2}, {29.8, 10.2},
-             // Outer North Farmstead
-             {-13.2, -26.5}, {-11.4, -26.5}, {-9.6, -26.5},
-             {-13.2, -28.5}, {-11.4, -28.5}, {-9.6, -28.5},
-             {6.8, -26.5},   {8.6, -26.5},   {10.4, -26.5},
-             {6.8, -28.5},   {8.6, -28.5},   {10.4, -28.5},
-             // Outer South Meadow Farms
-             {-13.2, 24.8}, {-11.4, 24.8}, {-9.6, 24.8},
-             {8.6, 24.8},   {10.4, 24.8},  {12.2, 24.8},
-             // Western Pastures
+             // North windmill field
+             {-1.8, -10.6}, {0.2, -10.6}, {2.2, -10.6},
+             {-1.8, -12.4}, {0.2, -12.4}, {2.2, -12.4},
+             {-1.8, -14.2}, {0.2, -14.2},
+             // South meadow strips
+             {-4.8, 11.4}, {-2.8, 11.4}, {4.8, 11.4}, {6.8, 11.4},
+             // West kitchen garden
+             {-7.4, 8.4}, {-5.6, 8.4}, {-7.4, 10.2}, {-5.6, 10.2},
+             // Western Pastures (open range west of the valley)
              {-28.5, 6.5}, {-30.3, 6.5}, {-28.5, 8.5}, {-30.3, 8.5},
          }) {
-      add(PropKind::WheatBed, x, y);
+      if (std::abs(x) > 20.0)
+        add(PropKind::WheatBed, x, y);
+      else
+        hamlet(PropKind::WheatBed, x, y);
     }
 
     // --- 6. Market Handcarts along Trade Roads & Supply Yards ---
     for (auto [x, y] : std::initializer_list<Point>{
              {3.4, 3.2}, {-3.8, -3.4}, {13.6, -9.2}, {-14.4, 9.2},
-             {-25.0, 2.2}, {25.5, -2.5}, {3.2, -24.5}, {3.2, 37.0},
-             {-39.5, -36.5}, {28.0, 42.5},
+             {-25.0, 2.2}, {25.5, -2.5}, {3.2, -24.5},
+         }) {
+      hamlet(PropKind::Handcart, x, y);
+    }
+    for (auto [x, y] : std::initializer_list<Point>{
+             {3.2, 37.0}, {-39.5, -36.5}, {28.0, 42.5},
          }) {
       add(PropKind::Handcart, x, y);
     }
@@ -553,7 +573,7 @@ inline const std::vector<FrontierProp>& frontierProps() {
       for (int tx = 6; tx < Width - 6; tx += 2) {
         if (outsideValley(tx, ty)) continue;
         const double dx = tx - CenterX + 0.5, dy = ty - CenterY + 0.5;
-        if (onBridge(dx, dy) || (std::abs(dx) < 23 && std::abs(dy) < 19)) continue;
+        if (onBridge(dx, dy) || std::hypot(dx - VillageX, dy - VillageY) < 21) continue;
         const double wd = waterSignedDistance(dx, dy);
         const std::uint32_t h = coordHash(tx, ty, 401u);
         if (wd > 0.15 && wd < 1.35 && (h % 5u == 0u) && roadDistance(dx, dy) > 1.2) {

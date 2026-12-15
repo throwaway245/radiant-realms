@@ -150,6 +150,8 @@ class Engine {
   int populationCap() const;
   int waveNumber() const { return wave_; }
   double waveTimer() const { return raidTimer_; }
+  // The test level is peaceful: the Dread Horde never marches on the hamlet.
+  bool raidsEnabled() const { return raidsEnabled_; }
   double heroCooldown() const;
   int enemyBuildingsRemaining() const;
   bool researched(Technology technology) const;
@@ -196,6 +198,7 @@ class Engine {
   double elapsed_{}, seasonTimer_{180.0}, weatherTimer_{32.0}, raidTimer_{45.0}, passiveTimer_{}, bannerTimer_{}, fogTimer_{};
   int wave_{}, kills_{}, campsRazed_{}, trainedSoldiers_{};
   bool builtLumberCamp_{};
+  bool raidsEnabled_{true};
   Weather weather_{Weather::Clear};
   std::vector<Technology> techs_;
   std::vector<Relic> relics_, relicChoices_;
