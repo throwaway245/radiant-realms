@@ -111,6 +111,7 @@ class Engine {
   void restart();
   void startLevel(const Level& level, LevelMode mode);
   bool authored() const { return authored_; }
+  bool wavesEnabled() const { return authored_ || !defaultWorld_; }
   bool save(const std::string& path) const;
   bool load(const std::string& path);
 
