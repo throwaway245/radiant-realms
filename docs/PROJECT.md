@@ -62,7 +62,7 @@ The thick dark outlines are single color: very dark gray/black. They are usually
 
 Slotbound has a similar and also quite charming art style, although there are differences, mainly that the Slotbound sprites do not have the thick outline.
 
-The color palette used for all the pixel art of the game (troops, buildings, tiles, UI, effects, ...) is Ekko-64: https://lospec.com/palette-list/ekko-64
+The color palette used for all the pixel art of the game (troops, buildings, tiles, UI, effects, ...) is the unofficial Arc Lands palette: https://lospec.com/palette-list/arc-lands
 
 # UI
 
