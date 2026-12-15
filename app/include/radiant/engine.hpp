@@ -150,6 +150,10 @@ class Engine {
   int populationCap() const;
   int waveNumber() const { return wave_; }
   double waveTimer() const { return raidTimer_; }
+  // Emberwick Vale (the campaign test level) is defensive-only: the horde
+  // never sends raid waves there. Authored maps, playtests and explicit-size
+  // engine tools keep the full raid behaviour.
+  bool raidsEnabled() const { return !(defaultWorld_ && !authored_); }
   double heroCooldown() const;
   int enemyBuildingsRemaining() const;
   bool researched(Technology technology) const;
@@ -208,6 +212,8 @@ class Engine {
   bool winter_{false}, paused_{false}, defeated_{false}, won_{false};
   void resetState();
   void generateWorld();
+  void generateTestLevelTerrain();
+  void buildTestLevel();
   void addBuilding(BuildingKind kind, Faction faction, double x, double y, double progress = 1.0);
   bool unitSpace(double x, double y) const;
   std::optional<std::pair<double, double>> placementExit(const Unit& unit, double x, double y,

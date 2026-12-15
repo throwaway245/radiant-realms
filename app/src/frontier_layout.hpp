@@ -1,19 +1,31 @@
 #pragma once
 
+// Emberwick Vale: the handcrafted campaign map behind the Test Level.
+//
+// The vale is a 288 x 224 mountain-ringed basin. The player's campaign opens in
+// Emberwick, a small village in the south-east; the Dreadspire and its outlying
+// war-camps hold the north and west across the Emberflow. Everything here is
+// deterministic layout data shared by the engine (terrain, roads, hills) and the
+// frontend (handcrafted prop set dressing). Offsets are in tiles from the centre.
+
 #include <algorithm>
-#include <array>
 #include <cmath>
 #include <cstdint>
-#include <string_view>
+#include <initializer_list>
+#include <string>
 #include <utility>
 #include <vector>
 
 namespace radiant::frontier {
 
-constexpr int Width = 224;
-constexpr int Height = 192;
+constexpr int Width = 288;
+constexpr int Height = 224;
 constexpr int CenterX = Width / 2;
 constexpr int CenterY = Height / 2;
+
+// Keep (village hall) centre; the plaza and starting buildings cluster around it.
+constexpr double VillageX = 86.5;
+constexpr double VillageY = 61.5;
 
 using Point = std::pair<double, double>;
 using Stroke = std::vector<Point>;
@@ -86,47 +98,48 @@ inline double ovalDistance(double x, double y, const Oval& o) {
   return std::hypot((x - o.x) / o.rx, (y - o.y) / o.ry) - 1.0;
 }
 
-// Organic mountain-ringed valley boundary.
+// Organic mountain-ringed valley boundary; the corners become sheer cliffs.
 inline bool outsideValley(int x, int y) {
   if (x < 3 || y < 3 || x >= Width - 3 || y >= Height - 3) return true;
   const double dx = x - CenterX, dy = y - CenterY;
-  const double nx = dx / 104.5, ny = dy / 88.5;
+  const double nx = dx / 140.0, ny = dy / 106.0;
   const double angle = std::atan2(ny, nx);
-  const double rim = 1.0 + 0.032 * std::sin(angle * 5.0 + 0.4) +
-                     0.020 * std::cos(angle * 9.0 - 0.8) +
-                     0.012 * std::sin(angle * 13.0 + 1.5);
+  const double rim = 1.0 + 0.018 * std::sin(angle * 5.0 + 0.7) +
+                     0.012 * std::cos(angle * 9.0 - 0.4) +
+                     0.008 * std::sin(angle * 13.0 + 1.1);
   return std::hypot(nx, ny) > rim;
 }
 
-// Winding Azure River flowing from Silvermere Lake across the southern valley into Eastwater Tarn.
+// The Emberflow runs from Silvermere in the north-west across the vale to the
+// eastern rim, separating Emberwick's southern meadows from the horde's camps.
 inline const Stroke river{
-    {-54, -30}, {-57, -18}, {-54, -5}, {-47, 8},  {-39, 17},
-    {-34, 21},  {-24, 27},  {-12, 30}, {0, 30},   {14, 33},
-    {26, 30},   {38, 23},   {52, 18},  {68, 14},  {84, 10}, {98, 8}};
+    {-84, -62}, {-76, -54}, {-68, -46}, {-60, -40}, {-52, -34}, {-44, -29},
+    {-36, -24}, {-26, -18}, {-14, -12}, {-2, -7},   {10, -2},   {22, 3},
+    {32, 8},    {42, 14},   {52, 21},   {60, 25},   {72, 29},   {86, 30},
+    {98, 28},   {110, 30},  {122, 34},  {136, 36}};
 
-inline const std::array<Oval, 8> lakes{{
-    {-58, -42, 13.5, 8.8},  // Silvermere Lake (main basin)
-    {-47, -46, 9.5, 6.5},   // Silvermere North Bay
-    {-64, -35, 8.5, 7.2},   // Silvermere West Cove
-    {14, 34, 9.0, 5.2},     // Mirror Basin (South)
-    {56, 18, 10.0, 6.2},    // Eastwater Tarn (West lobe)
-    {68, 14, 7.2, 4.8},     // Eastwater Tarn (East lobe)
-    {21, -59, 8.6, 5.2},    // Northern Highland Tarn
-    {-78, 26, 7.2, 5.0},    // Southwest Lily Pond
-}};
+inline const std::vector<Oval> lakes{
+    {-96, -58, 10.5, 7.5},  // Silvermere (north-west basin, the Emberflow's source)
+    {-87, -63, 6.5, 4.8},   // Silvermere East Bay
+    {-100, -52, 6.0, 5.0},  // Silvermere West Cove
+    {-38, 50, 10.0, 6.5},   // Mirror Tarn (south-west meadow lake)
+    {99, 38, 6.0, 4.2},     // Eastwater Pond (north-east of Emberwick)
+    {18, -80, 7.5, 4.8},    // North Tarn below Highcrown Tor
+    {-112, 34, 6.5, 4.8},   // Westwood Pond
+};
 
-// Small scenic islet inside Silvermere Lake.
+// Small grassy islet in Silvermere.
 inline bool silvermereIslet(double dx, double dy) {
-  return std::hypot((dx + 56.5) / 2.9, (dy + 41.5) / 2.2) <= 1.0;
+  return std::hypot((dx + 96.0) / 2.4, (dy + 57.5) / 1.9) <= 1.0;
 }
 
-// Four wide cobbled bridges spanning the Azure River.
-inline const std::array<BridgeSpan, 4> bridges{{
-    {-58.0, -11.5, -50.2, -5.5, 2.20},  // Northwest Pinewood Bridge
-    {-36.5, 17.0, -32.0, 25.0, 2.35},   // West Timber Ford
-    {0.0, 26.2, 0.0, 34.2, 2.55},       // King's Stone Bridge (South)
-    {36.0, 18.8, 40.5, 27.2, 2.35},     // East Watch Bridge
-}};
+// Cobbled bridges: Kingsbridge (Emberwick High Street), Ember Bridge (north-east
+// road to Grimfen Barrow) and Westmere Bridge (west road to Thornwatch Ridge).
+inline const std::vector<BridgeSpan> bridges{
+    {64.0, 32.0, 57.0, 16.0, 2.8},
+    {89.5, 38.5, 86.5, 21.5, 2.7},
+    {-76.8, -47.5, -73.2, -59.5, 2.6},
+};
 
 inline bool onBridge(double dx, double dy) {
   for (const auto& b : bridges) {
@@ -149,59 +162,56 @@ inline double waterSignedDistance(double dx, double dy) {
   if (silvermereIslet(dx, dy)) return 1.5;
   double best = riverSignedDistance(dx, dy);
   for (const auto& lake : lakes) {
-    const double d = ovalDistance(dx, dy, lake) * std::min(lake.rx, lake.ry);
-    best = std::min(best, d);
+    best = std::min(best, ovalDistance(dx, dy, lake) * std::min(lake.rx, lake.ry));
   }
   return best;
 }
 
-// Sunhaven cobble plaza, four radial main avenues, and ancient summit shrines.
+// The open ground reserved around Emberwick (kept clear of wild trees and used by
+// the scatter pass as the village bounds).
+inline bool inVillageClearing(double dx, double dy) {
+  return std::hypot((dx - VillageX) / 27.0, (dy - VillageY) / 20.0) <= 1.0;
+}
+
+// Emberwick's cobbled market green and the short lanes to its six buildings.
 inline bool inCobblePlaza(double dx, double dy) {
-  if (std::hypot(dx / 6.8, dy / 5.6) <= 1.0) return true;
-  if (std::abs(dx) <= 1.6 && std::abs(dy) <= 19.0) return true;
-  if (std::abs(dy) <= 1.6 && std::abs(dx) <= 23.0) return true;
-  // Forge & Sanctuary cobble aprons.
-  if (std::hypot((dx + 5.5) / 2.8, (dy + 12.0) / 2.0) <= 1.0) return true;
-  if (std::hypot((dx - 7.5) / 3.0, (dy - 6.0) / 2.4) <= 1.0) return true;
-  // Ancient cobble shrines on Highcrown Mesa L3 summit & Southguard Knoll.
-  if (std::hypot((dx + 6.0) / 2.6, (dy + 64.0) / 2.0) <= 1.0) return true;
-  if (std::hypot((dx + 11.0) / 2.5, (dy - 61.0) / 2.1) <= 1.0) return true;
+  if (std::hypot((dx - 86.0) / 10.5, (dy - 61.0) / 6.4) <= 1.0) return true;
+  if (std::abs(dy - 58.0) <= 1.6 && dx >= 76.0 && dx <= 92.0) return true;
+  if (std::abs(dx - 81.0) <= 1.6 && dy >= 55.0 && dy <= 68.0) return true;
+  if (std::abs(dx - 92.0) <= 1.6 && dy >= 60.0 && dy <= 69.0) return true;
+  if (std::abs(dy - 65.0) <= 1.5 && dx >= 76.0 && dx <= 95.0) return true;
+  // Timber-and-cobble aprons around the hall, barracks, lumber yard, windmill
+  // and the two cottages, so every footprint is clean cobbles.
+  const std::vector<Oval> aprons{
+      {86.5, 61.5, 3.8, 3.5}, {76.5, 56.0, 3.8, 3.1}, {95.0, 51.0, 3.1, 2.9},
+      {96.0, 63.0, 3.1, 3.0}, {79.0, 67.0, 3.1, 2.9}, {93.0, 68.0, 3.1, 2.9},
+  };
+  for (const auto& apron : aprons) {
+    if (ovalDistance(dx, dy, apron) <= 0.0) return true;
+  }
   return false;
 }
 
-// Organic winding dirt road network connecting every region and quarter.
+// The four dirt roads of the vale. Each river crossing lies on one of the three
+// bridges above, so every corner of the map is reachable on foot.
 inline const std::vector<Stroke> roads{
-    // West Highroad -> West Timber Ford -> Blightwood Outpost
-    {{-21, 0}, {-28, 1}, {-35, 6}, {-36.5, 16}, {-32.0, 25}, {-34, 31}, {-50, 34}, {-60, 41}, {-66, 46}},
-    // Northwest Spur -> Northwest Pinewood Bridge -> Ironcrag Camp
-    {{-28, 1}, {-39, -1}, {-50.2, -5.5}, {-58.0, -11.5}, {-66, -18}, {-73, -25}},
-    // North Trade Road -> Highcrown Mesa South Ramp
-    {{0, -17}, {0, -29}, {-3, -40}, {-6, -49}, {-6, -56}},
-    // Silvermere Lakeside Trail -> Fishing Camp
-    {{-2, -32}, {-16, -34}, {-30, -35}, {-45, -36}},
-    // Northeast War Road -> Dreadspire West & South Assault Ramps
-    {{21, 0}, {26, -8}, {27, -22}, {34, -33}, {40, -44}, {46, -46}},
-    {{34, -33}, {46, -33}, {59, -35}, {61, -39}},
-    // East Highroad -> East Watch Bridge -> Ashridge Watch
-    {{21, 0}, {28, 4}, {34, 11}, {36.0, 18.8}, {40.5, 27.2}, {53, 32}, {64, 39}, {69, 45}},
-    // South King's Road -> King's Stone Bridge -> Southguard Knoll
-    {{0, 17}, {0, 26.2}, {0, 34.2}, {0, 44}, {-7, 51}, {-11, 56}},
-    // Southeast Goldenspire Trail
-    {{0, 42}, {16, 45}, {29, 45}, {34, 45}},
-    // Southwest Willow Rise Lane
-    {{-32, 28}, {-22, 39}, {-32, 43}},
-    // Suburban Farm Ring outside Sunhaven's walls
-    {{-24, -18}, {-12, -21}, {12, -21}, {24, -18}, {25, 0}, {24, 18}, {12, 21}, {-12, 21}, {-24, 18}, {-25, 0}, {-24, -18}},
+    // Emberwick High Street -> Kingsbridge -> the processional way up Dreadspire Mound.
+    {{86, 61}, {80, 52}, {73, 42}, {66, 33}, {61, 26}, {57, 20}, {54, 14}, {50, 8},
+     {46, 2},  {40, -8}, {32, -20}, {22, -32}, {10, -42}, {-4, -49}, {-18, -51},
+     {-30, -51}, {-38, -51}, {-40, -52}},
+    // Ember Bridge road -> Grimfen Barrow.
+    {{93, 59}, {91, 52}, {89, 44}, {89.5, 38.5}, {86.5, 21.5}, {80, 12}, {72, 4},
+     {62, -6}, {52, -18}, {44, -30}, {38, -42}, {38, -52}, {42, -55}, {46, -56}},
+    // Southern west road: Emberwick -> Mirror Tarn -> Westwood.
+    {{74, 68}, {64, 68}, {52, 64}, {40, 59}, {28, 54}, {14, 50}, {0, 48}, {-14, 44},
+     {-28, 40}, {-42, 36}, {-56, 32}, {-70, 28}, {-86, 22}, {-100, 14}, {-112, 6}, {-118, -6}},
+    // Westmere Bridge road -> Thornwatch Ridge.
+    {{-70, 28}, {-72, 18}, {-74, 6}, {-76, -6}, {-78, -18}, {-77, -30}, {-76.9, -40},
+     {-76.8, -47.5}, {-73.2, -59.5}, {-71.5, -62}, {-70, -63}},
 };
 
-// Cozy narrower lanes inside Sunhaven's four quarters connecting buildings to avenues.
-inline const std::vector<Stroke> townLanes{
-    {{-10.5, -1.5}, {-10.5, -5.0}, {-10.5, -10.0}, {-5.5, -10.0}, {-1.5, -10.0}},
-    {{1.5, -6.5}, {9.0, -6.5}, {15.5, -6.5}, {15.5, -11.5}},
-    {{-10.5, 1.5}, {-10.5, 5.5}, {-10.5, 10.5}, {-16.0, 10.5}},
-    {{-10.5, 10.5}, {-1.5, 10.5}},
-    {{1.5, 6.0}, {15.0, 6.0}, {15.0, 11.5}, {6.5, 11.5}, {1.5, 11.5}},
-};
+// Short connecting lanes inside Emberwick (paved, so only used for walkability cues).
+inline const std::vector<Stroke> townLanes{};
 
 inline double roadDistance(double dx, double dy) {
   double best = 1e30;
@@ -214,21 +224,18 @@ inline double roadDistance(double dx, double dy) {
 }
 
 // Sunlit meadow clearings (smoothly stitched onto Grass via the 3x3 patch atlas).
-inline const std::array<Oval, 13> meadowGlades{{
-    {0, 0, 24, 20},        // Sunhaven valley lawn
-    {-32, -38, 12, 9},     // Silvermere East Glade
-    {-6, -40, 14, 10},     // Northern Orchard Vale
-    {24, -34, 11, 9},      // Northeast Approach Glade
-    {-42, 4, 10, 9},       // Western Pastures
-    {29, 10, 11, 9},       // Eastern Mill Pastures
-    {-18, 43, 13, 9},      // Southwest Meadowlands
-    {20, 48, 12, 9},       // Mirror Basin South Meadow
-    {-11, 61, 10, 8},      // Southguard Sanctuary Glade
-    {-41, 43, 10, 8},      // Willow Rise Summit Meadow
-    {42, 45, 11, 9},       // Goldenspire Meadow
-    {-6, -63, 13, 10},     // Highcrown Mesa Alpine Meadow
-    {-78, 0, 10, 9},       // Ironback Meadow
-}};
+inline const std::vector<Oval> meadowGlades{
+    {86, 61, 27, 20},    // Emberwick Green and its farm fields
+    {58, 44, 10, 7},     // Western wood pastures
+    {-10, 58, 13, 8},    // Southern meadow
+    {-14, 32, 11, 8},    // Willow Rise pastures
+    {20, -38, 11, 8},    // North bank meadow
+    {58, -30, 11, 8},    // East bank meadow below Grimfen
+    {-58, 4, 9, 7},      // Westmere pasture
+    {-96, 38, 9, 7},     // Westwood glade
+    {30, 58, 10, 7},     // South-west of the village
+    {-24, 64, 10, 7},    // Mirror Tarn south shore
+};
 
 inline bool isMeadow(double dx, double dy) {
   for (const auto& g : meadowGlades) {
@@ -240,175 +247,82 @@ inline bool isMeadow(double dx, double dy) {
   return base > 0.62;
 }
 
-// Corrupted Dreadlands surrounding Dreadspire Acropolis and the three outlying Raider Camps.
-inline const std::array<Oval, 6> corruptedZones{{
-    {63, -53, 25.0, 21.0},  // Dreadspire Acropolis heart
-    {48, -44, 13.0, 11.0},  // Dreadspire Western Blight Tendril
-    {70, -39, 12.0, 10.0},  // Dreadspire Southern Blight Tendril
-    {-64, 47, 12.5, 9.5},   // Blightwood Outpost (SW)
-    {-74, -26, 10.5, 8.5},  // Ironcrag Raider Camp (NW)
-    {68, 45, 12.0, 9.5},    // Ashridge Watch (SE)
-}};
+// Corrupted Dreadlands: Dreadspire Mound, the creeping tendrils south and west
+// of it, Thornwatch Ridge and Grimfen Barrow.
+inline const std::vector<Oval> corruptedZones{
+    {-39.5, -63.0, 26.0, 19.0},  // Dreadspire Mound heart
+    {-28.0, -40.0, 11.0, 8.0},   // Blight creeping toward the Kingsbridge road
+    {-58.0, -46.0, 12.0, 9.0},   // Western blight spur toward Silvermere
+    {-72.0, -69.0, 17.0, 12.0},  // Thornwatch Ridge
+    {46.0, -62.0, 15.0, 11.0},   // Grimfen Barrow
+    {30.0, -48.0, 9.5, 7.0},     // Grimfen tendril toward the river
+};
 
 inline bool isCorrupted(double dx, double dy) {
   for (const auto& z : corruptedZones) {
-    const double n = (smoothValueNoise(dx * 0.16, dy * 0.16, 97u) - 0.5) * 0.32;
+    const double n = (smoothValueNoise(dx * 0.16, dy * 0.16, 53u) - 0.5) * 0.32;
     if (ovalDistance(dx, dy, z) + n <= 0.0) return true;
   }
   return false;
 }
 
-// Handcrafted multi-level hill templates with organically beveled L1/L2/L3 rims:
-// '.' = unchanged, '1'/'2'/'3' = flat summit at that elevation,
-// 'a'/'b'/'c' = walkable ramp at elevation 1/2/3 connecting to elevation - 1.
+// Handcrafted terraced hills, all north or west of the village. Each hill is a
+// stack of rectangular terraces ('1'..'3') with one-tile ramps ('a' = 1, 'b' = 2,
+// 'c' = 3) cut into the side facing the lower terrace. `dx`/`dy` locate the
+// first character of the first row relative to the map centre.
 struct HillTemplate {
   int dx, dy;
-  std::vector<std::string_view> rows;
+  std::vector<std::string> rows;
 };
 
-inline const std::vector<HillTemplate>& hillTemplates() {
-  static const std::vector<HillTemplate> sculpted{
-      // 1. Westwatch Ridge (W): Organic L1 bluff with beveled L2 lookout crown
-      {-44, -21, {
-          "....111111111....",
-          "..111111111111...",
-          ".11111222111111..",
-          ".111122222b11111.",
-          ".111122222b11111.",
-          ".11111222111111a.",
-          ".11111111111111a.",
-          "..11111111111111.",
-          "...111111111111..",
-          "....1111aa1111...",
-          "......11..11.....",
-      }},
-      // 2. Suncrest Plateau (E): L1 stone quarry terrace + beveled L2 gold crown
-      {31, -20, {
-          "....1111111111...",
-          "..1111111111111..",
-          ".111111122221111.",
-          ".111111222222111.",
-          ".11111b222222111.",
-          "a11111b222222111.",
-          "a111111222222111.",
-          ".111111122221111.",
-          ".11111111111111..",
-          "..111111111111...",
-          "....111aa1111....",
-      }},
-      // 3. Highcrown Mesa (N): Grand 3-tier organic royal plateau (L1 -> L2 -> L3!)
-      {-21, -74, {
-          "......111111111111111111......",
-          "....1111111111111111111111....",
-          "..11111111111111111111111111..",
-          ".1111111222222222222221111111.",
-          ".1111112222222222222222111111.",
-          ".1111122222233333322222211111.",
-          ".1111122222333333332222211111.",
-          "a11111222223333333322222b1111.",
-          "a11111222223333333322222b1111.",
-          ".1111122222333333332222211111.",
-          ".1111122222233cc3322222211111.",
-          ".1111112222222222222222111111.",
-          ".1111111222222222222221111111.",
-          "..11111111111111111111111111..",
-          "...111111111111111111111111...",
-          ".....111111111aaa11111111.....",
-          ".......111111.....11111.......",
-      }},
-      // 4. Willow Rise (SW): Rolling L1 orchard bluff south of West Timber Ford
-      {-49, 37, {
-          "....11111aa1111..",
-          "..11111111111111.",
-          ".111111111111111.",
-          ".111111111111111a",
-          ".111111111111111a",
-          ".111111111111111.",
-          "..1111111111111..",
-          "....1111111111...",
-      }},
-      // 5. Goldenspire Terraces (SE): Stepped L1 -> beveled L2 highland guarding rich mines
-      {33, 37, {
-          "....111111aa11111...",
-          "..1111111111111111..",
-          ".111111111111111111.",
-          ".111111122222211111.",
-          ".11111b222222221111.",
-          "a11111b222222221111.",
-          "a111111222222221111.",
-          ".111111122222211111.",
-          ".111111111111111111.",
-          "..1111111111111111..",
-          "....111111111111....",
-      }},
-      // 6. Dreadspire Acropolis (NE): Commanding 2-tier corrupted enemy stronghold!
-      //    Shifted cleanly inside the valley rim with organically beveled L2 bastion.
-      //    Stronghold at (+64, -55) sits on L2; Huts at (+51, -59), (+73, -45) &
-      //    Towers at (+49, -46), (+63, -40) sit on L1!
-      {44, -67, {
-          "......111111111111111111111111......",
-          "....1111111111111111111111111111....",
-          "..11111111111111111111111111111111..",
-          ".1111111111111111111111111111111111.",
-          ".1111111111111111111111111111111111.",
-          ".1111111111111111111111111111111111.",
-          ".1111111111111122222222221111111111.",
-          ".1111111111111222222222222111111111.",
-          ".1111111111112222222222222211111111.",
-          ".1111111111112222222222222211111111.",
-          ".1111111111112222222222222211111111.",
-          ".1111111111112222222222222211111111.",
-          ".11111111111b2222222222222211111111.",
-          ".11111111111b2222222222222211111111.",
-          ".11111111111b2222222222222211111111.",
-          ".1111111111112222222222222211111111.",
-          ".1111111111111222222222222111111111.",
-          ".11111111111111222bbb22221111111111.",
-          ".1111111111111111111111111111111111.",
-          ".1111111111111111111111111111111111.",
-          "a1111111111111111111111111111111111.",
-          "a1111111111111111111111111111111111.",
-          "a1111111111111111111111111111111111.",
-          ".1111111111111111111111111111111111.",
-          ".1111111111111111111111111111111111.",
-          ".1111111111111111111111111111111111.",
-          ".111111111111111111111111111111111..",
-          "..1111111111111111111111111111111...",
-          "...11111111111111111111111111111....",
-          ".....11111111111aaa11111111111......",
-          "........111111.......1111111........",
-      }},
-      // 7. Ironback Bluff (Far West): Rugged L1 -> beveled L2 western ridge
-      {-87, -9, {
-          "....11111111111....",
-          "..111111111111111..",
-          ".11111122221111111.",
-          ".11111222222b11111.",
-          ".11111222222b11111a",
-          ".11111222222111111a",
-          ".11111122221111111.",
-          ".11111111111111111.",
-          "..111111111111111..",
-          "....11111aa1111....",
-      }},
-      // 8. Southguard Knoll (Deep South): Scenic L1 meadow sanctuary bluff
-      {-20, 54, {
-          "....1111aaa11111...",
-          "..111111111111111..",
-          ".11111111111111111.",
-          ".11111111111111111.",
-          ".11111111111111111.",
-          ".11111111111111111.",
-          ".11111111111111111.",
-          "..111111111111111..",
-          "....11111111111....",
-      }},
+inline std::vector<HillTemplate> hillTemplates() {
+  struct Ramp {
+    int x, y;
+    char mark;
   };
-  return sculpted;
+  auto mesa = [](int dx, int dy, int w, int h, int inset2, int inset3,
+                 std::initializer_list<Ramp> ramps) {
+    HillTemplate hill{dx, dy, std::vector<std::string>(static_cast<size_t>(h), std::string(static_cast<size_t>(w), '.'))};
+    auto put = [&](int x, int y, char mark) {
+      if (x >= dx && x < dx + w && y >= dy && y < dy + h) {
+        hill.rows[static_cast<size_t>(y - dy)][static_cast<size_t>(x - dx)] = mark;
+      }
+    };
+    for (int y = dy; y < dy + h; ++y) {
+      for (int x = dx; x < dx + w; ++x) put(x, y, '1');
+    }
+    int x0 = dx, x1 = dx + w - 1, y0 = dy, y1 = dy + h - 1;
+    if (inset2 >= 0) {
+      x0 += inset2; x1 -= inset2; y0 += inset2; y1 -= inset2;
+      for (int y = y0; y <= y1; ++y) for (int x = x0; x <= x1; ++x) put(x, y, '2');
+    }
+    if (inset3 >= 0) {
+      x0 += inset3; x1 -= inset3; y0 += inset3; y1 -= inset3;
+      for (int y = y0; y <= y1; ++y) for (int x = x0; x <= x1; ++x) put(x, y, '3');
+    }
+    for (const auto& ramp : ramps) put(ramp.x, ramp.y, ramp.mark);
+    return hill;
+  };
+  return {
+      // 1. Dreadspire Mound (north-west of centre): the stronghold's two-tier seat.
+      mesa(-54, -74, 30, 22, 6, -1, {{-40, -53, 'a'}, {-40, -59, 'b'}}),
+      // 2. Thornwatch Ridge (far north-west): outlying war-camp on a low ridge.
+      mesa(-78, -76, 18, 13, 5, -1, {{-70, -64, 'a'}, {-70, -69, 'b'}}),
+      // 3. Grimfen Barrow (north-east): outlying war-camp across the Emberflow.
+      mesa(34, -72, 22, 16, 5, -1, {{46, -57, 'a'}, {46, -62, 'b'}}),
+      // 4. Highcrown Tor (far north): three-tier landmark visible from the village.
+      mesa(-16, -84, 24, 18, 4, 3, {{-6, -67, 'a'}, {-6, -71, 'b'}, {-6, -74, 'c'}}),
+      // 5. Willow Rise (south-west of centre): the player's near-side lookout.
+      mesa(-24, 22, 18, 12, 5, -1, {{-14, 33, 'a'}, {-15, 28, 'b'}}),
+      // 6. Goldenspire Down (just west of Emberwick): starter hill with rich veins.
+      mesa(36, 70, 20, 14, 5, -1, {{55, 76, 'a'}, {50, 76, 'b'}}),
+  };
 }
 
-// World-wide handcrafted environmental set dressing rendered by the frontend
-// (sorted by Y, elevation-aware, fog-aware, and frustum-culled).
+// World-wide handcrafted set dressing rendered by the frontend (sorted by Y,
+// elevation-aware, fog-aware and frustum-culled). Emberwick's braziers, wells,
+// fences, wheat beds and bridge posts are just as important as the horde's
+// war-braziers and dark banners.
 inline const std::vector<FrontierProp>& frontierProps() {
   static const std::vector<FrontierProp> props = [] {
     std::vector<FrontierProp> out;
@@ -416,31 +330,32 @@ inline const std::vector<FrontierProp>& frontierProps() {
       out.push_back({kind, dx, dy, variant});
     };
 
-    // --- 1. Sunhaven Market Plaza, Town Gate & Bridgehead Braziers ---
+    // --- 1. Emberwick's market green: braziers, wells, cart and farm props ---
     for (auto [x, y] : std::initializer_list<Point>{
-             {-2.2, 2.5},   {2.2, 2.5},    {-2.2, -2.5},  {2.2, -2.5},   // Keep plaza corners
-             {-2.8, -16.2}, {2.8, -16.2},  {-2.8, -18.0}, {2.8, -18.0},  // North Gate
-             {-2.8, 16.2},  {2.8, 16.2},   {-2.8, 18.0},  {2.8, 18.0},   // South Gate
-             {-20.2, -2.8}, {-20.2, 2.8},  {-22.0, -2.8}, {-22.0, 2.8},  // West Gate
-             {20.2, -2.8},  {20.2, 2.8},   {22.0, -2.8},  {22.0, 2.8},   // East Gate
-             {-5.0, 24.5},  {25.0, -19.5},                               // Outpost Watchtowers
-             {-2.6, 26.2},  {2.6, 26.2},   {-2.6, 34.0},  {2.6, 34.0},   // King's Stone Bridge
-             {-38.6, 17.5}, {-34.5, 16.2}, {-34.2, 24.8}, {-29.8, 24.0}, // West Timber Ford
-             {33.8, 19.2},  {38.2, 18.2},  {38.3, 27.4},  {42.6, 26.5},  // East Watch Bridge
-             {-59.2, -9.8}, {-56.5, -13.2},{-51.5, -3.8}, {-48.8, -7.2}, // NW Pinewood Bridge
-             {-46.2, -35.8},                                             // Silvermere Fishing Pier
-         }) {
+             {82.0, 58.4}, {90.8, 58.4}, {82.0, 64.6}, {90.8, 64.6},
+             {78.2, 59.2}, {94.2, 59.4}, {74.4, 58.6}, {96.6, 54.6}}) {
       add(PropKind::Brazier, x, y);
     }
-
-    // --- 2. Sunhaven Market Well & Village Wells ---
     for (auto [x, y] : std::initializer_list<Point>{
-             {-4.5, -3.5}, {9.0, -9.5}, {-9.0, 8.2},
-         }) {
+             {88.2, 66.2}, {-10.2, 60.4}, {-66.4, -62.2}, {44.6, -55.2}}) {
       add(PropKind::StoneWell, x, y);
     }
+    for (auto [x, y] : std::initializer_list<Point>{
+             {73.2, 62.6}, {99.4, 58.8}, {-65.2, -60.4}, {50.4, -55.2}}) {
+      add(PropKind::Handcart, x, y);
+    }
+    // A row of fence posts around the cottage wheat plots south of the village.
+    for (int i = 0; i <= 20; ++i) add(PropKind::Fence, 76.0 + i, 73.6);
+    for (int j = 0; j < 3; ++j) {
+      add(PropKind::Fence, 75.0, 70.8 + j);
+      add(PropKind::Fence, 97.0, 70.8 + j);
+    }
+    for (auto [x, y] : std::initializer_list<Point>{
+             {78.0, 71.6}, {82.0, 71.6}, {88.0, 71.6}, {92.0, 71.6}}) {
+      add(PropKind::WheatBed, x, y);
+    }
 
-    // --- 3. Timber Bridge Railings / Posts along all 4 River Crossings + Silvermere Pier ---
+    // --- 2. Timber railings on all three bridges ---
     for (const auto& b : bridges) {
       const double vx = b.x1 - b.x0, vy = b.y1 - b.y0;
       const double len = std::hypot(vx, vy);
@@ -453,136 +368,67 @@ inline const std::vector<FrontierProp>& frontierProps() {
         add(PropKind::BridgePost, px - nx * (b.halfWidth + 0.15), py - ny * (b.halfWidth + 0.15));
       }
     }
-    // Silvermere southern cove fishing jetty posts
+
+    // --- 3. Bridgehead braziers at Kingsbridge, Ember Bridge and Westmere Bridge ---
     for (auto [x, y] : std::initializer_list<Point>{
-             {-48.5, -36.2}, {-47.2, -35.6}, {-48.8, -34.6}, {-47.5, -34.0},
-         }) {
-      add(PropKind::BridgePost, x, y);
+             {63.0, 33.6}, {66.6, 31.0}, {55.0, 15.6}, {58.8, 18.0},
+             {88.0, 40.4}, {91.6, 40.6}, {84.8, 20.4}, {88.4, 20.8},
+             {-79.6, -46.2}, {-75.2, -45.2}, {-75.6, -61.0}, {-70.6, -61.4}}) {
+      add(PropKind::Brazier, x, y);
     }
 
-    // --- 4. Town & Farmstead Wooden Fences ---
-    for (auto [x, y] : std::initializer_list<Point>{
-             // Plaza borders
-             {-5.2, -2.6}, {-4.2, -2.6}, {4.2, -2.6}, {5.2, -2.6},
-             {-5.2, 2.8},  {-4.2, 2.8},  {4.2, 2.8},  {5.2, 2.8},
-             // Barracks training yard
-             {-13.2, -3.2}, {-12.2, -3.2}, {-11.2, -3.2}, {-8.8, -3.2}, {-7.8, -3.2},
-             // Archery Range lane
-             {-13.2, 7.6}, {-12.2, 7.6}, {-11.2, 7.6}, {-8.8, 7.6}, {-7.8, 7.6},
-             // Sanctuary garden border
-             {5.2, 8.2}, {6.2, 8.2}, {8.8, 8.2}, {9.8, 8.2},
-             // East Granary farm fences
-             {13.0, -2.8}, {14.0, -2.8}, {16.8, -2.8}, {17.8, -2.8},
-             {13.0, 8.4},  {14.0, 8.4},  {16.8, 8.4},  {17.8, 8.4},
-             // Outer farmstead fences (East, North, South, West)
-             {25.5, 4.5},  {26.5, 4.5},  {27.5, 4.5},  {28.5, 4.5},
-             {25.5, 13.5}, {26.5, 13.5}, {27.5, 13.5}, {28.5, 13.5},
-             {-14.0, -24.5}, {-13.0, -24.5}, {-12.0, -24.5}, {-11.0, -24.5},
-             {6.0, -24.5},   {7.0, -24.5},   {8.0, -24.5},   {9.0, -24.5},
-             {-14.0, 23.0},  {-13.0, 23.0},  {-12.0, 23.0},  {-11.0, 23.0},
-             {8.0, 23.0},    {9.0, 23.0},    {10.0, 23.0},   {11.0, 23.0},
-         }) {
-      add(PropKind::Fence, x, y);
+    // --- 4. Lily pads and reeds on the lakes and along the Emberflow ---
+    for (size_t i = 0; i < lakes.size(); ++i) {
+      const auto& l = lakes[i];
+      add(PropKind::LilyPad, l.x - l.rx * 0.34, l.y - l.ry * 0.12, static_cast<int>(i));
+      add(PropKind::LilyPad, l.x + l.rx * 0.30, l.y + l.ry * 0.20, static_cast<int>(i) + 1);
+      add(PropKind::LilyPad, l.x + l.rx * 0.05, l.y - l.ry * 0.38, static_cast<int>(i) + 2);
+      add(PropKind::Reed, l.x + l.rx * 0.95, l.y + l.ry * 0.55, static_cast<int>(i));
+      add(PropKind::Reed, l.x - l.rx * 0.92, l.y + l.ry * 0.40, static_cast<int>(i) + 1);
+    }
+    add(PropKind::Reed, 30.0, 10.4, 1);
+    add(PropKind::Reed, 4.4, -2.0, 2);
+    add(PropKind::Reed, -46.0, -26.0, 0);
+    add(PropKind::Reed, 72.0, 32.6, 1);
+    add(PropKind::LilyPad, 36.0, 10.6, 0);
+    add(PropKind::LilyPad, 10.0, -3.4, 1);
+    add(PropKind::LilyPad, -22.0, -15.8, 0);
+    add(PropKind::LilyPad, 62.0, 26.8, 1);
+
+    // --- 5. Wildflowers in the meadows (avoiding all hills and the village core) ---
+    for (auto [x, y, v] : std::initializer_list<std::tuple<double, double, int>>{
+             {70.0, 47.0, 0}, {66.0, 62.0, 1}, {104.0, 66.0, 2}, {66.0, 70.0, 0},
+             {76.0, 76.0, 1}, {30.0, 46.0, 2}, {20.0, 60.0, 0}, {0.0, 60.0, 1},
+             {-20.0, 38.0, 2}, {-56.0, 20.0, 0}, {-88.0, 26.0, 1}, {-20.0, 66.0, 2},
+             {10.0, 70.0, 0}, {36.0, 62.0, 1}, {-8.0, 44.0, 2}, {62.0, 4.0, 0}}) {
+      add(PropKind::Wildflower, x, y, v);
     }
 
-    // --- 5. Golden Wheat & Crop Beds around the Windmills & Outer Farmsteads ---
-    for (auto [x, y] : std::initializer_list<Point>{
-             // Inside East Granary Quarter
-             {17.8, -4.6}, {17.8, -6.4}, {17.8, -1.6},
-             {17.8, 4.4},  {17.8, 6.2},  {17.8, 9.6},
-             // Outer East Windmill Fields
-             {26.2, 6.2},  {28.0, 6.2},  {29.8, 6.2},
-             {26.2, 8.2},  {28.0, 8.2},  {29.8, 8.2},
-             {26.2, 10.2}, {28.0, 10.2}, {29.8, 10.2},
-             // Outer North Farmstead
-             {-13.2, -26.5}, {-11.4, -26.5}, {-9.6, -26.5},
-             {-13.2, -28.5}, {-11.4, -28.5}, {-9.6, -28.5},
-             {6.8, -26.5},   {8.6, -26.5},   {10.4, -26.5},
-             {6.8, -28.5},   {8.6, -28.5},   {10.4, -28.5},
-             // Outer South Meadow Farms
-             {-13.2, 24.8}, {-11.4, 24.8}, {-9.6, 24.8},
-             {8.6, 24.8},   {10.4, 24.8},  {12.2, 24.8},
-             // Western Pastures
-             {-28.5, 6.5}, {-30.3, 6.5}, {-28.5, 8.5}, {-30.3, 8.5},
-         }) {
-      add(PropKind::WheatBed, x, y);
-    }
+    // --- 6. Standing stones on Highcrown Tor's summit ---
+    add(PropKind::StandingStone, -8.4, -76.4);
+    add(PropKind::StandingStone, -1.6, -75.4);
 
-    // --- 6. Market Handcarts along Trade Roads & Supply Yards ---
+    // --- 7. The Dreadspire and its outlying war-camps ---
     for (auto [x, y] : std::initializer_list<Point>{
-             {3.4, 3.2}, {-3.8, -3.4}, {13.6, -9.2}, {-14.4, 9.2},
-             {-25.0, 2.2}, {25.5, -2.5}, {3.2, -24.5}, {3.2, 37.0},
-             {-39.5, -36.5}, {28.0, 42.5},
-         }) {
-      add(PropKind::Handcart, x, y);
+             {-45.4, -60.6}, {-34.6, -60.6}, {-73.6, -65.6}, {-62.6, -65.4},
+             {41.4, -63.6}, {48.6, -63.6}, {38.4, -59.4}, {50.6, -45.4}}) {
+      add(PropKind::DarkBanner, x, y);
     }
-
-    // --- 7. Ancient Standing Stones on Highcrown Mesa (L3), Southguard Knoll (L1) & Suncrest ---
     for (auto [x, y] : std::initializer_list<Point>{
-             {-8.5, -65.5}, {-3.5, -65.5}, {-8.5, -62.5}, {-3.5, -62.5}, {-6.0, -66.5},
-             {-13.5, 59.5}, {-8.5, 59.5},  {-13.5, 62.5}, {-8.5, 62.5},  {-11.0, 58.2},
-             {40.5, -15.5}, {44.5, -15.5},
-         }) {
-      add(PropKind::StandingStone, x, y);
-    }
-
-    // --- 8. Dread Horde War-Braziers & Dark Banners around Enemy Strongholds ---
-    for (auto [x, y] : std::initializer_list<Point>{
-             // Dreadspire Stronghold & L2/L1 Ramps (shifted to match {44,-67})
-             {61.0, -51.5}, {67.0, -51.5}, {61.0, -58.5}, {67.0, -58.5},
-             {54.2, -56.0}, {54.2, -52.0}, {60.5, -48.5}, {66.5, -48.5},
-             {44.5, -48.2}, {44.5, -43.8}, {59.2, -37.5}, {64.2, -37.5},
-             // Blightwood Outpost (SW)
-             {-69.0, 48.0}, {-62.5, 49.5}, {-57.5, 42.5},
-             // Ironcrag Raider Camp (NW)
-             {-77.0, -25.0}, {-71.0, -24.5},
-             // Ashridge Watch (SE)
-             {66.5, 46.5}, {73.0, 47.0}, {61.5, 40.5},
-         }) {
+             {-46.6, -57.4}, {-33.4, -57.4}, {-72.6, -63.4}, {-69.6, -61.2},
+             {40.4, -57.2}, {51.4, -57.2}, {44.4, -53.4}, {36.2, -54.2}}) {
       add(PropKind::WarBrazier, x, y);
     }
     for (auto [x, y] : std::initializer_list<Point>{
-             {59.5, -53.5}, {68.5, -53.5}, {46.5, -47.5}, {46.5, -44.5},
-             {60.0, -39.0}, {63.5, -39.0}, {-68.5, 45.5}, {-72.5, -28.0}, {72.0, 43.5},
-         }) {
-      add(PropKind::DarkBanner, x, y);
+             {-50.6, -55.4}, {-27.4, -55.4}, {-75.6, -66.4}, {-64.6, -68.4},
+             {36.6, -64.6}, {53.4, -68.4}, {35.4, -59.4}, {53.4, -75.4}}) {
+      add(PropKind::Fence, x, y);
     }
 
-    // --- 9. Procedural Waterfront Reeds & Floating Lily Pads (exact water-aligned!) ---
-    for (int ty = 6; ty < Height - 6; ty += 2) {
-      for (int tx = 6; tx < Width - 6; tx += 2) {
-        if (outsideValley(tx, ty)) continue;
-        const double dx = tx - CenterX + 0.5, dy = ty - CenterY + 0.5;
-        if (onBridge(dx, dy) || (std::abs(dx) < 23 && std::abs(dy) < 19)) continue;
-        const double wd = waterSignedDistance(dx, dy);
-        const std::uint32_t h = coordHash(tx, ty, 401u);
-        if (wd > 0.15 && wd < 1.35 && (h % 5u == 0u) && roadDistance(dx, dy) > 1.2) {
-          add(PropKind::Reed, dx + (static_cast<int>((h >> 4) % 7u) - 3) * 0.12,
-              dy + (static_cast<int>((h >> 8) % 7u) - 3) * 0.12, static_cast<int>(h & 3u));
-        } else if (wd < -0.9 && wd > -3.5 && (h % 11u == 0u)) {
-          add(PropKind::LilyPad, dx, dy, static_cast<int>((h >> 3) & 3u));
-        }
-      }
-    }
-
-    // --- 10. Sunlit Wildflower Clusters dotting the Meadow Glades & Town Yards ---
-    for (int ty = 8; ty < Height - 8; ty += 3) {
-      for (int tx = 8; tx < Width - 8; tx += 3) {
-        if (outsideValley(tx, ty)) continue;
-        const double dx = tx - CenterX + 0.5, dy = ty - CenterY + 0.5;
-        if (isCorrupted(dx, dy) || inCobblePlaza(dx, dy) || onBridge(dx, dy)) continue;
-        if (waterSignedDistance(dx, dy) < 1.8 || roadDistance(dx, dy) < 1.2) continue;
-        if (!isMeadow(dx, dy)) continue;
-        const std::uint32_t h = coordHash(tx, ty, 521u);
-        if (h % 4u == 0u) {
-          add(PropKind::Wildflower, dx + (static_cast<int>((h >> 5) % 9u) - 4) * 0.15,
-              dy + (static_cast<int>((h >> 10) % 9u) - 4) * 0.15, static_cast<int>((h >> 2) % 3u));
-        }
-      }
-    }
-
-    std::sort(out.begin(), out.end(), [](const FrontierProp& a, const FrontierProp& b) {
-      return a.dy < b.dy;
+    std::stable_sort(out.begin(), out.end(), [](const FrontierProp& a, const FrontierProp& b) {
+      if (a.dy != b.dy) return a.dy < b.dy;
+      if (a.dx != b.dx) return a.dx < b.dx;
+      return static_cast<int>(a.kind) < static_cast<int>(b.kind);
     });
     return out;
   }();
