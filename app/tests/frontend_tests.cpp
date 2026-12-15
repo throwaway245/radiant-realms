@@ -1,9 +1,12 @@
+#include "radiant/arc_lands_palette.hpp"
 #include "radiant/sdl_compat.hpp"
 #include "radiant/main_menu.hpp"
 
+#include <algorithm>
 #include <cassert>
 #include <cstdint>
 #include <iostream>
+#include <unordered_set>
 
 int main(int argc, char** argv) {
   (void)argc;
@@ -127,6 +130,27 @@ int main(int argc, char** argv) {
     keyboardMenu.keyDown(enter);
     keyboardMenu.keyDown(enter);
     assert(!keyboardMenu.active() && keyboardMenu.choice == Choice::TestLevel);
+  }
+
+  // Every Arc Lands palette entry must remain unchanged when snapped, and
+  // off-palette inputs must clip strictly to a color in the palette.
+  {
+    using namespace radiant::arclands;
+    std::unordered_set<std::uint32_t> uniqueColors(kColors.begin(), kColors.end());
+    assert(uniqueColors.size() == 64);
+    for (std::uint32_t color : kColors) {
+      assert(nearest(static_cast<std::uint8_t>(color >> 16),
+                     static_cast<std::uint8_t>(color >> 8),
+                     static_cast<std::uint8_t>(color)) == color);
+    }
+    assert(nearest(0x6e, 0xad, 0x57) == 0x6ead57u);
+    assert(nearest(0xb1, 0xc3, 0x4f) == 0xb1c34fu);
+    for (std::uint32_t sample : {0x000000u, 0xffffffu, 0xff0000u, 0x00ff00u, 0x0000ffu, 0x808080u, 0x123456u}) {
+      const std::uint32_t snapped = nearest(static_cast<std::uint8_t>(sample >> 16),
+                                            static_cast<std::uint8_t>(sample >> 8),
+                                            static_cast<std::uint8_t>(sample));
+      assert(std::find(kColors.begin(), kColors.end(), snapped) != kColors.end());
+    }
   }
 
   rrCloseDisplay(display);
