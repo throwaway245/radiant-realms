@@ -13,6 +13,8 @@ namespace radiant {
 namespace {
 
 constexpr double FadeSeconds = 0.45;
+constexpr auto IntroPause = std::chrono::milliseconds(350);
+constexpr auto OutroPause = std::chrono::milliseconds(300);
 constexpr auto MinimumHold = std::chrono::seconds(1);
 constexpr std::uint32_t Background = 0xff101010u;
 
@@ -61,11 +63,24 @@ bool loadStudioLogo(std::vector<std::uint32_t>& pixels, int& width, int& height)
 }
 
 bool draw(StudioSplash& splash, RRWindow window, Uint8 opacity) {
-  splash.canvas->beginFrame(Background);
-  if (opacity > 0 && !splash.canvas->sprite("studio_logo", splash.x, splash.y,
-                                             splash.size, splash.size, false, opacity))
+  int pixelWidth = 0, pixelHeight = 0;
+  if (!SDL_GetWindowSizeInPixels(window, &pixelWidth, &pixelHeight) || pixelWidth <= 0 || pixelHeight <= 0) {
+    SDL_Log("Could not query the studio splash window size: %s", SDL_GetError());
     return false;
-  return splash.canvas->present(window, Background);
+  }
+  splash.renderer->resize(pixelWidth, pixelHeight);
+  const double maxWidth = pixelWidth * 0.35;
+  const double maxHeight = pixelHeight * 0.5;
+  const double scale = std::min({1.0, maxWidth / splash.imageWidth, maxHeight / splash.imageHeight});
+  splash.width = std::max(1, static_cast<int>(std::lround(splash.imageWidth * scale)));
+  splash.height = std::max(1, static_cast<int>(std::lround(splash.imageHeight * scale)));
+  splash.x = (pixelWidth - splash.width) / 2;
+  splash.y = (pixelHeight - splash.height) / 2;
+  splash.renderer->beginFrame(Background);
+  if (opacity > 0 && !splash.renderer->sprite("studio_logo", splash.x, splash.y,
+                                                splash.width, splash.height, false, opacity))
+    return false;
+  return splash.renderer->presentDirect(window, Background);
 }
 
 void paceFrame(const RRDisplay* display, std::chrono::steady_clock::time_point frameStart) {
@@ -92,6 +107,20 @@ bool animate(StudioSplash& splash, RRDisplay* display, RRWindow window, bool fad
   }
 }
 
+bool hold(StudioSplash& splash, RRDisplay* display, RRWindow window,
+          std::chrono::milliseconds duration, Uint8 opacity) {
+  const auto until = std::chrono::steady_clock::now() + duration;
+  while (true) {
+    const auto frameStart = std::chrono::steady_clock::now();
+    if (!draw(splash, window, opacity)) {
+      SDL_Log("Could not present the studio splash: %s", SDL_GetError());
+      return false;
+    }
+    if (std::chrono::steady_clock::now() >= until) return true;
+    paceFrame(display, frameStart);
+  }
+}
+
 } // namespace
 
 bool beginStudioSplash(StudioSplash& splash, RRDisplay* display, RRWindow window) {
@@ -102,18 +131,22 @@ bool beginStudioSplash(StudioSplash& splash, RRDisplay* display, RRWindow window
 
   std::unordered_map<std::string, GpuCanvas::ImageView> images;
   images.emplace("studio_logo", GpuCanvas::ImageView{logoPixels.data(), logoWidth, logoHeight});
-  splash.canvas = std::make_unique<GpuCanvas>(display->gpu);
-  if (!splash.canvas->initialize(images, 960, 540, window, RR_GPU_SHADER_DIR)) {
+  int pixelWidth = 0, pixelHeight = 0;
+  if (!SDL_GetWindowSizeInPixels(window, &pixelWidth, &pixelHeight) || pixelWidth <= 0 || pixelHeight <= 0) {
+    SDL_GetWindowSize(window, &pixelWidth, &pixelHeight);
+  }
+  if (pixelWidth <= 0 || pixelHeight <= 0) return false;
+  splash.imageWidth = logoWidth;
+  splash.imageHeight = logoHeight;
+  splash.renderer = std::make_unique<GpuCanvas>(display->gpu);
+  if (!splash.renderer->initialize(images, pixelWidth, pixelHeight, window, RR_GPU_SHADER_DIR, true)) {
     SDL_Log("Could not initialize the studio splash renderer: %s", SDL_GetError());
-    splash.canvas.reset();
+    splash.renderer.reset();
     return false;
   }
 
-  splash.size = 480;
-  splash.x = (960 - splash.size) / 2;
-  splash.y = (540 - splash.size) / 2;
-  if (!animate(splash, display, window, true)) {
-    splash.canvas.reset();
+  if (!hold(splash, display, window, IntroPause, 0) || !animate(splash, display, window, true)) {
+    splash.renderer.reset();
     return false;
   }
   splash.minimumHoldUntil = std::chrono::steady_clock::now() + MinimumHold;
@@ -121,7 +154,7 @@ bool beginStudioSplash(StudioSplash& splash, RRDisplay* display, RRWindow window
 }
 
 void finishStudioSplash(StudioSplash& splash, RRDisplay* display, RRWindow window) {
-  if (!splash.canvas) return;
+  if (!splash.renderer) return;
   while (std::chrono::steady_clock::now() < splash.minimumHoldUntil) {
     const auto frameStart = std::chrono::steady_clock::now();
     if (!draw(splash, window, 255)) {
@@ -130,7 +163,7 @@ void finishStudioSplash(StudioSplash& splash, RRDisplay* display, RRWindow windo
     }
     paceFrame(display, frameStart);
   }
-  animate(splash, display, window, false);
+  if (animate(splash, display, window, false)) hold(splash, display, window, OutroPause, 0);
 }
 
 } // namespace radiant

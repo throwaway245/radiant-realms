@@ -2169,14 +2169,14 @@ int runFrontend() {
   Frontend ui(display,screen,window);
   if(!ui.graphicsReady){
     std::cerr<<"Could not initialize the required SDL_GPU scene renderer.\n";
-    studioSplash.canvas.reset();
+    studioSplash.renderer.reset();
     ui.shutdownGraphics();rrDestroyWindow(display,window);rrCloseDisplay(display);return 1;
   }
   gameAudio.open();
-  if (studioSplash.canvas) {
+  if (studioSplash.renderer) {
     finishStudioSplash(studioSplash, display, window);
     SDL_WaitForGPUIdle(display->gpu);
-    studioSplash.canvas.reset();
+    studioSplash.renderer.reset();
   }
   bool running=true;
   auto previous=std::chrono::steady_clock::now(),lastSave=previous;
