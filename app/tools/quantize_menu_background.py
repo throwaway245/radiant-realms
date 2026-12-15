@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Fit the main-menu painting to the native canvas and the Ekko-64 palette."""
+"""Fit the main-menu painting to the native canvas and the Arc Lands palette."""
 
 from pathlib import Path
 from PIL import Image
@@ -7,21 +7,21 @@ from PIL import Image
 ROOT = Path(__file__).resolve().parents[1]
 TARGET = ROOT / "assets" / "menu" / "valley.png"
 
-# https://lospec.com/palette-list/ekko-64
-EKKO_64 = """
-fffffa e5e3e3 bab2b6 948690 6b606e 504254 322b3b 1e1b27
-0d0d0f 4f4540 695e57 9a8d7a d5c9ab fbf2d0 b5ae91 83816c
-5a5c58 383849 94a285 738369 546851 374c46 2a3941 242832
-c0d9d9 789aac 567183 3e515e f5db93 d9b56f bb9256 9c7444
-795636 553b2c 362a29 262026 38222d 542434 752b39 96413d
-b56246 d88e4f efc15f c2b752 a0a34b 7e8940 5e7745 3d654d
-517f4e 719d50 97bd56 2d416e 3b6992 518da3 83c5cf befbfb
-242849 372b54 4d3454 67455f 866170 ad827f e7b19e f2d3b5
+# https://lospec.com/palette-list/arc-lands
+ARC_LANDS = """
+14181e 20212a 3a4758 787c7f 848492 b2c7d1 d7e3cb e8e8e4
+faf0d7 8b344e 7c2935 825356 cc3838 e0513e d8897a e19485
+f0644b a86756 69432f f8ceaf 9d6532 aa6f37 ca8d4c f1a632
+f3c100 f5d95c 909436 b1b642 b1c34f 6fa14a 91cc6a 6ead57
+4c9046 31523a 16a56e 477362 518471 528f86 87d8dc 47b7c7
+126d80 23b8e2 0091d8 2b74b9 22598f 9daec4 2c7cdd 435267
+265ca9 4c5c75 4c6389 2f3d5a 30406c 838cad 67657e 2a2644
+443158 76588c b395c8 db95d7 ac52a8 722d6f 933a65 6b4551
 """.split()
 
 
 def main() -> None:
-    colors = [tuple(bytes.fromhex(color)) for color in EKKO_64]
+    colors = [tuple(bytes.fromhex(color)) for color in ARC_LANDS]
     assert len(colors) == 64
 
     palette = Image.new("P", (1, 1))
@@ -43,7 +43,7 @@ def main() -> None:
         data = rgb.tobytes()
         used = set(zip(data[0::3], data[1::3], data[2::3]))
         assert used <= set(colors), sorted(used - set(colors))
-        print(f"Wrote {TARGET} at 960x540 using {len(used)} Ekko-64 colors")
+        print(f"Wrote {TARGET} at 960x540 using {len(used)} Arc Lands colors")
 
 
 if __name__ == "__main__":
