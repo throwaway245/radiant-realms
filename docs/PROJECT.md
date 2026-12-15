@@ -39,6 +39,10 @@ There is both a weather cycle and a season cycle. Weather is mostly sunny but ca
 
 Most buildings and troops can be upgraded in exchange for resources. The upgraded versions of the buildings and troops are different in appearance and are better/more effective at their job.
 
+When a troop is going up a hill/slope then there height coordinate smoothly goes from 0 (or whatever height they were on) to 1 (or height + 1).
+Melee troops that are fully on a hill cannot attack something that is fully one level below or above them. Ranged troops can still attack something that is on a different height level.
+When they attack something lower then them, the attack range does not differ, but when they want to shoot up their attack range decreases. The view range of any troop or building is not affected by how high up they are.
+
 # Pathfinding
 
 When troops want to navigate or ar tasked to navigate to a certain position in the world they use pathfinding to compute the shortest route to their destination, taking into account terrain and buildings. The troops correctly use hill slopes to navigate across hills. Troops may only use information for their pathfinding from areas of the level that are either directly visible by a friendly troop or building or that was previously visible (i.e. explored already). For previously visible regions the position of buildings is not known and thus cannot be used for pathfinding. Thus, when the troop does move closer and the buildings become visible the path may need to be updated due to the new obstacles.
