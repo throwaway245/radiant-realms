@@ -183,11 +183,13 @@ int main() {
   game.restart();
   assert(game.elapsed() == 0);
   assert(game.resources().wood == 240);
-  // The redesigned Arc Lands test level is a sprawling valley with a fortified
-  // central town, multi-level terraced hills, a bridged river, corrupted camps,
-  // and a commanding northeastern stronghold.
+  // The redesigned Arc Lands test level ("Aldermere Reach") is an expanded valley
+  // with a small unwalled village in the southeast, Heartmere Lake and its bridged
+  // islet, multi-level terraced hills, corrupted camps, a northwestern stronghold,
+  // and no automatic enemy attack waves.
   Engine world;
-  assert(world.width() == 224 && world.height() == 192);
+  assert(world.width() == 280 && world.height() == 240);
+  assert(!world.wavesEnabled());
   assert(world.tile(0, 0).terrain == Terrain::Cliff);
   assert(world.tile(world.width(), world.height() / 2).terrain == Terrain::Void);
   int water = 0, cobble = 0, sand = 0, corrupted = 0, maxElevation = 0;
@@ -199,19 +201,53 @@ int main() {
     corrupted += cell.terrain == Terrain::Corrupted;
     maxElevation = std::max(maxElevation, cell.elevation);
   }
-  assert(water > 500 && cobble > 200 && sand > 200 && corrupted > 400);
+  assert(water > 800 && cobble > 250 && sand > 300 && corrupted > 500);
   assert(maxElevation == MaxElevation);
   assert(world.decorations().size() >= 100);
+  assert(world.nodes().size() < 20000);
   const auto keep = std::find_if(world.buildings().begin(), world.buildings().end(), [](const Building& b) { return b.kind == BuildingKind::Keep; });
   const auto stronghold = std::find_if(world.buildings().begin(), world.buildings().end(), [](const Building& b) { return b.kind == BuildingKind::Stronghold; });
   assert(keep != world.buildings().end() && stronghold != world.buildings().end());
-  assert(world.enemyBuildingsRemaining() == 10);
+  int playerBuildings = 0;
+  for (const auto& b : world.buildings()) if (b.faction == Faction::Player) {
+    ++playerBuildings;
+    assert(b.kind != BuildingKind::StoneWall && b.kind != BuildingKind::Watchtower &&
+           b.kind != BuildingKind::SunSanctum && b.kind != BuildingKind::Blacksmith &&
+           b.kind != BuildingKind::ArcheryRange && b.kind != BuildingKind::Quarry &&
+           b.kind != BuildingKind::LumberCamp);
+  }
+  assert(playerBuildings == 5 && world.population() == 7 && world.populationCap() == 22);
+  assert(!world.builtLumberCamp());
+  assert(keep->x > world.width() * TileSize * 0.65 && keep->y > world.height() * TileSize * 0.65);
+  assert(world.enemyBuildingsRemaining() == 11);
   assert(world.tileAt(stronghold->x, stronghold->y).elevation == 2);
-  assert(keep->x == world.width() * TileSize / 2.0 && keep->y == world.height() * TileSize / 2.0);
-  assert(stronghold->x > keep->x && stronghold->y < keep->y);
-  assert(std::hypot(stronghold->x - keep->x, stronghold->y - keep->y) > 70 * TileSize);
-  // Every building sits on uniform, flat, dry ground and every unit starts on walkable land.
-  for (const auto& b : world.buildings()) {
+  assert(stronghold->x < keep->x && stronghold->y < keep->y);
+  assert(stronghold->x < world.width() * TileSize * 0.4 && stronghold->y < world.height() * TileSize * 0.4);
+  assert(std::hypot(stronghold->x - keep->x, stronghold->y - keep->y) > 140 * TileSize);
+  // Every enemy structure begins hidden in fog, and all four starter resources are nearby and visible.
+  for (const auto& b : world.buildings()) if (b.faction == Faction::Enemy) {
+    assert(!world.tileAt(b.x, b.y).visible);
+  }
+  bool sawTree = false, sawBerry = false, sawStone = false, sawGold = false;
+  for (const auto& n : world.nodes()) {
+    if (!world.tileAt(n.x, n.y).visible || world.tileAt(n.x, n.y).elevation != 0) continue;
+    sawTree |= n.kind == NodeKind::Tree;
+    sawBerry |= n.kind == NodeKind::Berry;
+    sawStone |= n.kind == NodeKind::Stone;
+    sawGold |= n.kind == NodeKind::Gold;
+  }
+  assert(sawTree && sawBerry && sawStone && sawGold);
+  bool openLumberSite = false;
+  for (int oy = -14; oy <= 14 && !openLumberSite; ++oy) for (int ox = -14; ox <= 14; ++ox) {
+    if (world.canPlace(BuildingKind::LumberCamp, keep->x + ox * TileSize, keep->y + oy * TileSize)) {
+      openLumberSite = true;
+      break;
+    }
+  }
+  assert(openLumberSite);
+  // Every building sits on uniform, flat, dry ground without overlapping another building.
+  for (size_t i = 0; i < world.buildings().size(); ++i) {
+    const auto& b = world.buildings()[i];
     const int baseElev = world.tileAt(b.x, b.y).elevation;
     const double hw = b.width * TileSize * .5 - 1, hh = b.height * TileSize * .5 - 1;
     const int x0 = int(std::floor((b.x - hw) / TileSize)), x1 = int(std::floor((b.x + hw) / TileSize));
@@ -220,9 +256,15 @@ int main() {
       const auto& c = world.tile(tx, ty);
       assert(c.dry() && !c.slope() && c.elevation == baseElev);
     }
+    for (size_t j = i + 1; j < world.buildings().size(); ++j) {
+      const auto& o = world.buildings()[j];
+      const bool sepX = std::abs(b.x - o.x) >= (b.width + o.width) * TileSize * .5;
+      const bool sepY = std::abs(b.y - o.y) >= (b.height + o.height) * TileSize * .5;
+      assert(sepX || sepY);
+    }
   }
   for (const auto& u : world.units()) assert(world.walkable(u.x, u.y));
-  // Every enemy camp and the Level-3 northern summit are reachable from Sunhaven.
+  // Every enemy camp, Heartmere's central islet, and the Level-3 northern summit are reachable from Oakhaven.
   {
     const int W = world.width(), H = world.height();
     std::vector<unsigned char> navBlocked(static_cast<size_t>(W * H), 0), visited(static_cast<size_t>(W * H), 0);
@@ -235,7 +277,8 @@ int main() {
       for (int ty = y0; ty <= y1; ++ty) for (int tx = x0; tx <= x1; ++tx) navBlocked[static_cast<size_t>(ty * W + tx)] = 1;
     }
     std::queue<std::pair<int, int>> open;
-    const int startX = W / 2, startY = H / 2 + 3;
+    const int startX = int(keep->x / TileSize), startY = int(keep->y / TileSize) + 3;
+    assert(!navBlocked[static_cast<size_t>(startY * W + startX)] && world.tile(startX, startY).dry());
     visited[static_cast<size_t>(startY * W + startX)] = 1;
     open.push({startX, startY});
     constexpr int dxs[] = {1, -1, 0, 0}, dys[] = {0, 0, 1, -1};
@@ -266,14 +309,24 @@ int main() {
     for (int ty = 0; ty < H && !reachedLevel3; ++ty) for (int tx = 0; tx < W; ++tx)
       if (visited[static_cast<size_t>(ty * W + tx)] && world.tile(tx, ty).elevation == MaxElevation) reachedLevel3 = true;
     assert(reachedLevel3);
+    assert(visited[static_cast<size_t>((H / 2 - 10) * W + (W / 2 - 4))]);
   }
   assert(std::any_of(world.nodes().begin(), world.nodes().end(), [](const Node& node) { return node.amount >= 150; }));
   assert(world.save(testPath("radiant-realms-world.save")));
   Engine resumed;
   assert(resumed.load(testPath("radiant-realms-world.save")));
-  assert(resumed.width() == world.width() && resumed.height() == world.height());
+  assert(resumed.width() == world.width() && resumed.height() == world.height() && !resumed.wavesEnabled());
+  // Authored custom maps still retain enemy waves even when launched from a default-constructed Engine.
+  {
+    Level customLevel(48);
+    assert(customLevel.apply(PropKind{BuildingKind::Keep}, 16, 24));
+    assert(customLevel.apply(PropKind{BuildingKind::EnemyHut}, 34, 24));
+    resumed.startLevel(customLevel, LevelMode::Play);
+    assert(resumed.wavesEnabled());
+  }
 
   Engine waveTest(56, 40, 8);
+  assert(waveTest.wavesEnabled());
   auto enemyCount = [&] { return std::count_if(waveTest.units().begin(), waveTest.units().end(), [](const Unit& u) { return u.faction == Faction::Enemy; }); };
   const auto enemiesBeforeWave = enemyCount();
   waveTest.togglePause();waveTest.callWaveEarly();
@@ -420,7 +473,26 @@ int main() {
 
   Engine rallyTest(56, 40, 101);const auto rallyBarracks=std::find_if(rallyTest.buildings().begin(),rallyTest.buildings().end(),[](const Building&b){return b.faction==Faction::Player&&b.kind==BuildingKind::Barracks;});assert(rallyBarracks!=rallyTest.buildings().end());const int rallyBarracksId=rallyBarracks->id;double rallyX=-1,rallyY=-1;for(int y=0;y<rallyTest.height()&&rallyX<0;++y)for(int x=0;x<rallyTest.width();++x){const auto&t=rallyTest.tile(x,y);const double px=(x+.5)*TileSize,py=(y+.5)*TileSize;if(t.seen&&rallyTest.walkable(px,py)&&std::none_of(rallyTest.buildings().begin(),rallyTest.buildings().end(),[&](const Building&b){return std::abs(px-b.x)<b.width*TileSize*.5+8&&std::abs(py-b.y)<b.height*TileSize*.5+8;})){rallyX=px;rallyY=py;break;}}assert(rallyX>=0&&rallyTest.setRallyPoint(rallyBarracksId,rallyX,rallyY));assert(rallyTest.canSetRallyPoint(rallyTest.keepId())&&rallyTest.setRallyPoint(rallyTest.keepId(),rallyX,rallyY));assert(!rallyTest.setRallyPoint(rallyBarracksId,rallyBarracks->x,rallyBarracks->y));assert(!rallyTest.setRallyPoint(-1,rallyX,rallyY));assert(rallyTest.save(testPath("radiant-realms-rally.save")));Engine rallyLoaded(56,40,102);assert(rallyLoaded.load(testPath("radiant-realms-rally.save")));const auto loadedBarracks=std::find_if(rallyLoaded.buildings().begin(),rallyLoaded.buildings().end(),[&](const Building&b){return b.id==rallyBarracksId;});assert(loadedBarracks!=rallyLoaded.buildings().end()&&loadedBarracks->rallySet&&loadedBarracks->rallyX==rallyX&&loadedBarracks->rallyY==rallyY);assert(rallyLoaded.queueTraining(rallyBarracksId,UnitKind::Spearman));int rallyMaxUnitId=0;for(const auto&u:rallyLoaded.units())rallyMaxUnitId=std::max(rallyMaxUnitId,u.id);for(int i=0;i<150;++i)rallyLoaded.update(.05);const auto ralliedUnit=std::find_if(rallyLoaded.units().begin(),rallyLoaded.units().end(),[&](const Unit&u){return u.id>rallyMaxUnitId&&u.kind==UnitKind::Spearman;});assert(ralliedUnit!=rallyLoaded.units().end()&&ralliedUnit->order==UnitOrder::Move&&ralliedUnit->targetX==rallyX&&ralliedUnit->targetY==rallyY);
 
-  Engine longRun(0,0,245);for(int i=0;i<6000&&!longRun.won()&&!longRun.defeated();++i)longRun.update(.05);assert(longRun.waveNumber()>=2);for(const auto&u:longRun.units())assert(std::isfinite(u.x)&&std::isfinite(u.y)&&std::isfinite(u.hp));
+  {
+    Engine longRun(0, 0, 245);
+    const int initialPop = longRun.population();
+    const auto initialEnemies = std::count_if(longRun.units().begin(), longRun.units().end(),
+                                              [](const Unit& u) { return u.faction == Faction::Enemy; });
+    for (int i = 0; i < 6000 && !longRun.won() && !longRun.defeated(); ++i) longRun.update(.05);
+    assert(!longRun.won() && !longRun.defeated());
+    assert(longRun.waveNumber() == 0);
+    assert(longRun.population() == initialPop);
+    const auto longKeep = std::find_if(longRun.buildings().begin(), longRun.buildings().end(),
+                                       [](const Building& b) { return b.kind == BuildingKind::Keep; });
+    assert(longKeep != longRun.buildings().end() && longKeep->hp == longKeep->maxHp);
+    const int goldBeforeCall = longRun.resources().gold;
+    longRun.callWaveEarly();
+    const auto enemiesAfterCall = std::count_if(longRun.units().begin(), longRun.units().end(),
+                                                [](const Unit& u) { return u.faction == Faction::Enemy; });
+    assert(longRun.waveNumber() == 0 && longRun.resources().gold == goldBeforeCall &&
+           enemiesAfterCall == initialEnemies);
+    for (const auto& u : longRun.units()) assert(std::isfinite(u.x) && std::isfinite(u.y) && std::isfinite(u.hp));
+  }
 
   Engine climate(28, 20, 91);
   for (int i = 0; i < 650; ++i) climate.update(.05);
