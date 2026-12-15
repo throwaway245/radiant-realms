@@ -150,6 +150,7 @@ class Engine {
   int populationCap() const;
   int waveNumber() const { return wave_; }
   double waveTimer() const { return raidTimer_; }
+  bool wavesEnabled() const { return wavesEnabled_; }
   double heroCooldown() const;
   int enemyBuildingsRemaining() const;
   bool researched(Technology technology) const;
@@ -172,7 +173,7 @@ class Engine {
  private:
   int width_, height_, nextId_{1}, keepId_{-1}, selectedBuildingId_{-1}, selectedNodeIndex_{-1}, keepTier_{1};
   const int originalWidth_, originalHeight_;
-  bool defaultWorld_{}, authored_{};
+  bool defaultWorld_{}, authored_{}, wavesEnabled_{true};
   double homeX_{}, homeY_{};
   std::string banner_;
   std::uint32_t seed_, weatherSeed_{};
