@@ -1288,7 +1288,7 @@ struct Frontend {
     const int bw[5]={44,30,34,34,26};const int bx=uiW-12-196;int bxv=bx;
     bevel(bxv,10,bw[0],22,"#2f3542");text(bxv+7,25,game.paused()?"PLAY":"HOLD","#d7d1c3");
     bevel(bxv+48,10,bw[1],22,"#2f3542");text(bxv+56,25,"x"+std::to_string(game.speed()),"#d7d1c3");
-    bevel(bxv+82,10,bw[2],22,"#2f3542");text(bxv+88,25,"HORN","#d7d1c3");
+    if(game.wavesEnabled()){bevel(bxv+82,10,bw[2],22,"#2f3542");text(bxv+88,25,"HORN","#d7d1c3");}
     bevel(bxv+120,10,bw[3],22,audioMuted()?"#4a3238":"#2f3542");text(bxv+126,25,audioMuted()?"SFX0":"SFX1",audioMuted()?"#8d6a6d":"#d7d1c3");
     bevel(bxv+158,10,bw[4],22,"#2f3542");text(bxv+167,25,"?","#d7d1c3");
   }
@@ -1310,6 +1310,7 @@ struct Frontend {
   }
 
   void drawRaidWatch(){
+    if(!game.wavesEnabled())return;
     const int w=200,x=uiW-w-24,y=HEADER+16;
     panel(x,y,w,62);
     rect(x+10,y+14,34,34,"#40323b","#76564f");iconSwords(x+27,y+31,1);
@@ -1458,7 +1459,7 @@ struct Frontend {
       text(x+32,gy,labels[i],done?"#a8bc8b":"#e1d3b8");
       if(i==1)text(x+w-30,gy,std::to_string(std::min(2,game.trainedSoldiers()))+"/2","#a6aaac");}
     line(x+14,y+126,x+w-14,y+126,"#3d3c46");
-    text(x+14,y+144,"ARC LANDS     WAVE "+std::to_string(game.wave()+1),"#6f7079");
+    text(x+14,y+144,game.wavesEnabled()?"ARC LANDS     WAVE "+std::to_string(game.wave()+1):"ARC LANDS     NO RAIDS","#6f7079");
   }
 
   std::vector<std::uint32_t> minimapCache; std::uint32_t minimapSignature{};

@@ -40,9 +40,11 @@ Open `app/` in CLion with the Visual Studio toolchain, build the `radiant-realms
 
 ## Play the first chapter
 
+The Test Level opens in Cloverbrook, a small unwalled village in the southeast of a 256×256 circular valley. Enemy camps hold their ground across the rivers and do not send attack waves, so you can expand and scout at your own pace.
+
 1. Select **Lumber Camp** or press **2**, then click a clear patch of land. A villager constructs the camp and it becomes a timber depot.
-2. Recruit two Spearmen from the starting Barracks. Press **F** to select your army and right-click to issue orders. Use **Q** to aim the Warden's Solar Flare.
-3. Research defenses or archery, survive raids, then scout northeast. Destroy the Dread Stronghold and the other enemy outposts to unlock the next realm.
+2. Build a **Barracks** (**5**) and recruit Spearmen (**R**). Press **F** to select your army and right-click to issue orders. Use **Q** to aim the Warden's Solar Flare.
+3. Research upgrades or archery, cross the Silverwind and Duskwater bridges, and scout northwest. Destroy the outlying enemy camps and the Dread Stronghold to secure the realm.
 
 Villagers look after themselves: when a raider closes in they drop their work, shelter beside the Keep or the nearest Watchtower, and return to the same deposit once the danger has passed. Right-click a damaged building with villagers selected to repair it, or assign builders (**F5**) and they mend battle damage on their own once nothing is left to construct; repairs are free but take twice as long as construction. Soldiers in the Defend stance guard a post (where they were last ordered or came to rest), only engage threats near it, and walk back once the fight is over, so a garrison cannot be lured away one raider at a time. Aggressive troops still roam freely.
 
