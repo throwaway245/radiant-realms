@@ -1288,7 +1288,7 @@ struct Frontend {
     const int bw[5]={44,30,34,34,26};const int bx=uiW-12-196;int bxv=bx;
     bevel(bxv,10,bw[0],22,"#2f3542");text(bxv+7,25,game.paused()?"PLAY":"HOLD","#d7d1c3");
     bevel(bxv+48,10,bw[1],22,"#2f3542");text(bxv+56,25,"x"+std::to_string(game.speed()),"#d7d1c3");
-    bevel(bxv+82,10,bw[2],22,"#2f3542");text(bxv+88,25,"HORN","#d7d1c3");
+    bevel(bxv+82,10,bw[2],22,game.wavesEnabled()?"#2f3542":"#262b36");text(bxv+88,25,game.wavesEnabled()?"HORN":"CALM",game.wavesEnabled()?"#d7d1c3":"#7c828c");
     bevel(bxv+120,10,bw[3],22,audioMuted()?"#4a3238":"#2f3542");text(bxv+126,25,audioMuted()?"SFX0":"SFX1",audioMuted()?"#8d6a6d":"#d7d1c3");
     bevel(bxv+158,10,bw[4],22,"#2f3542");text(bxv+167,25,"?","#d7d1c3");
   }
@@ -1312,6 +1312,15 @@ struct Frontend {
   void drawRaidWatch(){
     const int w=200,x=uiW-w-24,y=HEADER+16;
     panel(x,y,w,62);
+    if(!game.wavesEnabled()){
+      // The test level's horde is entrenched: no raids will ever come, so the
+      // watch instead reports how many enemy camps remain to be rooted out.
+      rect(x+10,y+14,34,34,"#33402f","#5d7054");iconShield(x+27,y+31,1);
+      text(x+52,y+18,"DREAD INTELLIGENCE","#b8a59a");
+      pixelText(x+52,y+31,std::to_string(game.enemyBuildingsRemaining())+" CAMPS LEFT","#e3a087");
+      text(x+52,y+45,"THE HORDE HOLDS ITS GROUND","#8f9499");
+      return;
+    }
     rect(x+10,y+14,34,34,"#40323b","#76564f");iconSwords(x+27,y+31,1);
     text(x+52,y+18,"NEXT RAID","#b8a59a");
     pixelText(x+52,y+31,clockString(game.waveTimer()),game.waveTimer()<16?"#e36f63":"#e3a087");
