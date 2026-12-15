@@ -183,11 +183,11 @@ int main() {
   game.restart();
   assert(game.elapsed() == 0);
   assert(game.resources().wood == 240);
-  // The redesigned Arc Lands test level is a sprawling valley with a fortified
-  // central town, multi-level terraced hills, a bridged river, corrupted camps,
-  // and a commanding northeastern stronghold.
+  // Emberwick Vale is a 288x224 valley opening in a small south-eastern village.
+  // Six terraced hills, a three-bridge river, corrupted war-camps to the north
+  // and west, and no raid waves make up the redesigned test level.
   Engine world;
-  assert(world.width() == 224 && world.height() == 192);
+  assert(world.width() == 288 && world.height() == 224);
   assert(world.tile(0, 0).terrain == Terrain::Cliff);
   assert(world.tile(world.width(), world.height() / 2).terrain == Terrain::Void);
   int water = 0, cobble = 0, sand = 0, corrupted = 0, maxElevation = 0;
@@ -205,10 +205,20 @@ int main() {
   const auto keep = std::find_if(world.buildings().begin(), world.buildings().end(), [](const Building& b) { return b.kind == BuildingKind::Keep; });
   const auto stronghold = std::find_if(world.buildings().begin(), world.buildings().end(), [](const Building& b) { return b.kind == BuildingKind::Stronghold; });
   assert(keep != world.buildings().end() && stronghold != world.buildings().end());
-  assert(world.enemyBuildingsRemaining() == 10);
+  assert(world.enemyBuildingsRemaining() == 9);
+  // The campaign opens in the small, unfortified village of Emberwick.
+  int playerBuildings = 0, villageWalls = 0;
+  for (const auto& b : world.buildings()) {
+    if (b.faction != Faction::Player) continue;
+    ++playerBuildings;
+    if (b.kind == BuildingKind::StoneWall || b.kind == BuildingKind::Watchtower) ++villageWalls;
+  }
+  assert(playerBuildings == 6);
+  assert(villageWalls == 0);
   assert(world.tileAt(stronghold->x, stronghold->y).elevation == 2);
-  assert(keep->x == world.width() * TileSize / 2.0 && keep->y == world.height() * TileSize / 2.0);
-  assert(stronghold->x > keep->x && stronghold->y < keep->y);
+  assert(keep->x > world.width() * TileSize * 0.72 && keep->y > world.height() * TileSize * 0.72);
+  // The Dreadspire lies north-west of Emberwick, across the Emberflow.
+  assert(stronghold->x < keep->x && stronghold->y < keep->y);
   assert(std::hypot(stronghold->x - keep->x, stronghold->y - keep->y) > 70 * TileSize);
   // Every building sits on uniform, flat, dry ground and every unit starts on walkable land.
   for (const auto& b : world.buildings()) {
@@ -222,7 +232,7 @@ int main() {
     }
   }
   for (const auto& u : world.units()) assert(world.walkable(u.x, u.y));
-  // Every enemy camp and the Level-3 northern summit are reachable from Sunhaven.
+  // Every enemy camp and the Level-3 northern summit are reachable from Emberwick.
   {
     const int W = world.width(), H = world.height();
     std::vector<unsigned char> navBlocked(static_cast<size_t>(W * H), 0), visited(static_cast<size_t>(W * H), 0);
@@ -235,7 +245,8 @@ int main() {
       for (int ty = y0; ty <= y1; ++ty) for (int tx = x0; tx <= x1; ++tx) navBlocked[static_cast<size_t>(ty * W + tx)] = 1;
     }
     std::queue<std::pair<int, int>> open;
-    const int startX = W / 2, startY = H / 2 + 3;
+    // Begin on Emberwick's green, west of the village hall and clear of its footprint.
+    const int startX = static_cast<int>(keep->x / TileSize) - 3, startY = static_cast<int>(keep->y / TileSize) + 3;
     visited[static_cast<size_t>(startY * W + startX)] = 1;
     open.push({startX, startY});
     constexpr int dxs[] = {1, -1, 0, 0}, dys[] = {0, 0, 1, -1};
@@ -272,6 +283,32 @@ int main() {
   Engine resumed;
   assert(resumed.load(testPath("radiant-realms-world.save")));
   assert(resumed.width() == world.width() && resumed.height() == world.height());
+
+  // Emberwick Vale is defensive-only: the horde mans its camps and never sends
+  // raid waves, early raids, or fresh reinforcements from its war-camps.
+  {
+    Engine peaceful;
+    assert(!peaceful.raidsEnabled());
+    assert(peaceful.waveNumber() == 0 && peaceful.waveTimer() == 0.0);
+    const auto enemyUnits = [](const Engine& e) {
+      return std::count_if(e.units().begin(), e.units().end(), [](const Unit& u) { return u.faction == Faction::Enemy; });
+    };
+    const int guardsBefore = enemyUnits(peaceful);
+    assert(guardsBefore >= 12);
+    // Every holding is manned: no camp or tower is left without a garrison.
+    for (const auto& holding : peaceful.buildings()) if (holding.faction == Faction::Enemy) {
+      const int assigned = std::count_if(peaceful.units().begin(), peaceful.units().end(), [&](const Unit& u) {
+        return u.faction == Faction::Enemy && std::hypot(u.x - holding.x, u.y - holding.y) < 210;
+      });
+      assert(assigned >= 1);
+    }
+    peaceful.callWaveEarly();
+    assert(peaceful.waveNumber() == 0 && enemyUnits(peaceful) == guardsBefore);
+    for (int i = 0; i < 2240; ++i) peaceful.update(.05);  // 112 simulated seconds
+    assert(peaceful.waveNumber() == 0 && peaceful.waveTimer() == 0.0);
+    assert(enemyUnits(peaceful) == guardsBefore);
+    assert(peaceful.enemyBuildingsRemaining() == 9);
+  }
 
   Engine waveTest(56, 40, 8);
   auto enemyCount = [&] { return std::count_if(waveTest.units().begin(), waveTest.units().end(), [](const Unit& u) { return u.faction == Faction::Enemy; }); };
@@ -420,7 +457,8 @@ int main() {
 
   Engine rallyTest(56, 40, 101);const auto rallyBarracks=std::find_if(rallyTest.buildings().begin(),rallyTest.buildings().end(),[](const Building&b){return b.faction==Faction::Player&&b.kind==BuildingKind::Barracks;});assert(rallyBarracks!=rallyTest.buildings().end());const int rallyBarracksId=rallyBarracks->id;double rallyX=-1,rallyY=-1;for(int y=0;y<rallyTest.height()&&rallyX<0;++y)for(int x=0;x<rallyTest.width();++x){const auto&t=rallyTest.tile(x,y);const double px=(x+.5)*TileSize,py=(y+.5)*TileSize;if(t.seen&&rallyTest.walkable(px,py)&&std::none_of(rallyTest.buildings().begin(),rallyTest.buildings().end(),[&](const Building&b){return std::abs(px-b.x)<b.width*TileSize*.5+8&&std::abs(py-b.y)<b.height*TileSize*.5+8;})){rallyX=px;rallyY=py;break;}}assert(rallyX>=0&&rallyTest.setRallyPoint(rallyBarracksId,rallyX,rallyY));assert(rallyTest.canSetRallyPoint(rallyTest.keepId())&&rallyTest.setRallyPoint(rallyTest.keepId(),rallyX,rallyY));assert(!rallyTest.setRallyPoint(rallyBarracksId,rallyBarracks->x,rallyBarracks->y));assert(!rallyTest.setRallyPoint(-1,rallyX,rallyY));assert(rallyTest.save(testPath("radiant-realms-rally.save")));Engine rallyLoaded(56,40,102);assert(rallyLoaded.load(testPath("radiant-realms-rally.save")));const auto loadedBarracks=std::find_if(rallyLoaded.buildings().begin(),rallyLoaded.buildings().end(),[&](const Building&b){return b.id==rallyBarracksId;});assert(loadedBarracks!=rallyLoaded.buildings().end()&&loadedBarracks->rallySet&&loadedBarracks->rallyX==rallyX&&loadedBarracks->rallyY==rallyY);assert(rallyLoaded.queueTraining(rallyBarracksId,UnitKind::Spearman));int rallyMaxUnitId=0;for(const auto&u:rallyLoaded.units())rallyMaxUnitId=std::max(rallyMaxUnitId,u.id);for(int i=0;i<150;++i)rallyLoaded.update(.05);const auto ralliedUnit=std::find_if(rallyLoaded.units().begin(),rallyLoaded.units().end(),[&](const Unit&u){return u.id>rallyMaxUnitId&&u.kind==UnitKind::Spearman;});assert(ralliedUnit!=rallyLoaded.units().end()&&ralliedUnit->order==UnitOrder::Move&&ralliedUnit->targetX==rallyX&&ralliedUnit->targetY==rallyY);
 
-  Engine longRun(0,0,245);for(int i=0;i<6000&&!longRun.won()&&!longRun.defeated();++i)longRun.update(.05);assert(longRun.waveNumber()>=2);for(const auto&u:longRun.units())assert(std::isfinite(u.x)&&std::isfinite(u.y)&&std::isfinite(u.hp));
+  // Raid-enabled maps still sound the horn on their own clock; the first raid is due 105 s in.
+  Engine longRun(80,72,245);for(int i=0;i<2300;++i)longRun.update(.05);assert(longRun.waveNumber()>=1);for(const auto&u:longRun.units())assert(std::isfinite(u.x)&&std::isfinite(u.y)&&std::isfinite(u.hp));
 
   Engine climate(28, 20, 91);
   for (int i = 0; i < 650; ++i) climate.update(.05);

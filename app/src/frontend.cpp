@@ -1288,7 +1288,8 @@ struct Frontend {
     const int bw[5]={44,30,34,34,26};const int bx=uiW-12-196;int bxv=bx;
     bevel(bxv,10,bw[0],22,"#2f3542");text(bxv+7,25,game.paused()?"PLAY":"HOLD","#d7d1c3");
     bevel(bxv+48,10,bw[1],22,"#2f3542");text(bxv+56,25,"x"+std::to_string(game.speed()),"#d7d1c3");
-    bevel(bxv+82,10,bw[2],22,"#2f3542");text(bxv+88,25,"HORN","#d7d1c3");
+    const bool raidsOn=game.raidsEnabled();
+    bevel(bxv+82,10,bw[2],22,raidsOn?"#2f3542":"#22252c");text(bxv+88,25,"HORN",raidsOn?"#d7d1c3":"#63636b");
     bevel(bxv+120,10,bw[3],22,audioMuted()?"#4a3238":"#2f3542");text(bxv+126,25,audioMuted()?"SFX0":"SFX1",audioMuted()?"#8d6a6d":"#d7d1c3");
     bevel(bxv+158,10,bw[4],22,"#2f3542");text(bxv+167,25,"?","#d7d1c3");
   }
@@ -1312,6 +1313,14 @@ struct Frontend {
   void drawRaidWatch(){
     const int w=200,x=uiW-w-24,y=HEADER+16;
     panel(x,y,w,62);
+    if(!game.raidsEnabled()){
+      // Emberwick Vale is defensive-only: the horde mans its camps but never raids.
+      rect(x+10,y+14,34,34,"#3a3d36","#6f6c52");iconShield(x+27,y+31,1);
+      text(x+52,y+18,"NO RAIDS","#c8c1a4");
+      pixelText(x+52,y+31,"HOLDING CAMPS","#b7c58f");
+      rect(x+10,y+52,w-20,3,"#333a31");rect(x+10,y+52,(w-20)/2,3,"#7f8d63");
+      return;
+    }
     rect(x+10,y+14,34,34,"#40323b","#76564f");iconSwords(x+27,y+31,1);
     text(x+52,y+18,"NEXT RAID","#b8a59a");
     pixelText(x+52,y+31,clockString(game.waveTimer()),game.waveTimer()<16?"#e36f63":"#e3a087");
@@ -1445,7 +1454,7 @@ struct Frontend {
     const int x=24,y=HeaderH+16,w=232;
     panel(x,y,w,158);
     text(x+14,y+18,"THE VERDANT FRONTIER","#e8bf79");
-    pixelText(x+14,y+34,std::string("ARC LANDS"),"#f4e8cb");
+    pixelText(x+14,y+34,std::string("EMBERWICK VALE"),"#f4e8cb");
     line(x+14,y+46,x+w-14,y+46,"#3d3c46");
     const bool goals[3]={game.builtLumberCamp(),game.trainedSoldiers()>=2,game.enemyBuildingsRemaining()==0};
     const char*labels[3]={"Build a Lumber Camp","Train two soldiers","Defeat the Dread Horde"};
@@ -1458,7 +1467,7 @@ struct Frontend {
       text(x+32,gy,labels[i],done?"#a8bc8b":"#e1d3b8");
       if(i==1)text(x+w-30,gy,std::to_string(std::min(2,game.trainedSoldiers()))+"/2","#a6aaac");}
     line(x+14,y+126,x+w-14,y+126,"#3d3c46");
-    text(x+14,y+144,"ARC LANDS     WAVE "+std::to_string(game.wave()+1),"#6f7079");
+    text(x+14,y+144,game.raidsEnabled()?"ARC LANDS     WAVE "+std::to_string(game.wave()+1):"EMBERWICK VALE   NO RAIDS","#6f7079");
   }
 
   std::vector<std::uint32_t> minimapCache; std::uint32_t minimapSignature{};
