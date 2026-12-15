@@ -91,10 +91,16 @@ void paceFrame(const RRDisplay* display, std::chrono::steady_clock::time_point f
     SDL_DelayPrecise(static_cast<Uint64>(remaining * 1'000'000'000.0));
 }
 
+void pumpEvents(RRDisplay* display) {
+  // Keep native window messages flowing and retain input for the main loop.
+  rrPollEvents(display);
+}
+
 bool animate(StudioSplash& splash, RRDisplay* display, RRWindow window, bool fadeIn) {
   const auto started = std::chrono::steady_clock::now();
   while (true) {
     const auto frameStart = std::chrono::steady_clock::now();
+    pumpEvents(display);
     const double progress = std::clamp(
         std::chrono::duration<double>(frameStart - started).count() / FadeSeconds, 0.0, 1.0);
     const double opacity = fadeIn ? progress : 1.0 - progress;
@@ -112,6 +118,7 @@ bool hold(StudioSplash& splash, RRDisplay* display, RRWindow window,
   const auto until = std::chrono::steady_clock::now() + duration;
   while (true) {
     const auto frameStart = std::chrono::steady_clock::now();
+    pumpEvents(display);
     if (!draw(splash, window, opacity)) {
       SDL_Log("Could not present the studio splash: %s", SDL_GetError());
       return false;
@@ -157,6 +164,7 @@ void finishStudioSplash(StudioSplash& splash, RRDisplay* display, RRWindow windo
   if (!splash.renderer) return;
   while (std::chrono::steady_clock::now() < splash.minimumHoldUntil) {
     const auto frameStart = std::chrono::steady_clock::now();
+    pumpEvents(display);
     if (!draw(splash, window, 255)) {
       SDL_Log("Could not present the studio splash: %s", SDL_GetError());
       break;
