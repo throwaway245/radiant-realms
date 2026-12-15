@@ -149,6 +149,9 @@ class Engine {
   int population() const;
   int populationCap() const;
   int waveNumber() const { return wave_; }
+  // False for the authored Verdant Frontier test level: no timer-driven or
+  // manually summoned raids. Custom engine worlds and editor playtests keep raids.
+  bool raidsEnabled() const { return raidsEnabled_; }
   double waveTimer() const { return raidTimer_; }
   double heroCooldown() const;
   int enemyBuildingsRemaining() const;
@@ -196,6 +199,7 @@ class Engine {
   double elapsed_{}, seasonTimer_{180.0}, weatherTimer_{32.0}, raidTimer_{45.0}, passiveTimer_{}, bannerTimer_{}, fogTimer_{};
   int wave_{}, kills_{}, campsRazed_{}, trainedSoldiers_{};
   bool builtLumberCamp_{};
+  bool raidsEnabled_{true};
   Weather weather_{Weather::Clear};
   std::vector<Technology> techs_;
   std::vector<Relic> relics_, relicChoices_;
@@ -208,6 +212,10 @@ class Engine {
   bool winter_{false}, paused_{false}, defeated_{false}, won_{false};
   void resetState();
   void generateWorld();
+  // Verdant Frontier test level (288 x 224): a small south-east home village and
+  // static Dread camps, with no raid waves. Implemented in src/dawnmere.cpp.
+  void populateDawnmere();
+  void generateDawnmereTerrain();
   void addBuilding(BuildingKind kind, Faction faction, double x, double y, double progress = 1.0);
   bool unitSpace(double x, double y) const;
   std::optional<std::pair<double, double>> placementExit(const Unit& unit, double x, double y,
