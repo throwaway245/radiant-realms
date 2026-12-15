@@ -42,6 +42,14 @@ int main(int argc, char** argv) {
   assert(translated.xbutton.button == Button1);
   assert(translated.xbutton.x == 123 && translated.xbutton.y == 234);
 
+  // A close request polled during the splash must remain actionable afterward.
+  pushed = {};
+  pushed.type = SDL_EVENT_WINDOW_CLOSE_REQUESTED;
+  assert(SDL_PushEvent(&pushed));
+  assert(rrPollEvents(display) == 1);
+  rrNextEvent(display, &translated);
+  assert(translated.type == ClientMessage && translated.xclient.data.l[0] == 1);
+
   // A complete left click must start and end on the same menu item.
   using radiant::MainMenu;
   using radiant::WorldMap;
