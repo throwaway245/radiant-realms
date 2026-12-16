@@ -2,6 +2,7 @@
 
 #include "radiant/level_modes.hpp"
 #include "radiant/sdl_compat.hpp"
+#include "radiant/world_map_art.hpp"
 
 #include <algorithm>
 #include <array>
@@ -11,8 +12,10 @@
 namespace radiant {
 
 // The campaign route lies on a torn paper sheet that is larger than the 960x540
-// canvas and is panned by dragging. Positions are logical world pixels; the art
-// is painted at half size (app/tools/generate_campaign_map.py mirrors them / 2).
+// canvas and is panned by dragging. Positions are logical world pixels; the
+// terrain and paper frame are drawn at 2x from assets built by
+// app/tools/build_world_map_assets.py (which mirrors Levels and populates
+// world_map_art.hpp with the cut-out sprite placements).
 // A node unlocks once every predecessor is complete: a fork lets the player pick
 // either branch, and a merge node waits until all of its branches are done.
 struct WorldMap {
@@ -22,24 +25,25 @@ struct WorldMap {
     std::array<int, 2> next;  // successors, -1 terminated
   };
   static constexpr std::array<Level, 14> Levels{{
-    {"Test Level", 300, 1010, {1, -1}},
-    {"Windmill Vale", 520, 900, {2, 3}},
-    {"Pinewatch", 700, 720, {4, -1}},
-    {"Tidehaven", 690, 1060, {4, -1}},
-    {"Frostfall", 920, 890, {5, 7}},
-    {"Thornwood", 1080, 680, {6, -1}},
-    {"Ravenhold", 1290, 600, {8, -1}},
-    {"Saltmarsh", 1130, 1060, {8, -1}},
-    {"Dreadspire", 1420, 820, {9, 10}},
-    {"Amber Dunes", 1600, 620, {11, -1}},
-    {"Ironmere", 1600, 1040, {11, -1}},
-    {"Stonecrown", 1800, 830, {12, -1}},
-    {"Emberfall", 2010, 900, {13, -1}},
-    {"Sunless Throne", 2220, 760, {-1, -1}},
+    {"Test Level", 250, 760, {1, -1}},
+    {"Windmill Vale", 440, 660, {2, 3}},
+    {"Pinewatch", 600, 450, {4, -1}},
+    {"Tidehaven", 610, 840, {4, -1}},
+    {"Frostfall", 800, 640, {5, 7}},
+    {"Thornwood", 950, 430, {6, -1}},
+    {"Ravenhold", 1150, 390, {8, -1}},
+    {"Saltmarsh", 1010, 830, {8, -1}},
+    {"Dreadspire", 1240, 640, {9, 10}},
+    {"Amber Dunes", 1420, 450, {11, -1}},
+    {"Ironmere", 1410, 820, {11, -1}},
+    {"Stonecrown", 1580, 640, {12, -1}},
+    {"Emberfall", 1690, 810, {13, -1}},
+    {"Sunless Throne", 1790, 560, {-1, -1}},
   }};
   enum class Status { Locked, Open, Completed };
   static constexpr int Back = -2, Outside = -1, TestLevel = 0;
-  static constexpr int Width = 2480, Height = 1430;  // paper sheet, logical pixels
+  static constexpr int Width = world_map_art::kArtWidth * world_map_art::kScale;
+  static constexpr int Height = world_map_art::kArtHeight * world_map_art::kScale;
   static constexpr int ViewW = 960, ViewH = 540;     // canvas size
   static constexpr int Pan = 120;                    // table visible past the sheet edge
   static constexpr SDL_Rect BackButton{18, 18, 106, 40};

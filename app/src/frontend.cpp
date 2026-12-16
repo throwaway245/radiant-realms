@@ -225,6 +225,33 @@ struct Frontend {
     loadArt("menu/level_editor.png", "menu_editor", false);
     loadArt("menu/world_map.png", "world_map", false);
     loadArt("menu/table_wood.png", "table_wood", false);
+    {
+      // Decode each packed world-map sheet once and slice its named sprites.
+      const auto sliceSheet = [&](const char* tempKey, const auto& slices) {
+        const auto it = artImages.find(tempKey);
+        if (it == artImages.end()) return;
+        const ArtImage sheet = std::move(it->second);
+        artImages.erase(it);
+        for (const auto& s : slices) {
+          if (s.x < 0 || s.y < 0 || s.w <= 0 || s.h <= 0 ||
+              s.x + s.w > sheet.width || s.y + s.h > sheet.height) continue;
+          ArtImage sub;
+          sub.width = s.w;
+          sub.height = s.h;
+          sub.pixels.resize(static_cast<size_t>(s.w) * static_cast<size_t>(s.h));
+          for (int sy = 0; sy < s.h; ++sy)
+            for (int sx = 0; sx < s.w; ++sx)
+              sub.pixels[static_cast<size_t>(sy) * static_cast<size_t>(s.w) + static_cast<size_t>(sx)] =
+                  sheet.pixels[static_cast<size_t>(s.y + sy) * static_cast<size_t>(sheet.width) +
+                               static_cast<size_t>(s.x + sx)];
+          artImages[s.key] = std::move(sub);
+        }
+      };
+      if (loadArt("menu/world_map_frame.png", "__wm_frame", false))
+        sliceSheet("__wm_frame", world_map_art::kFrameSlices);
+      if (loadArt("menu/world_map_sprites.png", "__wm_sprites", false))
+        sliceSheet("__wm_sprites", world_map_art::kSprites);
+    }
     loadArt("menu/map_ui.png", "map_title", false, 0, 0, 328, 68);
     loadArt("menu/map_ui.png", "map_back", false, 0, 68, 106, 40);
     loadArt("menu/map_ui.png", "map_label", false, 106, 68, 168, 36);
@@ -2388,30 +2415,121 @@ struct Frontend {
   }
 
   void drawWorldMap() {
-    clearFrame(0xff2d416e);
-    // A wooden table fills the window; the paper sheet slides across it.
-    for (int ty = 0; ty < canvasH; ty += 128)
-      for (int tx = 0; tx < canvasW; tx += 128) drawArt("table_wood", tx, ty, 128, 128);
+    namespace wma = world_map_art;
+    clearFrame(0xff14181e);
     const auto& map = menu.map;
     const int camX = map.ix(), camY = map.iy();
-    drawArt("world_map", -camX, -camY, WorldMap::Width, WorldMap::Height);
-    drawArt("map_title", 316, 6, 328, 68);
-    const auto& back = WorldMap::BackButton;
-    const int lift = map.hovered == WorldMap::Back ? (map.pressed == WorldMap::Back ? -1 : 2) : 0;
-    drawArt("map_back", back.x, back.y - lift, back.w, back.h);
+    const double time = SDL_GetTicks() * .001;
 
-    // Northgard-style Clan selector pill at top right (press C or click to cycle).
+    // Dark-walnut wooden table anchored in world space beneath the paper map.
+    constexpr int kTile = 128;
+    const int offX = -(((camX % kTile) + kTile) % kTile);
+    const int offY = -(((camY % kTile) + kTile) % kTile);
+    for (int ty = offY; ty < canvasH; ty += kTile)
+      for (int tx = offX; tx < canvasW; tx += kTile)
+        drawArt("table_wood", tx, ty, kTile, kTile, false, 0.45);
+
+    // Layered drop shadow and authored cartographic terrain sheet (2x pixel grid).
+    cBlend(-camX + 14, -camY + 16, WorldMap::Width - 10, WorldMap::Height - 10, 0xff14181eu, 110);
+    cBlend(-camX + 10, -camY + 12, WorldMap::Width - 12, WorldMap::Height - 12, 0xff14181eu, 150);
+    drawArt("world_map", -camX + wma::kTerrainX, -camY + wma::kTerrainY, wma::kTerrainW, wma::kTerrainH);
+
+    const auto drawProp = [&](const wma::Prop& prop) {
+      const auto& sp = wma::kSprites[prop.sprite];
+      const int bob = prop.bob ? static_cast<int>(std::lround(1.5 * std::sin(time * 1.8 + prop.x * 0.013))) : 0;
+      drawArt(sp.key, prop.x - sp.w / 2 - camX, prop.y - sp.h + bob - camY, sp.w, sp.h, prop.flip);
+    };
+
+    // Ground-layer sprites (bridges, docks, islands, flat stones) sit under route dots.
+    for (const auto& prop : wma::kProps) {
+      if (!prop.ground) break;
+      drawProp(prop);
+    }
+
+    // Dotted cartographic routes: gold once a finished level opens the next node.
+    const auto drawRoute = [&](int from, int to) {
+      const auto& a = WorldMap::Levels[static_cast<size_t>(from)];
+      const auto& b = WorldMap::Levels[static_cast<size_t>(to)];
+      const double ax = a.x - camX, ay = a.y - camY, bx = b.x - camX, by = b.y - camY;
+      const double dx = bx - ax, dy = by - ay;
+      const double len = std::max(1.0, std::hypot(dx, dy));
+      const double bow = static_cast<double>(wma::routeBow(from, to)) * len;
+      const double mx = (ax + bx) / 2 - dy / len * bow, my = (ay + by) / 2 + dx / len * bow;
+      const bool doneEdge = map.completed(from) && map.completed(to);
+      const bool selectable = map.completed(from) && !map.completed(to) && map.unlocked(to);
+      const int steps = std::max(1, static_cast<int>(len / 10));
+      for (int s = 0; s <= steps; ++s) {
+        const double t = static_cast<double>(s) / steps, u = 1 - t;
+        const double px = u * u * ax + 2 * u * t * mx + t * t * bx;
+        const double py = u * u * ay + 2 * u * t * my + t * t * by;
+        if (std::hypot(px - ax, py - ay) < 24 || std::hypot(px - bx, py - by) < 24) continue;
+        const int ix = static_cast<int>(std::lround(px));
+        const int iy = static_cast<int>(std::lround(py));
+        if (selectable) {
+          cFill(ix - 2, iy - 2, 4, 4, 0xff20212au);
+          cFill(ix - 1, iy - 1, 2, 2, 0xfff5d95cu);
+        } else if (doneEdge) {
+          cFill(ix - 2, iy - 2, 4, 4, 0xff69432fu);
+          cFill(ix - 1, iy - 1, 2, 2, 0xfff1a632u);
+        } else {
+          cBlend(ix - 2, iy - 2, 4, 4, 0xfffaf0d7u, 110);
+          cFill(ix - 1, iy - 1, 2, 2, 0xff20212au);
+        }
+      }
+    };
+    for (int i = 0; i < static_cast<int>(WorldMap::Levels.size()); ++i)
+      for (int next : WorldMap::Levels[static_cast<size_t>(i)].next)
+        if (next >= 0) drawRoute(i, next);
+
+    // Upright world-building sprites (pre-sorted back-to-front by baseline y).
+    for (const auto& prop : wma::kProps) {
+      if (prop.ground) continue;
+      drawProp(prop);
+    }
+
+    // Torn-paper 9-slice border cut directly from concept_art_and_style_references/world_map.png.
     {
-      const auto& bar = MainMenu::ClanBar;
-      const auto& cs = clanSpec(menu.clan);
-      const std::uint32_t edge = argb(cs.accentHex);
-      cFill(bar.x, bar.y, bar.w, bar.h, 0xff1b2b4d);
-      cFill(bar.x, bar.y, bar.w, 2, edge);
-      cFill(bar.x, bar.y + bar.h - 2, bar.w, 2, edge);
-      cFill(bar.x, bar.y, 2, bar.h, edge);
-      cFill(bar.x + bar.w - 2, bar.y, 2, bar.h, edge);
-      cText(bar.x + 12, bar.y + 16, std::string(cs.name) + "  [C]", 0xfffbf2d0, true);
-      cText(bar.x + 12, bar.y + 30, cs.bonus, 0xffd7d1c3, true);
+      struct EdgeRun { const char* key; bool flip; };
+      static constexpr std::array<EdgeRun, 10> kTop{{
+        {"wm_frame_top_a", false}, {"wm_frame_top_b", false}, {"wm_frame_top_a", true},
+        {"wm_frame_top_b", false}, {"wm_frame_top_a", false}, {"wm_frame_top_b", true},
+        {"wm_frame_top_a", false}, {"wm_frame_top_b", false}, {"wm_frame_top_a", true},
+        {"wm_frame_top_b", true},
+      }};
+      static constexpr std::array<EdgeRun, 10> kBot{{
+        {"wm_frame_bot_a", false}, {"wm_frame_bot_b", false}, {"wm_frame_bot_b", true},
+        {"wm_frame_bot_a", true},  {"wm_frame_bot_b", false}, {"wm_frame_bot_a", false},
+        {"wm_frame_bot_b", true},  {"wm_frame_bot_a", false}, {"wm_frame_bot_b", false},
+        {"wm_frame_bot_a", true},
+      }};
+      static constexpr std::array<const char*, 6> kLeft{{
+        "wm_frame_left_a", "wm_frame_left_b", "wm_frame_left_c",
+        "wm_frame_left_a", "wm_frame_left_b", "wm_frame_left_c",
+      }};
+      static constexpr std::array<const char*, 6> kRight{{
+        "wm_frame_right_a", "wm_frame_right_c", "wm_frame_right_b",
+        "wm_frame_right_a", "wm_frame_right_c", "wm_frame_right_b",
+      }};
+      static_assert(2 * wma::kCornerSize + static_cast<int>(kTop.size()) * wma::kEdgeHLen == WorldMap::Width);
+      static_assert(2 * wma::kCornerSize + static_cast<int>(kLeft.size()) * wma::kEdgeVLen == WorldMap::Height);
+      for (int i = 0; i < static_cast<int>(kTop.size()); ++i) {
+        const int fx = -camX + wma::kCornerSize + i * wma::kEdgeHLen;
+        drawArt(kTop[static_cast<size_t>(i)].key, fx, -camY, wma::kEdgeHLen, wma::kEdgeThickness,
+                kTop[static_cast<size_t>(i)].flip);
+        drawArt(kBot[static_cast<size_t>(i)].key, fx, -camY + WorldMap::Height - wma::kEdgeThickness,
+                wma::kEdgeHLen, wma::kEdgeThickness, kBot[static_cast<size_t>(i)].flip);
+      }
+      for (int i = 0; i < static_cast<int>(kLeft.size()); ++i) {
+        const int fy = -camY + wma::kCornerSize + i * wma::kEdgeVLen;
+        drawArt(kLeft[static_cast<size_t>(i)], -camX, fy, wma::kEdgeThickness, wma::kEdgeVLen);
+        drawArt(kRight[static_cast<size_t>(i)], -camX + WorldMap::Width - wma::kEdgeThickness, fy,
+                wma::kEdgeThickness, wma::kEdgeVLen);
+      }
+      drawArt("wm_frame_tl", -camX, -camY, wma::kCornerSize, wma::kCornerSize);
+      drawArt("wm_frame_tr", -camX + WorldMap::Width - wma::kCornerSize, -camY, wma::kCornerSize, wma::kCornerSize);
+      drawArt("wm_frame_bl", -camX, -camY + WorldMap::Height - wma::kCornerSize, wma::kCornerSize, wma::kCornerSize);
+      drawArt("wm_frame_br", -camX + WorldMap::Width - wma::kCornerSize,
+              -camY + WorldMap::Height - wma::kCornerSize, wma::kCornerSize, wma::kCornerSize);
     }
 
     const auto statusText = [](WorldMap::Status status) -> const char* {
@@ -2422,70 +2540,16 @@ struct Frontend {
       }
     };
 
-    // Info card for the focused marker: full mode data when a level exists, otherwise its route status.
-    {
-      const int focusIdx = std::clamp(map.focus(), 0, static_cast<int>(WorldMap::Levels.size()) - 1);
-      const auto& node = WorldMap::Levels[static_cast<size_t>(focusIdx)];
-      const LevelDescriptor* descriptor = nullptr;
-      for (const auto& candidate : kWorldLevelDescriptors)
-        if (std::string(candidate.name) == node.name) descriptor = &candidate;
-      cBlend(140, 476, 680, 56, 0xff182238, 224);
-      const std::uint32_t edge = 0xffa9b5c3u;
-      cFill(140, 476, 680, 1, edge);
-      cFill(140, 531, 680, 1, edge);
-      cFill(140, 476, 1, 56, edge);
-      cFill(819, 476, 1, 56, edge);
-      if (descriptor) {
-        const auto& desc = *descriptor;
-        const std::string modeTag = std::string(desc.name) + "  |  " + gameModeName(desc.mode) +
-                                    (desc.mode == GameMode::PvP ? std::string(" - ") + pvpFormatName(desc.pvpFormat) : std::string(" Campaign"));
-        cText(152, 492, modeTag, desc.mode == GameMode::PvP ? 0xff7cc4e6 : 0xffe8bf79, true);
-        cText(152, 506, std::string("Factions: ") + desc.nonHumanSummary + "   |   Events: " + desc.eventSummary, 0xffe1d3b8, true);
-        cText(152, 520, std::string("Wild/NPCs: ") + desc.npcSummary, 0xffb9c2cf, true);
-      } else {
-        cText(152, 492, std::string(node.name) + "  |  Campaign route  |  " + statusText(map.status(focusIdx)), 0xffe8bf79, true);
-        cText(152, 506, "Level design pending. A fork offers a choice of branch; a merge waits for every branch.", 0xffe1d3b8, true);
-        cText(152, 520, "Each marker unlocks once all of the markers leading into it are complete.", 0xffb9c2cf, true);
-      }
-    }
-
-    // Dotted routes: a route leaving a finished level is gold once its target is open.
-    const auto drawRoute = [&](int from, int to) {
-      const auto& a = WorldMap::Levels[static_cast<size_t>(from)];
-      const auto& b = WorldMap::Levels[static_cast<size_t>(to)];
-      const double ax = a.x - camX, ay = a.y - camY, bx = b.x - camX, by = b.y - camY;
-      const double dx = bx - ax, dy = by - ay;
-      const double len = std::max(1.0, std::hypot(dx, dy));
-      // A gentle bow keeps parallel branches from sitting on one straight line.
-      const double bow = .14 * len;
-      const double mx = (ax + bx) / 2 - dy / len * bow, my = (ay + by) / 2 + dx / len * bow;
-      const bool selectable = map.completed(from) && !map.completed(to) && map.unlocked(to);
-      const std::uint32_t colour = selectable ? 0xffe2a23au : 0xff5a3a22u;
-      const int steps = std::max(1, static_cast<int>(len / 9));
-      for (int s = 0; s <= steps; ++s) {
-        const double t = static_cast<double>(s) / steps, u = 1 - t;
-        const double px = u * u * ax + 2 * u * t * mx + t * t * bx;
-        const double py = u * u * ay + 2 * u * t * my + t * t * by;
-        if (std::hypot(px - ax, py - ay) < 26 || std::hypot(px - bx, py - by) < 26) continue;
-        cFill(static_cast<int>(std::lround(px)) - 1, static_cast<int>(std::lround(py)) - 1, 2, 2, colour);
-      }
-    };
-    for (int i = 0; i < static_cast<int>(WorldMap::Levels.size()); ++i)
-      for (int next : WorldMap::Levels[static_cast<size_t>(i)].next)
-        if (next >= 0) drawRoute(i, next);
-
-    const double time = SDL_GetTicks() * .001;
+    // Campaign markers (with grounded shadows), followed by labels/captions so none are occluded.
     for (int i = 0; i < static_cast<int>(WorldMap::Levels.size()); ++i) {
-      const auto& level = WorldMap::Levels[static_cast<size_t>(i)];
       const auto box = map.toScreen(WorldMap::marker(i));
       const bool focus = map.focus() == i;
       const bool down = focus && map.pressed == i;
+      drawArt(shadow::kAtlasKey, box.x + 2, box.y + box.h - 8, box.w - 4, 14, false, 0.45);
       if (i == WorldMap::TestLevel) {
         const int bob = static_cast<int>(std::round(2 * std::sin(time * 3)));
         const int rise = down ? -1 : (map.hovered == i ? 4 : 1) + bob;
         drawArt("map_play", box.x, box.y - rise, box.w, box.h);
-        const auto label = map.toScreen(WorldMap::TestLabel);
-        drawArt("map_label", label.x, label.y + (down ? 2 : 0), label.w, label.h);
         continue;
       }
       const auto status = map.status(i);
@@ -2495,12 +2559,73 @@ struct Frontend {
         static constexpr int tick[][2] = {{0, 3}, {2, 5}, {4, 7}, {6, 5}, {8, 3}, {10, 1}};
         for (const auto& [dx, dy] : tick) cFill(box.x + box.w - 12 + dx, box.y - rise - 6 + dy, 2, 2, 0xff6fa14au);
       }
-      if (focus) {
+    }
+    {
+      const bool testDown = map.focus() == WorldMap::TestLevel && map.pressed == WorldMap::TestLevel;
+      const auto label = map.toScreen(WorldMap::TestLabel);
+      drawArt("map_label", label.x, label.y + (testDown ? 2 : 0), label.w, label.h);
+      const int focusIdx = map.focus();
+      if (focusIdx > WorldMap::TestLevel && focusIdx < static_cast<int>(WorldMap::Levels.size())) {
+        const auto& level = WorldMap::Levels[static_cast<size_t>(focusIdx)];
         const int sx = level.x - camX, sy = level.y - camY;
-        const char* text = statusText(status);
+        const char* text = statusText(map.status(focusIdx));
         drawArt("map_caption", sx - 90, sy + 22, 180, 48);
         cText(sx - measureText(level.name), sy + 47, level.name, 0xfffbf2d0, true, 2);
         cText(sx - measureText(text) / 2, sy + 59, text, 0xfff5db93, true);
+      }
+    }
+
+    // Fixed screen-space HUD drawn last so panned routes and markers stay behind it.
+    drawArt("map_title", 316, 6, 328, 68);
+    const auto& back = WorldMap::BackButton;
+    const int lift = map.hovered == WorldMap::Back ? (map.pressed == WorldMap::Back ? -1 : 2) : 0;
+    drawArt("map_back", back.x, back.y - lift, back.w, back.h);
+
+    // Northgard-style Clan selector pill at top right (press C or click to cycle).
+    {
+      const auto& bar = MainMenu::ClanBar;
+      const auto& cs = clanSpec(menu.clan);
+      const std::uint32_t edge = argb(cs.accentHex);
+      cFill(bar.x - 1, bar.y - 1, bar.w + 2, bar.h + 2, 0xff14181e);
+      cFill(bar.x, bar.y, bar.w, bar.h, 0xff1b2b4d);
+      cFill(bar.x, bar.y, bar.w, 2, edge);
+      cFill(bar.x, bar.y + bar.h - 2, bar.w, 2, edge);
+      cFill(bar.x, bar.y, 2, bar.h, edge);
+      cFill(bar.x + bar.w - 2, bar.y, 2, bar.h, edge);
+      cText(bar.x + 12, bar.y + 16, std::string(cs.name) + "  [C]", 0xfffbf2d0, true);
+      cText(bar.x + 12, bar.y + 30, cs.bonus, 0xffd7d1c3, true);
+    }
+
+    // Info card for the focused marker: full mode data when a level exists, otherwise its route status.
+    {
+      const int focusIdx = std::clamp(map.focus(), 0, static_cast<int>(WorldMap::Levels.size()) - 1);
+      const auto& node = WorldMap::Levels[static_cast<size_t>(focusIdx)];
+      const LevelDescriptor* descriptor = nullptr;
+      for (const auto& candidate : kWorldLevelDescriptors)
+        if (std::string(candidate.name) == node.name) descriptor = &candidate;
+      cBlend(140, 476, 680, 56, 0xff14181e, 232);
+      cBlend(142, 478, 676, 52, 0xff2f3d5a, 180);
+      const std::uint32_t outer = 0xff14181eu;
+      const std::uint32_t edge = 0xffca8d4cu;
+      cFill(140, 476, 680, 1, outer);
+      cFill(140, 531, 680, 1, outer);
+      cFill(140, 476, 1, 56, outer);
+      cFill(819, 476, 1, 56, outer);
+      cFill(141, 477, 678, 1, edge);
+      cFill(141, 530, 678, 1, edge);
+      cFill(141, 477, 1, 54, edge);
+      cFill(818, 477, 1, 54, edge);
+      if (descriptor) {
+        const auto& desc = *descriptor;
+        const std::string modeTag = std::string(desc.name) + "  |  " + gameModeName(desc.mode) +
+                                    (desc.mode == GameMode::PvP ? std::string(" - ") + pvpFormatName(desc.pvpFormat) : std::string(" Campaign"));
+        cText(152, 492, modeTag, desc.mode == GameMode::PvP ? 0xff87d8dc : 0xfff5d95c, true);
+        cText(152, 506, std::string("Factions: ") + desc.nonHumanSummary + "   |   Events: " + desc.eventSummary, 0xfffaf0d7, true);
+        cText(152, 520, std::string("Wild/NPCs: ") + desc.npcSummary, 0xffb2c7d1, true);
+      } else {
+        cText(152, 492, std::string(node.name) + "  |  Campaign route  |  " + statusText(map.status(focusIdx)), 0xfff5d95c, true);
+        cText(152, 506, "Level design pending. A fork offers a choice of branch; a merge waits for every branch.", 0xfffaf0d7, true);
+        cText(152, 520, "Each marker unlocks once all of the markers leading into it are complete.", 0xffb2c7d1, true);
       }
     }
     presentFrame();
