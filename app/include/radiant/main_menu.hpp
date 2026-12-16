@@ -1,5 +1,6 @@
 #pragma once
 
+#include "radiant/level_modes.hpp"
 #include "radiant/sdl_compat.hpp"
 
 #include <array>
@@ -56,7 +57,10 @@ struct MainMenu {
   enum class Choice { None, Map, Editor, TestLevel };
   Choice choice{}, pressed{};
   WorldMap map;
+  Clan clan{Clan::Dawnwardens};
+  static constexpr SDL_Rect ClanBar{650, 18, 292, 40};
   bool active() const { return choice == Choice::None || choice == Choice::Map; }
+  void cycleClan(int step = 1) { clan = nextClan(clan, step); }
 
   static Choice hit(int x, int y) {
     const SDL_Point point{x, y};
@@ -78,6 +82,7 @@ struct MainMenu {
       else if (enter) activateMarker(map.focus());
       else if (key == RRKey_Right || key == RRKey_Down || key == RRKey_Tab) map.cycle(1);
       else if (key == RRKey_Left || key == RRKey_Up) map.cycle(-1);
+      else if (key == RRKey_c || key == RRKey_C) cycleClan(1);
       return;
     }
     if (enter) choice = Choice::Map;

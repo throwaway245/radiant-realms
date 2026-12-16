@@ -153,6 +153,19 @@ void persistenceAndPlay(const std::filesystem::path& folder) {
   assert(level.apply(PropKind{BuildingKind::Stronghold}, 54, 30));
   assert(level.apply(PropKind{UnitKind::Villager}, 25, 32));
   assert(level.apply(PropKind{UnitKind::ShadowArcher}, 52, 30));
+  level.setMode(GameMode::SinglePlayer);
+  LevelActor playerActor; playerActor.id = 1; playerActor.name = "Amberbrook"; playerActor.kind = ActorKind::Player; playerActor.clan = Clan::Ironbark;
+  LevelActor dwarfActor; dwarfActor.id = 2; dwarfActor.name = "Ironhollow Dwarves"; dwarfActor.kind = ActorKind::NonHumanFaction; dwarfActor.race = NonHumanRace::Dwarves;
+  dwarfActor.primaryBuildingType = static_cast<int>(BuildingKind::DwarfHall);
+  dwarfActor.primaryUnitType = static_cast<int>(UnitKind::DwarfWarrior);
+  dwarfActor.resources.stone = 120;
+  LevelActor moonEvent; moonEvent.id = 3; moonEvent.name = "Blood Moon"; moonEvent.kind = ActorKind::ChallengeEvent; moonEvent.eventKind = EventKind::BloodMoon; moonEvent.triggerTime = 95.0; moonEvent.duration = 24.0;
+  LevelActor dragonNpc; dragonNpc.id = 4; dragonNpc.name = "Ashwing Dragon"; dragonNpc.kind = ActorKind::WildNpc; dragonNpc.npcRole = NpcRole::Boss;
+  level.addActor(playerActor);
+  level.addActor(dwarfActor);
+  level.addActor(moonEvent);
+  level.addActor(dragonNpc);
+  assert(level.validForMode());
   assert(level.save(file));
   const auto version2File = folder / "version2.rrlevel";
   Level oldLevel(48);
@@ -162,10 +175,14 @@ void persistenceAndPlay(const std::filesystem::path& folder) {
   assert(oldLevel.save(version2Source));
   std::ifstream savedVersion3(version2Source);
   std::string version2Data((std::istreambuf_iterator<char>(savedVersion3)), {});
-  const std::string version3Header = "RADIANT_LEVEL 3";
-  assert(!version2Data.empty() && version2Data.rfind(version3Header, 0) == 0);
-  version2Data.replace(0, version3Header.size(), "RADIANT_LEVEL 2");
+  const std::string version4Header = "RADIANT_LEVEL 4";
+  assert(!version2Data.empty() && version2Data.rfind(version4Header, 0) == 0);
+  version2Data.replace(0, version4Header.size(), "RADIANT_LEVEL 2");
   std::replace(version2Data.begin(), version2Data.end(), 'a', 's');
+  // Drop the trailing v4 mode/format/actors line so legacy v2 stops cleanly after props.
+  if (const auto tail = version2Data.rfind("\n0 0 0\n"); tail != std::string::npos) {
+    version2Data.resize(tail + 1);
+  }
   std::ofstream(version2File) << version2Data;
   const auto reopenedVersion2 = Level::load(version2File);
   assert(reopenedVersion2 && reopenedVersion2->cell(24, 24).elevation == 1 && reopenedVersion2->cell(24, 24).slope());
@@ -179,6 +196,9 @@ void persistenceAndPlay(const std::filesystem::path& folder) {
     assert(copy.cell(x, y).slope() == level.cell(x, y).slope());
   }
   assert(copy.cell(35, 35).elevation == MaxElevation);
+  assert(copy.mode() == GameMode::SinglePlayer && copy.actors().size() == 4);
+  assert(copy.actors()[1].name == "Ironhollow Dwarves" && copy.actors()[1].resources.stone == 120);
+  assert(copy.actors()[2].eventKind == EventKind::BloodMoon && copy.actors()[3].npcRole == NpcRole::Boss);
   game.startLevel(copy, LevelMode::Edit);
   assert(game.authored() && game.paused() && game.width() == game.height());
   assert(game.tile(1, 36).visible && !game.tile(0, 0).seen);
@@ -215,7 +235,7 @@ void persistenceAndPlay(const std::filesystem::path& folder) {
   const auto heights = data.find("\n00000") + 1;
   badHeight[heights] = '1';  // outside the realm
   interiorSlope[heights + 36 * 73 + 36] = 'a';
-  for (const auto& invalid : {badMask, badId, badHeight, interiorSlope, data.substr(0, data.size() - 8), data + "extra", std::string("RADIANT_LEVEL 1\n9999999")}) {
+  for (const auto& invalid : {badMask, badId, badHeight, interiorSlope, data.substr(0, data.size() - 24), data + " extra", std::string("RADIANT_LEVEL 1\n9999999")}) {
     std::ofstream(broken) << invalid;
     assert(!editor.open(broken));
     assert(editor.level().props().size() == level.props().size());

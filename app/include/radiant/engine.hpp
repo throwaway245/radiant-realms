@@ -1,5 +1,6 @@
 #pragma once
 
+#include "radiant/level_modes.hpp"
 #include "radiant/sound.hpp"
 
 #include <array>
@@ -18,9 +19,58 @@ enum class Weather { Clear, Rain, Snow };
 enum class NodeKind { Tree, Stone, Berry, Gold };
 enum class DecorationKind { Sapling, Mushroom, Rock, Crate, Jar, Wagon };
 struct Decoration { DecorationKind kind; double x, y; };
-enum class Faction { Player, Enemy };
-enum class UnitKind { Villager, Warden, Spearman, Swordsman, Archer, Sunweaver, PrismPaladin, Raider, OrcBrute, ShadowArcher, DreadWarlord };
-enum class BuildingKind { Keep, Cottage, LumberCamp, Quarry, Windmill, Barracks, ArcheryRange, Watchtower, Blacksmith, SunSanctum, StoneWall, Stronghold, EnemyHut, EnemyTower };
+enum class Faction { Player, Enemy, Rival, Wildlife, Merchant, Boss };
+enum class UnitKind {
+  Villager, Warden, Spearman, Swordsman, Archer, Sunweaver, PrismPaladin,
+  Raider, OrcBrute, ShadowArcher, DreadWarlord,
+  Skeleton, DwarfWarrior, Wolf, Bear, Fox, WanderingMerchant, ElderDragon
+};
+enum class BuildingKind {
+  Keep, Cottage, LumberCamp, Quarry, Windmill, Barracks, ArcheryRange,
+  Watchtower, Blacksmith, SunSanctum, StoneWall,
+  Stronghold, EnemyHut, EnemyTower,
+  DwarfHall, Crypt, WildDen
+};
+
+inline bool isHostileFaction(Faction a, Faction b) {
+  if (a == b) return false;
+  if (a == Faction::Merchant || b == Faction::Merchant) return false;
+  return true;
+}
+
+inline bool isWildAnimal(UnitKind k) {
+  return k == UnitKind::Wolf || k == UnitKind::Bear || k == UnitKind::Fox;
+}
+
+inline bool isSingleNpc(UnitKind k) {
+  return k == UnitKind::WanderingMerchant || k == UnitKind::ElderDragon;
+}
+
+inline bool isNonHumanFactionUnit(UnitKind k) {
+  return k == UnitKind::Raider || k == UnitKind::OrcBrute ||
+         k == UnitKind::ShadowArcher || k == UnitKind::DreadWarlord ||
+         k == UnitKind::Skeleton || k == UnitKind::DwarfWarrior;
+}
+
+inline bool isHostileBuildingKind(BuildingKind k) {
+  return k == BuildingKind::Stronghold || k == BuildingKind::EnemyHut ||
+         k == BuildingKind::EnemyTower || k == BuildingKind::DwarfHall ||
+         k == BuildingKind::Crypt;
+}
+
+inline Faction defaultUnitFaction(UnitKind k) {
+  if (k == UnitKind::WanderingMerchant) return Faction::Merchant;
+  if (k == UnitKind::ElderDragon) return Faction::Boss;
+  if (isWildAnimal(k)) return Faction::Wildlife;
+  if (isNonHumanFactionUnit(k)) return Faction::Enemy;
+  return Faction::Player;
+}
+
+inline Faction defaultBuildingFaction(BuildingKind k) {
+  if (k == BuildingKind::WildDen) return Faction::Wildlife;
+  if (isHostileBuildingKind(k)) return Faction::Enemy;
+  return Faction::Player;
+}
 enum class Resource { Wood, Stone, Food, Gold };
 enum class WorkerRole { Auto, Wood, Stone, Gold, Food, Build };
 enum class ArmyStance { Defend, Hold, Aggressive };
@@ -50,6 +100,7 @@ struct Tile : Cell { bool seen{false}; bool visible{false}; };
 struct Node { int id{}; NodeKind kind; double x{}, y{}; int amount{}; bool oak{}; };
 struct Unit {
   int id{}; UnitKind kind{UnitKind::Villager}; Faction faction{Faction::Player};
+  int actorId{1};
   double x{}, y{}, hp{}, maxHp{}, damage{}, armor{}, speed{}, range{};
   double targetX{}, targetY{}; int targetId{-1};
   double attackTimer{}, gatherTimer{}, abilityTimer{}, carry{}, pathGoalX{}, pathGoalY{}, gatherX{}, gatherY{};
@@ -72,6 +123,7 @@ enum class GroundEffectKind { SolarFlare, MoveRing, AttackRing };
 struct GroundEffect { GroundEffectKind kind{GroundEffectKind::MoveRing}; double x{}, y{}, radius{}, life{}, maxLife{}; std::string color; };
 struct Building {
   int id{}; BuildingKind kind{BuildingKind::Keep}; Faction faction{Faction::Player};
+  int actorId{1};
   double x{}, y{}, hp{}, maxHp{}, buildProgress{1.0}, timer{}, attackTimer{}, rallyX{}, rallyY{};
   int width{3}, height{3}, tier{1};
   bool rallySet{false};
@@ -111,6 +163,23 @@ class Engine {
   void restart();
   void startLevel(const Level& level, LevelMode mode);
   bool authored() const { return authored_; }
+  void setPlayerClan(Clan clan);
+  Clan playerClan() const { return playerClan_; }
+  GameMode gameMode() const { return gameMode_; }
+  PvPFormat pvpFormat() const { return pvpFormat_; }
+  const std::vector<LevelActor>& actors() const { return actors_; }
+  const LevelActor* findActor(int actorId) const;
+  LevelActor* findActor(int actorId);
+  const std::vector<ActorEventState>& eventStates() const { return eventStates_; }
+  bool bloodMoonActive() const { return bloodMoonActive_; }
+  bool blizzardActive() const { return blizzardActive_; }
+  bool merchantPresent() const { return merchantPresent_; }
+  double merchantDepartTimer() const { return merchantDepartTimer_; }
+  const std::vector<MerchantOffer>& merchantOffers() const { return merchantOffers_; }
+  bool tradeWithMerchant(int offerIndex);
+  bool triggerEvent(EventKind kind);
+  const ActorResources& extendedResources() const { return playerExtendedResources_; }
+  int remainingHostileActors() const;
   bool save(const std::string& path) const;
   bool load(const std::string& path);
 
@@ -194,6 +263,15 @@ class Engine {
   std::vector<GroundEffect> groundEffects_;
   std::uint32_t effectSequence_{};
   Resources resources_;
+  ActorResources playerExtendedResources_;
+  GameMode gameMode_{GameMode::SinglePlayer};
+  PvPFormat pvpFormat_{PvPFormat::None};
+  Clan playerClan_{Clan::Dawnwardens};
+  std::vector<LevelActor> actors_;
+  std::vector<ActorEventState> eventStates_;
+  std::vector<MerchantOffer> merchantOffers_;
+  bool bloodMoonActive_{false}, blizzardActive_{false}, merchantPresent_{false};
+  double merchantDepartTimer_{0.0};
   double elapsed_{}, seasonTimer_{180.0}, weatherTimer_{32.0}, raidTimer_{45.0}, passiveTimer_{}, bannerTimer_{}, fogTimer_{};
   int wave_{}, kills_{}, campsRazed_{}, trainedSoldiers_{};
   bool builtLumberCamp_{};
@@ -209,11 +287,15 @@ class Engine {
   bool winter_{false}, paused_{false}, defeated_{false}, won_{false};
   void resetState();
   void generateWorld();
-  void addBuilding(BuildingKind kind, Faction faction, double x, double y, double progress = 1.0);
+  void addBuilding(BuildingKind kind, Faction faction, double x, double y, double progress = 1.0, int actorId = -1);
   bool unitSpace(double x, double y) const;
   std::optional<std::pair<double, double>> placementExit(const Unit& unit, double x, double y,
                                                          double halfW, double halfH) const;
-  bool addUnit(UnitKind kind, Faction faction, double x, double y, const Building* source = nullptr);
+  bool addUnit(UnitKind kind, Faction faction, double x, double y, const Building* source = nullptr, int actorId = -1);
+  void setupDefaultActors();
+  void setupLevelActors(const Level& level);
+  void updateEvents(double dt);
+  void updateActorsAI(double dt);
   void updateUnits(double dt);
   void updateVillagerSafety(Unit& villager, double dt);
   void updateBuildings(double dt);

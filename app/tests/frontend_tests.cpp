@@ -238,6 +238,24 @@ int main(int argc, char** argv) {
     assert(empty.width == 0 && empty.height == 0 && empty.opacity == 0.0);
   }
 
+  // Verify clan selection cycling & level mode descriptors align with WorldMap.
+  {
+    MainMenu clanMenu;
+    clanMenu.keyDown(RRKey_Return);
+    assert(clanMenu.choice == Choice::Map && clanMenu.clan == radiant::Clan::Dawnwardens);
+    clanMenu.keyDown(RRKey_C);
+    assert(clanMenu.clan == radiant::Clan::Ironbark);
+    clanMenu.keyDown(RRKey_C);
+    assert(clanMenu.clan == radiant::Clan::Sunforge);
+    clanMenu.keyDown(RRKey_C);
+    assert(clanMenu.clan == radiant::Clan::Frostwatch);
+    clanMenu.keyDown(RRKey_C);
+    assert(clanMenu.clan == radiant::Clan::Dawnwardens);
+    assert(radiant::kWorldLevelDescriptors.size() == WorldMap::Levels.size());
+    assert(radiant::kWorldLevelDescriptors[0].playable);
+    assert(radiant::kWorldLevelDescriptors[3].mode == radiant::GameMode::PvP);
+  }
+
   rrCloseDisplay(display);
   std::cout << "SDL frontend smoke tests passed.\n";
   return 0;

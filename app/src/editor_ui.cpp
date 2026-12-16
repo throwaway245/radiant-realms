@@ -31,9 +31,15 @@ const Tab Palette[] = {
                 {"Archer", PropKind{U::Archer}}, {"Mage", PropKind{U::Sunweaver}},
                 {"Paladin", PropKind{U::PrismPaladin}}}},
     {"Enemies", {{"Stronghold", PropKind{B::Stronghold}}, {"War-hut", PropKind{B::EnemyHut}},
-                 {"Watchspire", PropKind{B::EnemyTower}}, {"Raider", PropKind{U::Raider}},
+                 {"Watchspire", PropKind{B::EnemyTower}}, {"DwarfHall", PropKind{B::DwarfHall}},
+                 {"Crypt", PropKind{B::Crypt}}, {"Skeleton", PropKind{U::Skeleton}},
+                 {"Dwarf", PropKind{U::DwarfWarrior}}, {"Raider", PropKind{U::Raider}},
                  {"Brute", PropKind{U::OrcBrute}}, {"Cultist", PropKind{U::ShadowArcher}},
                  {"Warlord", PropKind{U::DreadWarlord}}}},
+    {"Wild/NPC", {{"Wild Den", PropKind{B::WildDen}}, {"Wolf", PropKind{U::Wolf}},
+                  {"Bear", PropKind{U::Bear}}, {"Fox", PropKind{U::Fox}},
+                  {"Merchant", PropKind{U::WanderingMerchant}},
+                  {"Dragon", PropKind{U::ElderDragon}}}},
 };
 constexpr int Diameters[] = {48, 72, 96, 120};
 }  // namespace
@@ -88,11 +94,13 @@ std::vector<EditorButton> EditorUI::buttons() const {
     result.push_back({{196 + 56 * i, 12, 52, 24}, a, labels[i], 0, a == A::Grid && grid, enabled});
   }
   for (int i = 0; i < static_cast<int>(std::size(Palette)); ++i)
-    result.push_back({{14 + i * 90, 454, 86, 20}, A::Tab, Palette[i].label, i, tab == i});
+    result.push_back({{14 + i * 79, 454, 76, 20}, A::Tab, Palette[i].label, i, tab == i});
   result.push_back({{734, 454, 88, 20}, A::Erase, "Erase [E]", 0, erasing});
   const auto& tools = Palette[tab].tools;
+  const int slotStep = tools.size() > 9 ? 73 : 80;
+  const int slotW = slotStep - 4;
   for (int i = 0; i < static_cast<int>(tools.size()); ++i)
-    result.push_back({{14 + 80 * i, 478, 76, 48}, A::Pick, tools[i].label, i, pick == i && !erasing});
+    result.push_back({{14 + slotStep * i, 478, slotW, 48}, A::Pick, tools[i].label, i, pick == i && !erasing});
   if (tab <= 1) {
     result.push_back({{663, 493, 24, 18}, A::Smaller, "-", 0, false, radius > 0});
     result.push_back({{738, 493, 24, 18}, A::Larger, "+", 0, false, radius < 3});
@@ -183,11 +191,13 @@ EditorUI::Result EditorUI::act(A action, int index, bool confirmed) {
       for (const auto& p : document.level().props()) {
         if (const auto* b = std::get_if<B>(&p.kind)) {
           player |= *b == B::Keep;
-          enemy |= *b >= B::Stronghold;
+          enemy |= isHostileBuildingKind(*b);
+        } else if (const auto* u = std::get_if<U>(&p.kind)) {
+          enemy |= *u == U::ElderDragon;
         }
       }
       if (player && enemy) return Result::Play;
-      message = "Need a Keep and an enemy building.";
+      message = "Need a Keep and a hostile camp or Dragon.";
       break;
     }
   }
