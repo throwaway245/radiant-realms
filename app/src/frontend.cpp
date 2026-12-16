@@ -224,6 +224,7 @@ struct Frontend {
     loadArt("menu/map_button.png", "menu_map", false);
     loadArt("menu/level_editor.png", "menu_editor", false);
     loadArt("menu/world_map.png", "world_map", false);
+    loadArt("menu/table_wood.png", "table_wood", false);
     loadArt("menu/map_ui.png", "map_title", false, 0, 0, 328, 68);
     loadArt("menu/map_ui.png", "map_back", false, 0, 68, 106, 40);
     loadArt("menu/map_ui.png", "map_label", false, 106, 68, 168, 36);
@@ -2362,7 +2363,11 @@ struct Frontend {
     if (event.type == MotionNotify) {
       mouseX = event.xmotion.x;
       mouseY = event.xmotion.y;
-      if (menu.choice == MainMenu::Choice::Map) menu.map.hovered = WorldMap::hit(uiMouseX(), uiMouseY());
+      if (menu.choice == MainMenu::Choice::Map) menu.map.move(uiMouseX(), uiMouseY());
+    } else if (event.type == ButtonPress && menu.choice == MainMenu::Choice::Map &&
+               (event.xbutton.button == Button4 || event.xbutton.button == Button5)) {
+      // The mouse wheel scrolls the paper sheet vertically.
+      menu.map.pan(0, event.xbutton.button == Button4 ? -60 : 60);
     } else if (event.type == ButtonPress || event.type == ButtonRelease) {
       mouseX = event.xbutton.x;
       mouseY = event.xbutton.y;
@@ -2384,9 +2389,13 @@ struct Frontend {
 
   void drawWorldMap() {
     clearFrame(0xff2d416e);
-    drawArt("world_map", 0, 0, canvasW, canvasH);
-    drawArt("map_title", 316, 6, 328, 68);
+    // A wooden table fills the window; the paper sheet slides across it.
+    for (int ty = 0; ty < canvasH; ty += 128)
+      for (int tx = 0; tx < canvasW; tx += 128) drawArt("table_wood", tx, ty, 128, 128);
     const auto& map = menu.map;
+    const int camX = map.ix(), camY = map.iy();
+    drawArt("world_map", -camX, -camY, WorldMap::Width, WorldMap::Height);
+    drawArt("map_title", 316, 6, 328, 68);
     const auto& back = WorldMap::BackButton;
     const int lift = map.hovered == WorldMap::Back ? (map.pressed == WorldMap::Back ? -1 : 2) : 0;
     drawArt("map_back", back.x, back.y - lift, back.w, back.h);
@@ -2405,54 +2414,93 @@ struct Frontend {
       cText(bar.x + 12, bar.y + 30, cs.bonus, 0xffd7d1c3, true);
     }
 
-    // Bottom info card showing Game Mode, format, and the 4 abstract actor archetypes for the focused level.
+    const auto statusText = [](WorldMap::Status status) -> const char* {
+      switch (status) {
+        case WorldMap::Status::Completed: return "Completed";
+        case WorldMap::Status::Open: return "Coming soon";
+        default: return "Locked";
+      }
+    };
+
+    // Info card for the focused marker: full mode data when a level exists, otherwise its route status.
     {
-      const int focusIdx = std::clamp(map.focus(), 0, static_cast<int>(kWorldLevelDescriptors.size()) - 1);
-      const auto& desc = kWorldLevelDescriptors[static_cast<size_t>(focusIdx)];
+      const int focusIdx = std::clamp(map.focus(), 0, static_cast<int>(WorldMap::Levels.size()) - 1);
+      const auto& node = WorldMap::Levels[static_cast<size_t>(focusIdx)];
+      const LevelDescriptor* descriptor = nullptr;
+      for (const auto& candidate : kWorldLevelDescriptors)
+        if (std::string(candidate.name) == node.name) descriptor = &candidate;
       cBlend(140, 476, 680, 56, 0xff182238, 224);
       const std::uint32_t edge = 0xffa9b5c3u;
       cFill(140, 476, 680, 1, edge);
       cFill(140, 531, 680, 1, edge);
       cFill(140, 476, 1, 56, edge);
       cFill(819, 476, 1, 56, edge);
-      const std::string modeTag = std::string(desc.name) + "  |  " + gameModeName(desc.mode) +
-                                  (desc.mode == GameMode::PvP ? std::string(" - ") + pvpFormatName(desc.pvpFormat) : std::string(" Campaign"));
-      cText(152, 492, modeTag, desc.mode == GameMode::PvP ? 0xff7cc4e6 : 0xffe8bf79, true);
-      cText(152, 506, std::string("Factions: ") + desc.nonHumanSummary + "   |   Events: " + desc.eventSummary, 0xffe1d3b8, true);
-      cText(152, 520, std::string("Wild/NPCs: ") + desc.npcSummary, 0xffb9c2cf, true);
+      if (descriptor) {
+        const auto& desc = *descriptor;
+        const std::string modeTag = std::string(desc.name) + "  |  " + gameModeName(desc.mode) +
+                                    (desc.mode == GameMode::PvP ? std::string(" - ") + pvpFormatName(desc.pvpFormat) : std::string(" Campaign"));
+        cText(152, 492, modeTag, desc.mode == GameMode::PvP ? 0xff7cc4e6 : 0xffe8bf79, true);
+        cText(152, 506, std::string("Factions: ") + desc.nonHumanSummary + "   |   Events: " + desc.eventSummary, 0xffe1d3b8, true);
+        cText(152, 520, std::string("Wild/NPCs: ") + desc.npcSummary, 0xffb9c2cf, true);
+      } else {
+        cText(152, 492, std::string(node.name) + "  |  Campaign route  |  " + statusText(map.status(focusIdx)), 0xffe8bf79, true);
+        cText(152, 506, "Level design pending. A fork offers a choice of branch; a merge waits for every branch.", 0xffe1d3b8, true);
+        cText(152, 520, "Each marker unlocks once all of the markers leading into it are complete.", 0xffb9c2cf, true);
+      }
     }
 
-    // Keep the sea and the playable seal alive without ticking the simulation.
+    // Dotted routes: a route leaving a finished level is gold once its target is open.
+    const auto drawRoute = [&](int from, int to) {
+      const auto& a = WorldMap::Levels[static_cast<size_t>(from)];
+      const auto& b = WorldMap::Levels[static_cast<size_t>(to)];
+      const double ax = a.x - camX, ay = a.y - camY, bx = b.x - camX, by = b.y - camY;
+      const double dx = bx - ax, dy = by - ay;
+      const double len = std::max(1.0, std::hypot(dx, dy));
+      // A gentle bow keeps parallel branches from sitting on one straight line.
+      const double bow = .14 * len;
+      const double mx = (ax + bx) / 2 - dy / len * bow, my = (ay + by) / 2 + dx / len * bow;
+      const bool selectable = map.completed(from) && !map.completed(to) && map.unlocked(to);
+      const std::uint32_t colour = selectable ? 0xffe2a23au : 0xff5a3a22u;
+      const int steps = std::max(1, static_cast<int>(len / 9));
+      for (int s = 0; s <= steps; ++s) {
+        const double t = static_cast<double>(s) / steps, u = 1 - t;
+        const double px = u * u * ax + 2 * u * t * mx + t * t * bx;
+        const double py = u * u * ay + 2 * u * t * my + t * t * by;
+        if (std::hypot(px - ax, py - ay) < 26 || std::hypot(px - bx, py - by) < 26) continue;
+        cFill(static_cast<int>(std::lround(px)) - 1, static_cast<int>(std::lround(py)) - 1, 2, 2, colour);
+      }
+    };
+    for (int i = 0; i < static_cast<int>(WorldMap::Levels.size()); ++i)
+      for (int next : WorldMap::Levels[static_cast<size_t>(i)].next)
+        if (next >= 0) drawRoute(i, next);
+
     const double time = SDL_GetTicks() * .001;
-    static constexpr SDL_Point glints[] = {{68, 274}, {226, 476}, {407, 155}, {55, 455},
-                                          {600, 505}, {354, 134}, {907, 243}, {525, 468}};
-    for (int i = 0; i < static_cast<int>(std::size(glints)); ++i) {
-      const auto [x, y] = glints[i];
-      const int light = static_cast<int>(255 * std::max(0., std::sin(time * 2.7 + i * 2.4)));
-      cBlend(x - 4, y, 9, 1, 0xffbefbfb, light);
-      cBlend(x, y - 2, 1, 5, 0xfffffffa, light);
-    }
-
     for (int i = 0; i < static_cast<int>(WorldMap::Levels.size()); ++i) {
-      const auto box = WorldMap::marker(i);
+      const auto& level = WorldMap::Levels[static_cast<size_t>(i)];
+      const auto box = map.toScreen(WorldMap::marker(i));
       const bool focus = map.focus() == i;
       const bool down = focus && map.pressed == i;
       if (i == WorldMap::TestLevel) {
         const int bob = static_cast<int>(std::round(2 * std::sin(time * 3)));
         const int rise = down ? -1 : (map.hovered == i ? 4 : 1) + bob;
         drawArt("map_play", box.x, box.y - rise, box.w, box.h);
-        const auto& label = WorldMap::TestLabel;
+        const auto label = map.toScreen(WorldMap::TestLabel);
         drawArt("map_label", label.x, label.y + (down ? 2 : 0), label.w, label.h);
-      } else {
-        const int rise = down ? -1 : focus ? 3 : 0;
-        drawArt(focus ? "map_focus" : "map_lock", box.x, box.y - rise, box.w, box.h);
-        if (focus) {
-          const auto& level = WorldMap::Levels[i];
-          const int y = level.y + 22;
-          drawArt("map_caption", level.x - 90, y, 180, 48);
-          cText(level.x - measureText(level.name), y + 25, level.name, 0xfffbf2d0, true, 2);
-          cText(level.x - measureText("Coming soon") / 2, y + 37, "Coming soon", 0xfff5db93, true);
-        }
+        continue;
+      }
+      const auto status = map.status(i);
+      const int rise = down ? -1 : focus ? 3 : 0;
+      drawArt(status == WorldMap::Status::Locked ? "map_lock" : "map_focus", box.x, box.y - rise, box.w, box.h);
+      if (status == WorldMap::Status::Completed) {
+        static constexpr int tick[][2] = {{0, 3}, {2, 5}, {4, 7}, {6, 5}, {8, 3}, {10, 1}};
+        for (const auto& [dx, dy] : tick) cFill(box.x + box.w - 12 + dx, box.y - rise - 6 + dy, 2, 2, 0xff6fa14au);
+      }
+      if (focus) {
+        const int sx = level.x - camX, sy = level.y - camY;
+        const char* text = statusText(status);
+        drawArt("map_caption", sx - 90, sy + 22, 180, 48);
+        cText(sx - measureText(level.name), sy + 47, level.name, 0xfffbf2d0, true, 2);
+        cText(sx - measureText(text) / 2, sy + 59, text, 0xfff5db93, true);
       }
     }
     presentFrame();
