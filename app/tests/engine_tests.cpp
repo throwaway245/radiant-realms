@@ -153,7 +153,7 @@ int main() {
     std::ofstream legacy(legacyOakSavePath, std::ios::trunc);
     assert(current && legacy);
     std::string row;
-    assert(std::getline(current, row) && row == "RADIANT_SAVE 15");
+    assert(std::getline(current, row) && row == "RADIANT_SAVE 16");
     legacy << "RADIANT_SAVE 12\n";
     for (int line = 0; line < 5; ++line) {
       assert(std::getline(current, row));
@@ -566,6 +566,87 @@ int main() {
     const auto loadedHero = std::find_if(postLoaded.units().begin(), postLoaded.units().end(), [](const Unit& u) { return u.kind == UnitKind::Warden; });
     assert(loadedHero != postLoaded.units().end() && loadedHero->postX == postHero->postX && loadedHero->postY == postHero->postY && loadedHero->postX != loadedHero->x);
     for (const auto& u : postLoaded.units()) if (u.kind != UnitKind::Warden) assert(u.postX == u.x && u.postY == u.y && !u.fleeing());
+  }
+
+  // Game modes, Northgard-style clans, and the 4 abstract level actor types.
+  {
+    Engine clanTest(56, 40, 201);
+    clanTest.setPlayerClan(Clan::Sunforge);
+    assert(clanTest.playerClan() == Clan::Sunforge);
+    assert(clanTest.resources().stone == 230 && clanTest.extendedResources().iron == 70 && clanTest.extendedResources().copper == 60);
+
+    // Default 264x224 frontier level seeds all 4 actor categories safely.
+    Engine frontierActors;
+    assert(frontierActors.gameMode() == GameMode::SinglePlayer);
+    assert(countActorsByKind(frontierActors.actors(), ActorKind::Player) == 1);
+    assert(countActorsByKind(frontierActors.actors(), ActorKind::NonHumanFaction) >= 1);
+    assert(countActorsByKind(frontierActors.actors(), ActorKind::ChallengeEvent) >= 2);
+    assert(countActorsByKind(frontierActors.actors(), ActorKind::WildNpc) >= 3);
+    assert(frontierActors.merchantPresent());
+    assert(std::any_of(frontierActors.units().begin(), frontierActors.units().end(), [](const Unit& u) { return u.kind == UnitKind::Fox; }));
+    assert(std::any_of(frontierActors.units().begin(), frontierActors.units().end(), [](const Unit& u) { return u.kind == UnitKind::Wolf; }));
+    assert(std::any_of(frontierActors.units().begin(), frontierActors.units().end(), [](const Unit& u) { return u.kind == UnitKind::Bear; }));
+    assert(std::any_of(frontierActors.units().begin(), frontierActors.units().end(), [](const Unit& u) { return u.kind == UnitKind::WanderingMerchant; }));
+    assert(std::any_of(frontierActors.units().begin(), frontierActors.units().end(), [](const Unit& u) { return u.kind == UnitKind::ElderDragon; }));
+
+    // Wandering Merchant trade exchanges Gold for Iron cleanly.
+    const int goldBefore = frontierActors.resources().gold;
+    const int ironBefore = frontierActors.extendedResources().iron;
+    assert(frontierActors.tradeWithMerchant(2)); // Buy 25 Iron (45 Gold)
+    assert(frontierActors.resources().gold == goldBefore - 45);
+    assert(frontierActors.extendedResources().iron == ironBefore + 25);
+
+    // Dynamic events: Blood Moon activates & expires; Zombie Wave spawns skeletons; Blizzard reduces sight.
+    assert(!frontierActors.bloodMoonActive());
+    assert(frontierActors.triggerEvent(EventKind::BloodMoon));
+    assert(frontierActors.bloodMoonActive());
+    const auto skeletonsBefore = std::count_if(frontierActors.units().begin(), frontierActors.units().end(),
+                                               [](const Unit& u) { return u.kind == UnitKind::Skeleton; });
+    assert(frontierActors.triggerEvent(EventKind::ZombieWave));
+    const auto skeletonsAfter = std::count_if(frontierActors.units().begin(), frontierActors.units().end(),
+                                              [](const Unit& u) { return u.kind == UnitKind::Skeleton; });
+    assert(skeletonsAfter == skeletonsBefore + 4);
+    assert(frontierActors.triggerEvent(EventKind::Blizzard));
+    assert(frontierActors.blizzardActive());
+
+    // Hostility matrix: Merchant is neutral; Wildlife/Boss/Enemy/Rival are hostile to Player.
+    assert(!isHostileFaction(Faction::Player, Faction::Merchant));
+    assert(!isHostileFaction(Faction::Enemy, Faction::Merchant));
+    assert(isHostileFaction(Faction::Player, Faction::Enemy));
+    assert(isHostileFaction(Faction::Player, Faction::Rival));
+    assert(isHostileFaction(Faction::Player, Faction::Wildlife));
+    assert(isHostileFaction(Faction::Player, Faction::Boss));
+
+    // Simplified non-human faction buildings (Crypt -> Skeleton, DwarfHall -> DwarfWarrior).
+    Level factionLevel(48);
+    assert(factionLevel.apply(PropKind{BuildingKind::Keep}, 14, 24));
+    assert(factionLevel.apply(PropKind{BuildingKind::Crypt}, 30, 24));
+    assert(factionLevel.apply(PropKind{BuildingKind::DwarfHall}, 30, 32));
+    LevelActor spPlayer; spPlayer.id = 1; spPlayer.name = "Hero"; spPlayer.kind = ActorKind::Player; spPlayer.human = true; spPlayer.aiControlled = false;
+    LevelActor dwarves; dwarves.id = 2; dwarves.name = "Ironhollow"; dwarves.kind = ActorKind::NonHumanFaction; dwarves.aiControlled = true; dwarves.human = false; dwarves.race = NonHumanRace::Dwarves; dwarves.resources.food = 100;
+    factionLevel.addActor(spPlayer);
+    factionLevel.addActor(dwarves);
+    assert(factionLevel.validForMode());
+    Engine fEngine(48, 48, 17);
+    fEngine.startLevel(factionLevel, LevelMode::Play);
+    assert(fEngine.enemyBuildingsRemaining() == 2);
+    for (int i = 0; i < 650; ++i) fEngine.update(.05);
+    assert(std::any_of(fEngine.units().begin(), fEngine.units().end(), [](const Unit& u) { return u.kind == UnitKind::Skeleton; }));
+
+    // PvP rules: reject AI player factions; accept 2+ real human players + non-human/event/wild actors.
+    std::string err;
+    std::vector<LevelActor> badPvp;
+    LevelActor p1; p1.id = 1; p1.kind = ActorKind::Player; p1.human = true; p1.aiControlled = false;
+    LevelActor pAi; pAi.id = 2; pAi.kind = ActorKind::Player; pAi.human = true; pAi.aiControlled = true;
+    badPvp.push_back(p1);
+    badPvp.push_back(pAi);
+    assert(!validateLevelActors(GameMode::PvP, PvPFormat::FreeForAll, badPvp, &err));
+    LevelActor p2 = p1; p2.id = 2;
+    std::vector<LevelActor> goodPvp{p1, p2, dwarves};
+    assert(validateLevelActors(GameMode::PvP, PvPFormat::TeamsOfTwo, goodPvp, &err));
+    LevelActor humanControlledMonster = dwarves;
+    humanControlledMonster.aiControlled = false;
+    assert(!validateLevelActors(GameMode::PvP, PvPFormat::FreeForAll, {p1, p2, humanControlledMonster}, &err));
   }
 
   std::cout << "Engine smoke tests passed.\n";

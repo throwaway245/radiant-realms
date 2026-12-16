@@ -41,12 +41,23 @@ struct Target {
 // Authored starting conditions only. No fog, clocks, ids, orders or campaign state.
 class Level {
  public:
-  static constexpr int FileVersion = 3;
+  static constexpr int FileVersion = 4;
   explicit Level(int diameter = 72);
   int diameter() const { return diameter_; }
   const Cell& cell(int x, int y) const;
   Terrain terrain(int x, int y) const { return cell(x, y).terrain; }
   const std::vector<LevelProp>& props() const { return props_; }
+  GameMode mode() const { return mode_; }
+  void setMode(GameMode mode) { mode_ = mode; }
+  PvPFormat pvpFormat() const { return pvpFormat_; }
+  void setPvPFormat(PvPFormat format) { pvpFormat_ = format; }
+  const std::vector<LevelActor>& actors() const { return actors_; }
+  void addActor(LevelActor actor);
+  bool removeActor(int actorId);
+  void clearActors() { actors_.clear(); }
+  bool validForMode(std::string* errorOut = nullptr) const {
+    return validateLevelActors(mode_, pvpFormat_, actors_, errorOut);
+  }
   Target preview(const Brush& brush, int x, int y) const;
   bool apply(const Brush& brush, int x, int y);
 
@@ -60,6 +71,9 @@ class Level {
   int diameter_;
   std::vector<Cell> cells_;
   std::vector<LevelProp> props_;
+  GameMode mode_{GameMode::SinglePlayer};
+  PvPFormat pvpFormat_{PvPFormat::None};
+  std::vector<LevelActor> actors_;
 };
 
 }  // namespace radiant

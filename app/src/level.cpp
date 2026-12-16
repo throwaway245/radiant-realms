@@ -82,6 +82,27 @@ bool Level::slopeEdge(int x, int y) const {
   return false;
 }
 
+void Level::addActor(LevelActor actor) {
+  if (actor.id <= 0) {
+    int maxId = 0;
+    for (const auto& existing : actors_) maxId = std::max(maxId, existing.id);
+    actor.id = maxId + 1;
+  }
+  if (actor.kind == ActorKind::NonHumanFaction) {
+    actor.human = false;
+    actor.aiControlled = true;
+  }
+  actors_.push_back(std::move(actor));
+}
+
+bool Level::removeActor(int actorId) {
+  const auto it = std::find_if(actors_.begin(), actors_.end(),
+                               [&](const LevelActor& a) { return a.id == actorId; });
+  if (it == actors_.end()) return false;
+  actors_.erase(it);
+  return true;
+}
+
 const LevelProp* Level::propAt(int x, int y) const {
   for (const auto& prop : props_) if (prop.bounds().contains(x, y)) return &prop;
   return nullptr;
@@ -181,6 +202,20 @@ bool Level::save(const std::filesystem::path& path) const {
     out << "ndbu"[p.kind.index()] << ' ' << std::visit([](auto k) { return static_cast<int>(k); }, p.kind)
         << ' ' << p.x << ' ' << p.y << '\n';
   }
+  out << static_cast<int>(mode_) << ' ' << static_cast<int>(pvpFormat_) << ' ' << actors_.size() << '\n';
+  for (const auto& a : actors_) {
+    std::string safeName = a.name.empty() ? "Actor" : a.name;
+    std::replace(safeName.begin(), safeName.end(), ' ', '_');
+    std::replace(safeName.begin(), safeName.end(), '\n', '_');
+    out << a.id << ' ' << static_cast<int>(a.kind) << ' ' << static_cast<int>(a.human) << ' '
+        << static_cast<int>(a.aiControlled) << ' ' << a.team << ' ' << static_cast<int>(a.clan) << ' '
+        << static_cast<int>(a.race) << ' ' << a.primaryBuildingType << ' ' << a.primaryUnitType << ' '
+        << static_cast<int>(a.eventKind) << ' ' << a.triggerTime << ' ' << a.duration << ' '
+        << a.interval << ' ' << static_cast<int>(a.npcRole) << ' '
+        << a.resources.wood << ' ' << a.resources.stone << ' ' << a.resources.food << ' '
+        << a.resources.iron << ' ' << a.resources.copper << ' ' << a.resources.gold << ' '
+        << a.spawnX << ' ' << a.spawnY << ' ' << safeName << '\n';
+  }
   out.close();
   std::error_code error;
   if (out) {
@@ -261,11 +296,42 @@ std::optional<Level> Level::load(const std::filesystem::path& path) {
     switch (type) {
       case 'n': prop = decode(id, Deposit::Gold); break;
       case 'd': prop = decode(id, DecorationKind::Wagon); break;
-      case 'b': prop = decode(id, BuildingKind::EnemyTower); break;
-      case 'u': prop = decode(id, UnitKind::DreadWarlord); break;
+      case 'b': prop = decode(id, BuildingKind::WildDen); break;
+      case 'u': prop = decode(id, UnitKind::ElderDragon); break;
       default: return std::nullopt;
     }
     if (!prop || !level.apply(*prop, x, y)) return std::nullopt;
+  }
+  if (version >= 4) {
+    int mode = 0, format = 0;
+    size_t actorCount = 0;
+    if (!(in >> mode >> format >> actorCount) || mode < 0 || mode > 1 || format < 0 || format > 3 ||
+        actorCount > 64) return std::nullopt;
+    level.setMode(static_cast<GameMode>(mode));
+    level.setPvPFormat(static_cast<PvPFormat>(format));
+    for (size_t i = 0; i < actorCount; ++i) {
+      LevelActor a;
+      int kind = 0, human = 1, ai = 0, clan = 0, race = 0, ev = 0, role = 0;
+      std::string safeName;
+      if (!(in >> a.id >> kind >> human >> ai >> a.team >> clan >> race
+               >> a.primaryBuildingType >> a.primaryUnitType >> ev
+               >> a.triggerTime >> a.duration >> a.interval >> role
+               >> a.resources.wood >> a.resources.stone >> a.resources.food
+               >> a.resources.iron >> a.resources.copper >> a.resources.gold
+               >> a.spawnX >> a.spawnY >> safeName)) return std::nullopt;
+      if (kind < 0 || kind > 3 || clan < 0 || clan > 3 || race < 0 || race > 3 ||
+          ev < 0 || ev > 4 || role < 0 || role > 3) return std::nullopt;
+      a.kind = static_cast<ActorKind>(kind);
+      a.human = human != 0;
+      a.aiControlled = ai != 0;
+      a.clan = static_cast<Clan>(clan);
+      a.race = static_cast<NonHumanRace>(race);
+      a.eventKind = static_cast<EventKind>(ev);
+      a.npcRole = static_cast<NpcRole>(role);
+      std::replace(safeName.begin(), safeName.end(), '_', ' ');
+      a.name = std::move(safeName);
+      level.addActor(std::move(a));
+    }
   }
   in >> std::ws;
   if (!in.eof()) return std::nullopt;

@@ -42,6 +42,13 @@ UnitSpec spec(UnitKind k) {
     case U::OrcBrute:return {210,20,3,68,34,false,Faction::Enemy,BuildingKind::Stronghold,8,none};
     case U::ShadowArcher:return {85,14,0,78,180,true,Faction::Enemy,BuildingKind::EnemyTower,6,none};
     case U::DreadWarlord:return {680,32,5,66,42,false,Faction::Enemy,BuildingKind::Stronghold,15,none};
+    case U::Skeleton:return {72,10,0,72,28,false,Faction::Enemy,BuildingKind::Crypt,4.5,none};
+    case U::DwarfWarrior:return {175,18,4,66,32,false,Faction::Enemy,BuildingKind::DwarfHall,7,none};
+    case U::Wolf:return {68,12,0,98,26,false,Faction::Wildlife,BuildingKind::WildDen,5,none};
+    case U::Bear:return {240,22,3,68,32,false,Faction::Wildlife,BuildingKind::WildDen,8,none};
+    case U::Fox:return {36,0,0,104,0,false,Faction::Wildlife,BuildingKind::WildDen,4,none};
+    case U::WanderingMerchant:return {260,0,2,58,0,false,Faction::Merchant,BuildingKind::Keep,10,none};
+    case U::ElderDragon:return {1150,42,6,72,185,true,Faction::Boss,BuildingKind::Stronghold,20,none};
   }
   return {70,8,0,60,24,false,Faction::Enemy,BuildingKind::EnemyHut,6,none};
 }
@@ -62,6 +69,9 @@ BuildingSpec spec(BuildingKind k) {
     case B::Stronghold:return {3,3,1650,1,{0,0,0,0},0};
     case B::EnemyHut:return {2,2,580,1,{0,0,0,0},0};
     case B::EnemyTower:return {2,2,520,1,{0,0,0,0},0};
+    case B::DwarfHall:return {3,2,1100,1,{0,0,0,0},0};
+    case B::Crypt:return {2,2,720,1,{0,0,0,0},0};
+    case B::WildDen:return {2,2,360,1,{0,0,0,0},0};
   }
   return {2,2,300,6,{0,0,0,0},0};
 }
@@ -81,16 +91,18 @@ TechSpec spec(Technology t) {
   }
   return {{0,0,0,0},1,"Unknown"};
 }
-bool isMilitary(UnitKind k){return k!=UnitKind::Villager;}
+bool isMilitary(UnitKind k){return k!=UnitKind::Villager&&k!=UnitKind::Fox&&k!=UnitKind::WanderingMerchant;}
 // Defenders never stray further than this from their post while picking
 // targets, so a garrison cannot be baited across the map one raider at a time.
 constexpr double DefendLeash = 320;
+// Wildlife guards its forest den tightly so beasts roam nearby without chasing across the map.
+constexpr double WildLeash = 140, WildAggroRadius = 135;
 // Villagers bolt for shelter when an enemy comes this close, and stay away from
 // work for a short while after the last threat was seen.
 constexpr double FleeRadius = 150, FleeDuration = 6.0;
 // Repairs are free but run at half construction speed per villager.
 constexpr double RepairRate = .5;
-double attackCooldown(UnitKind k){switch(k){case UnitKind::Villager:return 1.1;case UnitKind::Warden:return .95;case UnitKind::Spearman:return 1.0;case UnitKind::Swordsman:return 1.05;case UnitKind::Archer:return 1.15;case UnitKind::Sunweaver:return 1.35;case UnitKind::PrismPaladin:return .9;case UnitKind::Raider:return 1.05;case UnitKind::OrcBrute:return 1.2;case UnitKind::ShadowArcher:return 1.3;case UnitKind::DreadWarlord:return 1.1;}return 1.0;}
+double attackCooldown(UnitKind k){switch(k){case UnitKind::Villager:return 1.1;case UnitKind::Warden:return .95;case UnitKind::Spearman:return 1.0;case UnitKind::Swordsman:return 1.05;case UnitKind::Archer:return 1.15;case UnitKind::Sunweaver:return 1.35;case UnitKind::PrismPaladin:return .9;case UnitKind::Raider:return 1.05;case UnitKind::OrcBrute:return 1.2;case UnitKind::ShadowArcher:return 1.3;case UnitKind::DreadWarlord:return 1.1;case UnitKind::Skeleton:return 1.15;case UnitKind::DwarfWarrior:return 1.05;case UnitKind::Wolf:return .9;case UnitKind::Bear:return 1.35;case UnitKind::Fox:return 9.0;case UnitKind::WanderingMerchant:return 9.0;case UnitKind::ElderDragon:return 1.5;}return 1.0;}
 }
 
 std::pair<int, int> buildingFootprint(BuildingKind kind) {
@@ -109,15 +121,155 @@ Engine::Engine(int width,int height,std::uint32_t seed)
 
 void Engine::resetState(){
   weatherSeed_=seed_^0xa53c9e17u;if(weatherSeed_==0)weatherSeed_=1;
-  resources_={240,150,220,110};nextId_=1;keepId_=-1;selectedBuildingId_=-1;selectedNodeIndex_=-1;keepTier_=1;
+  const auto& clan = clanSpec(playerClan_);
+  resources_={clan.startWood,clan.startStone,clan.startFood,110};
+  // Keep default Dawnwarden wood/stone/food/gold exact for baseline tests while exposing iron/copper.
+  if (playerClan_ == Clan::Dawnwardens) resources_={240,150,220,110};
+  playerExtendedResources_={resources_.wood,resources_.stone,resources_.food,clan.startIron,clan.startCopper,resources_.gold};
+  nextId_=1;keepId_=-1;selectedBuildingId_=-1;selectedNodeIndex_=-1;keepTier_=1;
   elapsed_=0;seasonTimer_=180;weatherTimer_=55;raidTimer_=105;fogTimer_=0;passiveTimer_=0;wave_=0;kills_=0;
   campsRazed_=0;trainedSoldiers_=0;builtLumberCamp_=false;heroReviveTimer_=0;stance_=ArmyStance::Defend;
   weather_=Weather::Clear;speed_=1;winter_=paused_=defeated_=won_=false;techs_.clear();relics_.clear();
   relicChoices_.clear();relicChoicePending_=false;workerRoles_.fill(0);banner_.clear();bannerTimer_=0;
+  actors_.clear();eventStates_.clear();merchantOffers_=defaultMerchantOffers();
+  bloodMoonActive_=blizzardActive_=merchantPresent_=false;merchantDepartTimer_=0.0;
+  gameMode_=GameMode::SinglePlayer;pvpFormat_=PvPFormat::None;
   buildings_.clear();units_.clear();nodes_.clear();projectiles_.clear();particles_.clear();floatingTexts_.clear();
   groundEffects_.clear();effectSequence_=0;
   homeX_=width_*TileSize/2.0;homeY_=height_*TileSize/2.0;
   decorations_.clear();
+}
+
+void Engine::setPlayerClan(Clan clan) {
+  playerClan_ = clan;
+  const auto& cs = clanSpec(clan);
+  if (elapsed_ == 0) {
+    resources_ = {cs.startWood, cs.startStone, cs.startFood, clan == Clan::Dawnwardens ? 110 : cs.startGold};
+    playerExtendedResources_ = {resources_.wood, resources_.stone, resources_.food, cs.startIron, cs.startCopper, resources_.gold};
+    for (auto& actor : actors_) {
+      if (actor.id == 1 && actor.kind == ActorKind::Player) {
+        actor.clan = clan;
+        actor.name = cs.name;
+        actor.resources = playerExtendedResources_;
+      }
+    }
+  }
+}
+
+const LevelActor* Engine::findActor(int actorId) const {
+  for (const auto& a : actors_) if (a.id == actorId) return &a;
+  return nullptr;
+}
+
+LevelActor* Engine::findActor(int actorId) {
+  for (auto& a : actors_) if (a.id == actorId) return &a;
+  return nullptr;
+}
+
+void Engine::setupDefaultActors() {
+  actors_.clear();
+  eventStates_.clear();
+  gameMode_ = GameMode::SinglePlayer;
+  pvpFormat_ = PvPFormat::None;
+  const auto& cs = clanSpec(playerClan_);
+
+  LevelActor player;
+  player.id = 1;
+  player.name = cs.name;
+  player.kind = ActorKind::Player;
+  player.human = true;
+  player.aiControlled = false;
+  player.team = 1;
+  player.clan = playerClan_;
+  player.resources = {resources_.wood, resources_.stone, resources_.food, cs.startIron, cs.startCopper, resources_.gold};
+  actors_.push_back(player);
+
+  LevelActor dread;
+  dread.id = 2;
+  dread.name = "Dread Horde";
+  dread.kind = ActorKind::NonHumanFaction;
+  dread.human = false;
+  dread.aiControlled = true;
+  dread.team = 2;
+  dread.race = NonHumanRace::Orcs;
+  dread.primaryBuildingType = static_cast<int>(BuildingKind::EnemyHut);
+  dread.primaryUnitType = static_cast<int>(UnitKind::Raider);
+  dread.resources = {160, 120, 180, 40, 20, 60};
+  actors_.push_back(dread);
+
+  LevelActor wild;
+  wild.id = 3;
+  wild.name = "Timberlands Wildlife";
+  wild.kind = ActorKind::WildNpc;
+  wild.human = false;
+  wild.aiControlled = true;
+  wild.team = 0;
+  wild.npcRole = NpcRole::Wildlife;
+  actors_.push_back(wild);
+
+  LevelActor merchant;
+  merchant.id = 4;
+  merchant.name = "Wandering Peddler";
+  merchant.kind = ActorKind::WildNpc;
+  merchant.human = true;
+  merchant.aiControlled = true;
+  merchant.team = 0;
+  merchant.npcRole = NpcRole::Merchant;
+  actors_.push_back(merchant);
+
+  LevelActor dragon;
+  dragon.id = 5;
+  dragon.name = "Skycrown Dragon";
+  dragon.kind = ActorKind::WildNpc;
+  dragon.human = false;
+  dragon.aiControlled = true;
+  dragon.team = 0;
+  dragon.npcRole = NpcRole::Boss;
+  actors_.push_back(dragon);
+
+  // Northgard-inspired challenge events attached to the realm.
+  // On the default test map (wavesEnabled_ == false), timers remain dormant (triggerTime = 0)
+  // so idle test simulations stay calm unless triggered manually via triggerEvent().
+  auto addEventActor = [&](int id, const char* label, EventKind ev, double first, double dur, double repeat) {
+    LevelActor e;
+    e.id = id;
+    e.name = label;
+    e.kind = ActorKind::ChallengeEvent;
+    e.human = false;
+    e.aiControlled = true;
+    e.eventKind = ev;
+    e.triggerTime = wavesEnabled_ ? first : 0.0;
+    e.duration = dur;
+    e.interval = wavesEnabled_ ? repeat : 0.0;
+    actors_.push_back(e);
+    eventStates_.push_back({id, ev, false, 0, e.triggerTime, 0.0});
+  };
+  addEventActor(6, "Blood Moon", EventKind::BloodMoon, 130.0, 28.0, 165.0);
+  addEventActor(7, "Zombie Wave", EventKind::ZombieWave, 110.0, 0.0, 150.0);
+  addEventActor(8, "Merchant Caravan", EventKind::MerchantVisit, 60.0, 45.0, 140.0);
+}
+
+void Engine::setupLevelActors(const Level& level) {
+  actors_.clear();
+  eventStates_.clear();
+  gameMode_ = level.mode();
+  pvpFormat_ = level.pvpFormat();
+  if (!level.actors().empty()) {
+    actors_ = level.actors();
+    for (const auto& a : actors_) {
+      if (a.kind == ActorKind::ChallengeEvent) {
+        eventStates_.push_back({a.id, a.eventKind, false, 0, a.triggerTime, 0.0});
+      }
+      if (a.kind == ActorKind::Player && !a.aiControlled && a.id == 1) {
+        playerExtendedResources_ = a.resources;
+      }
+    }
+  } else {
+    setupDefaultActors();
+  }
+  merchantPresent_ = std::any_of(units_.begin(), units_.end(), [](const Unit& u) {
+    return u.kind == UnitKind::WanderingMerchant;
+  });
 }
 
 void Engine::startLevel(const Level& level, LevelMode mode) {
@@ -139,15 +291,15 @@ void Engine::startLevel(const Level& level, LevelMode mode) {
     const auto area = prop.bounds();
     const double x = area.centerX(), y = area.centerY();
     if (const auto* b = std::get_if<BuildingKind>(&prop.kind)) {
-      addBuilding(*b, *b >= BuildingKind::Stronghold ? Faction::Enemy : Faction::Player, x, y);
-      if (*b == BuildingKind::Keep) {
+      addBuilding(*b, defaultBuildingFaction(*b), x, y);
+      if (*b == BuildingKind::Keep && keepId_ < 0) {
         keepId_ = buildings_.back().id;
         homeX_ = x;
         homeY_ = y;
       }
       if (*b == BuildingKind::LumberCamp) builtLumberCamp_ = true;
     } else if (const auto* u = std::get_if<UnitKind>(&prop.kind)) {
-      addUnit(*u, spec(*u).faction, x, y);
+      addUnit(*u, defaultUnitFaction(*u), x, y);
       if (*u == UnitKind::Villager) ++workerRoles_[index(WorkerRole::Auto)];
     } else if (const auto* d = std::get_if<DecorationKind>(&prop.kind)) {
       decorations_.push_back({*d, x, y});
@@ -159,6 +311,7 @@ void Engine::startLevel(const Level& level, LevelMode mode) {
       nodes_.push_back({nextId_++, kind, x, y, amount, deposit == Deposit::Oak});
     }
   }
+  setupLevelActors(level);
   if (!paused_) {
     selectedBuildingId_ = keepId_;
     updateFog();
@@ -273,6 +426,35 @@ void Engine::restart(){
   if(defaultWorld_){
     nodes_.erase(std::remove_if(nodes_.begin(),nodes_.end(),[&](const Node&n){return overlapsBuilding(n.x,n.y,22);}),nodes_.end());
     decorations_.erase(std::remove_if(decorations_.begin(),decorations_.end(),[&](const Decoration&d){return overlapsBuilding(d.x,d.y,14);}),decorations_.end());
+    // Spawn the four abstract actor archetypes into the 264x224 frontier valley.
+    setupDefaultActors();
+    // Wild animals tucked in distant glades (outside Amberbrook aggro range).
+    const std::pair<UnitKind,std::pair<double,double>> wilds[]={
+      {UnitKind::Fox,{44.0,25.0}},
+      {UnitKind::Fox,{18.0,42.0}},
+      {UnitKind::Wolf,{-32.0,6.0}},
+      {UnitKind::Wolf,{-30.0,8.0}},
+      {UnitKind::Wolf,{44.0,-14.0}},
+      {UnitKind::Bear,{-18.0,-60.0}},
+      {UnitKind::Bear,{39.0,-24.0}},
+    };
+    for(const auto&w:wilds){
+      const auto pos=nearestOpenPoint(cx+w.second.first*t,cy+w.second.second*t);
+      addUnit(w.first,Faction::Wildlife,pos.first,pos.second,nullptr,3);
+    }
+    // Single peaceful Wandering Merchant beside Amberbrook's village green.
+    {
+      const auto pos=nearestOpenPoint(cx+67.8*t,cy+50.2*t);
+      if(addUnit(UnitKind::WanderingMerchant,Faction::Merchant,pos.first,pos.second,nullptr,4))
+        merchantPresent_=true;
+    }
+    // Elder Dragon end-boss perched atop Skycrown Mesa (L3 alpine summit shrine).
+    {
+      const auto pos=nearestOpenPoint(cx+10.0*t,cy-62.5*t);
+      addUnit(UnitKind::ElderDragon,Faction::Boss,pos.first,pos.second,nullptr,5);
+    }
+  } else {
+    setupDefaultActors();
   }
   updateFog();
 }
@@ -582,7 +764,7 @@ const Tile& Engine::tile(int x,int y)const{static const Tile out{{Terrain::Void}
 const Tile& Engine::tileAt(double x, double y) const {
   return tile(static_cast<int>(std::floor(x / TileSize)), static_cast<int>(std::floor(y / TileSize)));
 }
-void Engine::addBuilding(BuildingKind k,Faction f,double x,double y,double progress){const auto s=spec(k);Building b;b.id=nextId_++;b.kind=k;b.faction=f;b.x=x;b.y=y;b.width=s.width;b.height=s.height;b.maxHp=s.hp;b.buildProgress=progress>=1?1:.05;b.hp=progress>=1?s.hp:s.hp*.25;b.tier=k==BuildingKind::Keep?keepTier_:1;b.rallyX=x;b.rallyY=y+b.height*TileSize*.5+34;buildings_.push_back(b);}
+void Engine::addBuilding(BuildingKind k,Faction f,double x,double y,double progress,int actorId){const auto s=spec(k);Building b;b.id=nextId_++;b.kind=k;b.faction=f;b.actorId=actorId>=0?actorId:(f==Faction::Player?1:f==Faction::Enemy?2:f==Faction::Wildlife?3:f==Faction::Merchant?4:f==Faction::Boss?5:9);b.x=x;b.y=y;b.width=s.width;b.height=s.height;b.maxHp=s.hp;b.buildProgress=progress>=1?1:.05;b.hp=progress>=1?s.hp:s.hp*.25;b.tier=k==BuildingKind::Keep?keepTier_:1;b.rallyX=x;b.rallyY=y+b.height*TileSize*.5+34;buildings_.push_back(b);}
 bool Engine::unitSpace(double x, double y) const {
   if (!walkable(x, y)) return false;
   for (const auto& b : buildings_)
@@ -606,7 +788,7 @@ std::optional<std::pair<double, double>> Engine::placementExit(const Unit& u, do
   return best;
 }
 
-bool Engine::addUnit(UnitKind k, Faction f, double x, double y, const Building* source) {
+bool Engine::addUnit(UnitKind k, Faction f, double x, double y, const Building* source, int actorId) {
   // A blocked exit must not place a recruit on the other side of a cliff.
   const auto available = [&](double px, double py) {
     if (!unitSpace(px, py)) return false;
@@ -631,7 +813,7 @@ bool Engine::addUnit(UnitKind k, Faction f, double x, double y, const Building* 
     x = bx;
     y = by;
   }
-  const auto s=spec(k);Unit u;u.id=nextId_++;u.kind=k;u.faction=f;u.x=x;u.y=y;u.hp=u.maxHp=s.hp;u.damage=s.damage;u.armor=s.armor;u.speed=s.speed;u.range=s.range;u.ranged=s.ranged;u.stance=stance_;if(f==Faction::Enemy)u.stance=ArmyStance::Aggressive;
+  const auto s=spec(k);Unit u;u.id=nextId_++;u.kind=k;u.faction=f;u.actorId=actorId>=0?actorId:(f==Faction::Player?1:f==Faction::Enemy?2:f==Faction::Wildlife?3:f==Faction::Merchant?4:f==Faction::Boss?5:9);u.x=x;u.y=y;u.hp=u.maxHp=s.hp;u.damage=s.damage;u.armor=s.armor;u.speed=s.speed;u.range=s.range;u.ranged=s.ranged;u.stance=stance_;if(f==Faction::Enemy||f==Faction::Rival)u.stance=ArmyStance::Aggressive;else if(f==Faction::Wildlife||f==Faction::Boss)u.stance=ArmyStance::Defend;
   if(f==Faction::Player&&isMilitary(k)){if(researched(Technology::TemperedBlades))u.damage=std::round(u.damage*1.25);if(researched(Technology::PlateArmor)){u.maxHp+=std::round(u.maxHp*.25);u.hp=u.maxHp;u.armor+=3;}}if(f==Faction::Player&&k==UnitKind::Villager&&researched(Technology::ForesterAxes))u.speed*=1.15;
   u.postX=x;u.postY=y;
   units_.push_back(u);
@@ -699,7 +881,127 @@ bool Engine::place(BuildingKind k,double x,double y){if(!isBuildingUnlocked(k)){
 
 int Engine::population()const{return static_cast<int>(std::count_if(units_.begin(),units_.end(),[](const Unit&u){return u.faction==Faction::Player;}));}
 int Engine::populationCap()const{int cap=keepTier_>=2?16:10;for(const auto&b:buildings_)if(b.faction==Faction::Player&&b.buildProgress>=1&&b.kind!=BuildingKind::Keep)cap+=spec(b.kind).pop;for(auto r:relics_)if(r==Relic::Hearthstone)cap+=8;return cap;}
-int Engine::enemyBuildingsRemaining()const{return static_cast<int>(std::count_if(buildings_.begin(),buildings_.end(),[](const Building&b){return b.faction==Faction::Enemy;}));}
+int Engine::enemyBuildingsRemaining()const{return static_cast<int>(std::count_if(buildings_.begin(),buildings_.end(),[](const Building&b){return b.faction==Faction::Enemy||b.faction==Faction::Rival;}));}
+int Engine::remainingHostileActors()const{int count=enemyBuildingsRemaining();for(const auto&u:units_)if(u.faction==Faction::Boss&&u.hp>0)++count;return count;}
+
+bool Engine::tradeWithMerchant(int offerIndex) {
+  if (!merchantPresent_ || defeated_ || won_ || offerIndex < 0 ||
+      offerIndex >= static_cast<int>(merchantOffers_.size())) return false;
+  const auto& offer = merchantOffers_[static_cast<size_t>(offerIndex)];
+  using C = MerchantOffer::Currency;
+  auto slot = [&](C kind) -> int* {
+    switch (kind) {
+      case C::Wood: return &resources_.wood;
+      case C::Stone: return &resources_.stone;
+      case C::Food: return &resources_.food;
+      case C::Gold: return &resources_.gold;
+      case C::Iron: return &playerExtendedResources_.iron;
+      case C::Copper: return &playerExtendedResources_.copper;
+    }
+    return nullptr;
+  };
+  int* cost = slot(offer.costKind);
+  int* reward = slot(offer.rewardKind);
+  if (!cost || !reward || *cost < offer.costAmount) {
+    showBanner("Not enough resources for this trade.", 2.8);
+    return false;
+  }
+  *cost -= offer.costAmount;
+  *reward += offer.rewardAmount;
+  playerExtendedResources_.wood = resources_.wood;
+  playerExtendedResources_.stone = resources_.stone;
+  playerExtendedResources_.food = resources_.food;
+  playerExtendedResources_.gold = resources_.gold;
+  sound_.playBuildComplete();
+  showBanner(std::string("Merchant trade complete: ") + offer.label, 3.2);
+  return true;
+}
+
+bool Engine::triggerEvent(EventKind kind) {
+  if (defeated_ || won_) return false;
+  switch (kind) {
+    case EventKind::BloodMoon: {
+      bloodMoonActive_ = true;
+      for (auto& st : eventStates_) if (st.kind == EventKind::BloodMoon) {
+        st.active = true;
+        st.remainingDuration = 28.0;
+        ++st.triggeredCount;
+      }
+      sound_.playWaveHorn();
+      showBanner("Blood Moon rises! Monsters grow fierce (+25% damage).", 6.0);
+      return true;
+    }
+    case EventKind::ZombieWave: {
+      const double cx = homeX_, cy = homeY_;
+      int spawned = 0;
+      std::mt19937 rng(seed_ + static_cast<unsigned>(elapsed_ * 10) + static_cast<unsigned>(wave_ * 31) + 77u);
+      for (int i = 0; i < 4; ++i) {
+        const double angle = (Pi * 2.0 * i) / 4.0 + static_cast<double>(rng() % 100) * 0.01;
+        const auto pos = nearestOpenPoint(cx + std::cos(angle) * TileSize * 11.0,
+                                          cy + std::sin(angle) * TileSize * 11.0);
+        if (addUnit(UnitKind::Skeleton, Faction::Enemy, pos.first, pos.second, nullptr, 2)) {
+          auto& u = units_.back();
+          u.order = UnitOrder::Move;
+          u.attackMove = true;
+          u.targetX = cx;
+          u.targetY = cy;
+          ++spawned;
+        }
+      }
+      for (auto& st : eventStates_) if (st.kind == EventKind::ZombieWave) {
+        st.active = false;
+        ++st.triggeredCount;
+      }
+      sound_.playWaveHorn();
+      showBanner("Zombie Wave! " + std::to_string(spawned) + " skeletons rise near your town!", 5.5);
+      return spawned > 0;
+    }
+    case EventKind::Blizzard: {
+      blizzardActive_ = true;
+      weather_ = Weather::Snow;
+      for (auto& st : eventStates_) if (st.kind == EventKind::Blizzard) {
+        st.active = true;
+        st.remainingDuration = 32.0;
+        ++st.triggeredCount;
+      }
+      sound_.playWaveHorn();
+      showBanner("A harsh Blizzard sweeps across the realm! Vision sharply reduced.", 5.5);
+      updateFog();
+      return true;
+    }
+    case EventKind::MerchantVisit: {
+      const bool already = std::any_of(units_.begin(), units_.end(), [](const Unit& u) {
+        return u.kind == UnitKind::WanderingMerchant;
+      });
+      if (!already) {
+        const auto pos = nearestOpenPoint(homeX_ + TileSize * 1.8, homeY_ - TileSize * 1.8);
+        addUnit(UnitKind::WanderingMerchant, Faction::Merchant, pos.first, pos.second, nullptr, 4);
+      }
+      merchantPresent_ = true;
+      merchantDepartTimer_ = 45.0;
+      for (auto& st : eventStates_) if (st.kind == EventKind::MerchantVisit) {
+        st.active = true;
+        st.remainingDuration = 45.0;
+        ++st.triggeredCount;
+      }
+      showBanner("The Wandering Merchant has arrived with goods to trade! [L]", 5.5);
+      return true;
+    }
+    case EventKind::DragonAwakening: {
+      const bool alive = std::any_of(units_.begin(), units_.end(), [](const Unit& u) {
+        return u.kind == UnitKind::ElderDragon;
+      });
+      if (!alive) {
+        const auto pos = nearestOpenPoint(homeX_ - TileSize * 14.0, homeY_ - TileSize * 12.0);
+        addUnit(UnitKind::ElderDragon, Faction::Boss, pos.first, pos.second, nullptr, 5);
+      }
+      sound_.playWaveHorn();
+      showBanner("The Elder Dragon awakens! Steel your forces!", 6.5);
+      return true;
+    }
+  }
+  return false;
+}
 double Engine::heroCooldown()const{for(const auto&u:units_)if(u.kind==UnitKind::Warden&&u.faction==Faction::Player)return u.abilityTimer;return 0;}
 int Engine::selectedCount()const{return static_cast<int>(std::count_if(units_.begin(),units_.end(),[](const Unit&u){return u.selected;}));}
 
@@ -721,8 +1023,8 @@ void Engine::adjustWorkerRole(WorkerRole role,int delta){assignWorkerRole(role,d
 void Engine::setArmyStance(ArmyStance stance){sound_.playCommand();stance_=stance;for(auto&u:units_)if(u.faction==Faction::Player&&isMilitary(u.kind)){u.stance=stance;u.postX=u.x;u.postY=u.y;}showBanner(stance==ArmyStance::Hold?"Army stance: Hold position":stance==ArmyStance::Aggressive?"Army stance: Aggressive":"Army stance: Defend settlement");}
 
 bool Engine::solarFlare(double x,double y){Unit* hero=nullptr;for(auto&u:units_)if(u.kind==UnitKind::Warden&&u.faction==Faction::Player){hero=&u;break;}if(!hero||hero->abilityTimer>0)return false;hero->abilityTimer=hasRelic(Relic::ArclandsConduit)?14.0*.65:14.0;addGroundEffect(GroundEffectKind::SolarFlare,x,y,118,"#f5da78",.85);spawnBurst(x,y,"#ffe17a",24);
-  for(auto&u:units_)if(dist(x,y,u.x,u.y)<=118){if(u.faction==Faction::Enemy)u.hp-=std::max(2.0,85.0-u.armor);else u.hp=std::min(u.maxHp,u.hp+55);}
-  for(auto&b:buildings_)if(b.faction==Faction::Enemy&&dist(x,y,b.x,b.y)<=135)b.hp-=65;
+  for(auto&u:units_)if(dist(x,y,u.x,u.y)<=118){if(isHostileFaction(Faction::Player,u.faction))u.hp-=std::max(2.0,85.0-u.armor);else if(u.faction==Faction::Player)u.hp=std::min(u.maxHp,u.hp+55);}
+  for(auto&b:buildings_)if(isHostileFaction(Faction::Player,b.faction)&&dist(x,y,b.x,b.y)<=135)b.hp-=65;
   sound_.playSolarFlare();showBanner("Solar Flare!");return true;}
 void Engine::callWaveEarly(){if(defeated_||won_||!wavesEnabled_)return;sound_.playWaveHorn();resources_.gold+=60;spawnRaid();}
 
@@ -741,9 +1043,9 @@ bool Engine::canSetRallyPoint(int buildingId)const{const auto it=std::find_if(bu
 bool Engine::setRallyPoint(int buildingId,double x,double y){auto it=std::find_if(buildings_.begin(),buildings_.end(),[&](const Building&b){return b.id==buildingId&&b.faction==Faction::Player&&b.buildProgress>=1;});if(it==buildings_.end()||!canSetRallyPoint(buildingId))return false;if(x<0||y<0||x>=width_*TileSize||y>=height_*TileSize||!walkable(x,y)||!tile(static_cast<int>(x/TileSize),static_cast<int>(y/TileSize)).seen||std::any_of(buildings_.begin(),buildings_.end(),[&](const Building&b){return std::abs(x-b.x)<b.width*TileSize*.5+8&&std::abs(y-b.y)<b.height*TileSize*.5+8;})){showBanner("Set your rally point on explored, walkable ground.",3.0);return false;}it->rallyX=x;it->rallyY=y;it->rallySet=true;showBanner("Rally point set.",2.4);return true;}
 void Engine::command(double x,double y,bool attack,bool forceMove){
   int id=-1;double nearestUnit=28;
-  for(const auto&u:units_)if(!forceMove&&u.faction==Faction::Enemy&&tile(static_cast<int>(u.x/TileSize),static_cast<int>(u.y/TileSize)).visible){const double d=dist(x,y,u.x,u.y);if(d<nearestUnit){nearestUnit=d;id=u.id;}}
+  for(const auto&u:units_)if(!forceMove&&isHostileFaction(Faction::Player,u.faction)&&tile(static_cast<int>(u.x/TileSize),static_cast<int>(u.y/TileSize)).visible){const double d=dist(x,y,u.x,u.y);if(d<nearestUnit){nearestUnit=d;id=u.id;}}
   auto buildingVisible=[&](const Building&b){return footprintVisible(*this,b);};
-  if(id<0&&!forceMove)for(const auto&b:buildings_)if(b.faction==Faction::Enemy&&buildingVisible(b)&&x>=b.x-b.width*TileSize*.5&&x<=b.x+b.width*TileSize*.5&&y>=b.y-b.height*TileSize*.5-36&&y<=b.y+b.height*TileSize*.5){id=b.id;break;}
+  if(id<0&&!forceMove)for(const auto&b:buildings_)if(isHostileFaction(Faction::Player,b.faction)&&buildingVisible(b)&&x>=b.x-b.width*TileSize*.5&&x<=b.x+b.width*TileSize*.5&&y>=b.y-b.height*TileSize*.5-36&&y<=b.y+b.height*TileSize*.5){id=b.id;break;}
   const Building*unfinished=nullptr;
   // Unfinished and damaged structures both take villagers: build or repair.
   if(id<0&&!forceMove)for(const auto&b:buildings_)if(b.faction==Faction::Player&&(b.buildProgress<1||canRepair(b.id))&&x>=b.x-b.width*TileSize*.5-12&&x<=b.x+b.width*TileSize*.5+12&&y>=b.y-b.height*TileSize*.5-12&&y<=b.y+b.height*TileSize*.5+12){unfinished=&b;break;}
@@ -776,9 +1078,9 @@ void Engine::toggleSpeed(){speed_=speed_==1?2:1;}
 void Engine::reveal(double x,double y,int radius){const int tx=static_cast<int>(x/TileSize),ty=static_cast<int>(y/TileSize),r2=radius*radius;for(int dy=-radius;dy<=radius;++dy)for(int dx=-radius;dx<=radius;++dx)if(dx*dx+dy*dy<=r2){int px=tx+dx,py=ty+dy;if(px>=0&&py>=0&&px<width_&&py<height_){auto&t=tiles_[static_cast<size_t>(py*width_+px)];t.seen=t.visible=true;}}}
 void Engine::updateFog(){
   for(auto&t:tiles_)t.visible=false;
-  const double vision=weather_==Weather::Rain?.72:weather_==Weather::Snow?.82:1.0;
+  const double vision=blizzardActive_?.58:weather_==Weather::Rain?.72:weather_==Weather::Snow?.82:1.0;
   for(const auto&u:units_)if(u.faction==Faction::Player){
-    int base=6;switch(u.kind){case UnitKind::Warden:base=9;break;case UnitKind::Spearman:case UnitKind::Swordsman:base=7;break;case UnitKind::Archer:case UnitKind::Sunweaver:case UnitKind::PrismPaladin:base=8;break;case UnitKind::ShadowArcher:case UnitKind::DreadWarlord:base=8;break;case UnitKind::Raider:case UnitKind::OrcBrute:base=7;break;case UnitKind::Villager:break;}
+    int base=6;switch(u.kind){case UnitKind::Warden:base=9;break;case UnitKind::ElderDragon:base=10;break;case UnitKind::Spearman:case UnitKind::Swordsman:case UnitKind::DwarfWarrior:case UnitKind::Wolf:case UnitKind::Bear:base=7;break;case UnitKind::Archer:case UnitKind::Sunweaver:case UnitKind::PrismPaladin:base=8;break;case UnitKind::ShadowArcher:case UnitKind::DreadWarlord:base=8;break;case UnitKind::Raider:case UnitKind::OrcBrute:case UnitKind::Skeleton:base=7;break;case UnitKind::Villager:case UnitKind::Fox:case UnitKind::WanderingMerchant:break;}
     const auto& cell = tileAt(u.x, u.y);
     const int high = cell.elevated() && !cell.slope() ? 2 : 0;
     reveal(u.x,u.y,std::max(2,static_cast<int>(std::lround((base+high)*vision))));
@@ -807,7 +1109,7 @@ void Engine::updateBuildings(double dt){
       const bool high = tileAt(b.x, b.y).elevated();
       const double baseRange=b.kind==BuildingKind::Keep?250:b.kind==BuildingKind::Stronghold?255:b.kind==BuildingKind::Watchtower?275:250;
       const double reach=baseRange+(high?48:0);Unit*target=nullptr;double d0=reach;
-      for(auto&u:units_)if(u.faction!=b.faction){const double d=dist(b.x,b.y,u.x,u.y);if(d<d0){d0=d;target=&u;}}
+      for(auto&u:units_)if(isHostileFaction(b.faction,u.faction)){const double d=dist(b.x,b.y,u.x,u.y);if(d<d0){d0=d;target=&u;}}
       if(target&&b.attackTimer<=0){double dmg=b.kind==BuildingKind::Keep?16:b.kind==BuildingKind::Watchtower?22:b.kind==BuildingKind::Stronghold?20:18;if(b.faction==Faction::Player){const double multiplier=(researched(Technology::TemperedBlades)?1.25:1.0)*(hasRelic(Relic::RadiantPrism)?1.15:1.0);dmg=std::round(dmg*multiplier);}projectiles_.push_back({target->id,b.id,b.faction,UnitKind::Archer,b.x,b.y,target->x,target->y,dist(b.x,b.y,target->x,target->y)/.28,dmg,0});const double cooldown=b.kind==BuildingKind::Keep?1.3:b.kind==BuildingKind::Watchtower?1.15:b.kind==BuildingKind::Stronghold?1.4:1.35;b.attackTimer=cooldown*(hasRelic(Relic::SunfeatherQuiver)&&b.faction==Faction::Player?.8:1.0);}
     }
     if(b.kind==BuildingKind::LumberCamp||b.kind==BuildingKind::Quarry||b.kind==BuildingKind::Windmill||b.kind==BuildingKind::Cottage||b.kind==BuildingKind::Blacksmith){b.timer+=dt;const double interval=b.kind==BuildingKind::Windmill?5.0:(b.kind==BuildingKind::Cottage||b.kind==BuildingKind::Blacksmith)?8.0:6.0;if(b.timer>=interval){b.timer=0;if(b.kind==BuildingKind::LumberCamp)resources_.wood+=4;else if(b.kind==BuildingKind::Quarry)resources_.stone+=3;else if(b.kind==BuildingKind::Windmill)resources_.food+=7;else if(b.kind==BuildingKind::Cottage||b.kind==BuildingKind::Blacksmith)resources_.gold+=2;}}
@@ -828,7 +1130,28 @@ void Engine::updateBuildings(double dt){
         }
       }
     }
-    if(b.faction==Faction::Enemy&&(b.kind==BuildingKind::EnemyHut||b.kind==BuildingKind::Stronghold)){b.timer+=dt;if(b.timer>=38){b.timer=0;int idleGuards=0;for(const auto&u:units_)if(u.faction==Faction::Enemy&&u.order==UnitOrder::Idle&&dist(u.x,u.y,b.x,b.y)<280)++idleGuards;const int cap=b.kind==BuildingKind::Stronghold?4:2;if(idleGuards<cap){UnitKind guard=b.kind==BuildingKind::Stronghold?((static_cast<int>(elapsed_)+b.id)%5<2?UnitKind::ShadowArcher:UnitKind::OrcBrute):UnitKind::Raider;addUnit(guard,Faction::Enemy,b.x+18,b.y+b.height*TileSize*.5+28,&b);}}}
+    if(b.faction==Faction::Enemy&&(b.kind==BuildingKind::EnemyHut||b.kind==BuildingKind::Stronghold||b.kind==BuildingKind::DwarfHall||b.kind==BuildingKind::Crypt)){
+      b.timer+=dt;
+      const double spawnInterval=(b.kind==BuildingKind::Crypt)?30.0:(b.kind==BuildingKind::DwarfHall)?42.0:38.0;
+      if(b.timer>=spawnInterval){
+        b.timer=0;
+        int idleGuards=0;
+        for(const auto&u:units_)if(u.faction==Faction::Enemy&&u.actorId==b.actorId&&u.order==UnitOrder::Idle&&dist(u.x,u.y,b.x,b.y)<280)++idleGuards;
+        const int cap=b.kind==BuildingKind::Stronghold?4:b.kind==BuildingKind::Crypt?3:2;
+        if(idleGuards<cap){
+          UnitKind guard=UnitKind::Raider;
+          if(b.kind==BuildingKind::Stronghold)guard=(static_cast<int>(elapsed_)+b.id)%5<2?UnitKind::ShadowArcher:UnitKind::OrcBrute;
+          else if(b.kind==BuildingKind::DwarfHall)guard=UnitKind::DwarfWarrior;
+          else if(b.kind==BuildingKind::Crypt)guard=UnitKind::Skeleton;
+          LevelActor* owner=findActor(b.actorId);
+          // Non-human factions spend their own finite/accumulated resource pool rather than cheating.
+          if(!owner||owner->resources.food>=20){
+            if(owner)owner->resources.food-=20;
+            addUnit(guard,Faction::Enemy,b.x+18,b.y+b.height*TileSize*.5+28,&b,b.actorId);
+          }
+        }
+      }
+    }
   }
 }
 
@@ -894,29 +1217,32 @@ void Engine::updateProjectiles(double dt){
     const double d=dist(it->x,it->y,it->targetX,it->targetY),step=it->speed*dt;
     if(d>step&&d>1){it->x+=(it->targetX-it->x)/d*step;it->y+=(it->targetY-it->y)/d*step;++it;continue;}
     it->x=it->targetX;it->y=it->targetY;
-    if(it->splash>0){for(auto&u:units_)if(u.faction!=it->faction&&dist(u.x,u.y,it->x,it->y)<=it->splash)u.hp-=std::max(2.0,it->damage-u.armor);if(it->heal>0)for(auto&u:units_)if(u.faction==it->faction&&dist(u.x,u.y,it->x,it->y)<=it->splash&&u.hp<u.maxHp)u.hp=std::min(u.maxHp,u.hp+it->heal);}
+    if(it->splash>0){for(auto&u:units_)if(isHostileFaction(u.faction,it->faction)&&dist(u.x,u.y,it->x,it->y)<=it->splash)u.hp-=std::max(2.0,it->damage-u.armor);if(it->heal>0)for(auto&u:units_)if(u.faction==it->faction&&dist(u.x,u.y,it->x,it->y)<=it->splash&&u.hp<u.maxHp)u.hp=std::min(u.maxHp,u.hp+it->heal);}
     else if(targetUnit)targetUnit->hp-=std::max(2.0,it->damage-targetUnit->armor);
     if(targetBuilding)targetBuilding->hp-=it->damage;
-    spawnBurst(it->x,it->y,it->kind==UnitKind::Sunweaver?"#d6a7ff":it->faction==Faction::Enemy?"#d9827c":"#f5df9a",it->splash>0?10:4);
+    spawnBurst(it->x,it->y,it->kind==UnitKind::ElderDragon?"#f09a56":it->kind==UnitKind::Sunweaver?"#d6a7ff":it->faction==Faction::Enemy?"#d9827c":"#f5df9a",it->splash>0?10:4);
     it=projectiles_.erase(it);
   }
 }
 
 void Engine::updateUnits(double dt){
   for(auto&u:units_){if(u.hp<=0)continue;u.attackTimer=std::max(0.0,u.attackTimer-dt);u.abilityTimer=std::max(0.0,u.abilityTimer-dt);if(u.faction==Faction::Player&&hasRelic(Relic::LionheartCrest)&&u.kind!=UnitKind::Villager&&!u.ranged)u.hp=std::min(u.maxHp,u.hp+3*dt);
+    // Peaceful NPCs (Wandering Merchant & timid Fox) never initiate combat.
+    if(u.faction==Faction::Merchant||u.kind==UnitKind::Fox)continue;
     if(u.kind==UnitKind::Villager&&u.faction==Faction::Player)updateVillagerSafety(u,dt);
-    Unit*targetUnit=nullptr;Building*targetBuilding=nullptr;if(u.targetId>=0){for(auto&v:units_)if(v.id==u.targetId&&v.hp>0&&v.faction!=u.faction)targetUnit=&v;for(auto&b:buildings_)if(b.id==u.targetId&&b.hp>0&&b.faction!=u.faction)targetBuilding=&b;if(!targetUnit&&!targetBuilding&&u.order!=UnitOrder::Build){u.targetId=-1;u.order=UnitOrder::Idle;}}
+    Unit*targetUnit=nullptr;Building*targetBuilding=nullptr;if(u.targetId>=0){for(auto&v:units_)if(v.id==u.targetId&&v.hp>0&&isHostileFaction(u.faction,v.faction))targetUnit=&v;for(auto&b:buildings_)if(b.id==u.targetId&&b.hp>0&&isHostileFaction(u.faction,b.faction))targetBuilding=&b;if(!targetUnit&&!targetBuilding&&u.order!=UnitOrder::Build){u.targetId=-1;u.order=UnitOrder::Idle;}}
     if(!targetUnit&&!targetBuilding&&isMilitary(u.kind)&&(u.order!=UnitOrder::Move||u.attackMove)){
-      double radius=u.faction==Faction::Enemy?270:u.stance==ArmyStance::Aggressive?360:u.stance==ArmyStance::Hold?u.range+40:260;
-      // Defenders only engage what threatens their post, so a garrison is never lured away piecemeal.
-      const bool leashed=u.faction==Faction::Player&&u.stance==ArmyStance::Defend;
-      for(auto&v:units_)if(v.faction!=u.faction&&(u.faction!=Faction::Player||tile(static_cast<int>(v.x/TileSize),static_cast<int>(v.y/TileSize)).visible)&&(!leashed||dist(u.postX,u.postY,v.x,v.y)<=DefendLeash)){const double d=dist(u.x,u.y,v.x,v.y);if(d<radius){radius=d;targetUnit=&v;}}
+      const bool wildLike=(u.faction==Faction::Wildlife||u.faction==Faction::Boss);
+      double radius=wildLike?WildAggroRadius:(u.faction==Faction::Enemy||u.faction==Faction::Rival)?270:u.stance==ArmyStance::Aggressive?360:u.stance==ArmyStance::Hold?u.range+40:260;
+      const bool leashed=wildLike||(u.faction==Faction::Player&&u.stance==ArmyStance::Defend);
+      const double leashRange=wildLike?WildLeash:DefendLeash;
+      for(auto&v:units_)if(isHostileFaction(u.faction,v.faction)&&v.kind!=UnitKind::Fox&&(u.faction!=Faction::Player||tile(static_cast<int>(v.x/TileSize),static_cast<int>(v.y/TileSize)).visible)&&(!leashed||dist(u.postX,u.postY,v.x,v.y)<=leashRange)){const double d=dist(u.x,u.y,v.x,v.y);if(d<radius){radius=d;targetUnit=&v;}}
       if(targetUnit)u.order=UnitOrder::Attack;
-      else for(auto&b:buildings_)if(b.faction!=u.faction&&(u.faction!=Faction::Player||footprintVisible(*this,b))&&(!leashed||dist(u.postX,u.postY,b.x,b.y)<=DefendLeash)){const double d=dist(u.x,u.y,b.x,b.y)-std::max(b.width,b.height)*TileSize*.5;if(d<radius){radius=d;targetBuilding=&b;}}
+      else if(!wildLike)for(auto&b:buildings_)if(isHostileFaction(u.faction,b.faction)&&(u.faction!=Faction::Player||footprintVisible(*this,b))&&(!leashed||dist(u.postX,u.postY,b.x,b.y)<=leashRange)){const double d=dist(u.x,u.y,b.x,b.y)-std::max(b.width,b.height)*TileSize*.5;if(d<radius){radius=d;targetBuilding=&b;}}
       if(targetBuilding)u.order=UnitOrder::Attack;
       if(!targetUnit&&!targetBuilding&&u.order==UnitOrder::Attack&&u.targetId<0)u.order=UnitOrder::Idle;  // The quarry left; stand down instead of freezing mid-swing.
     }
-    if(u.faction==Faction::Enemy&&u.order!=UnitOrder::Attack){double nearest=270;for(auto&v:units_)if(v.faction==Faction::Player){double d=dist(u.x,u.y,v.x,v.y);if(d<nearest){nearest=d;targetUnit=&v;}}if(!targetUnit)for(auto&b:buildings_)if(b.faction==Faction::Player){double d=dist(u.x,u.y,b.x,b.y);if(d<nearest){nearest=d;targetBuilding=&b;}}if(targetUnit||targetBuilding){u.targetId=targetUnit?targetUnit->id:targetBuilding->id;u.order=UnitOrder::Attack;}}
+    if((u.faction==Faction::Enemy||u.faction==Faction::Rival)&&u.order!=UnitOrder::Attack){double nearest=270;for(auto&v:units_)if(isHostileFaction(u.faction,v.faction)&&v.kind!=UnitKind::Fox&&v.faction!=Faction::Wildlife){double d=dist(u.x,u.y,v.x,v.y);if(d<nearest){nearest=d;targetUnit=&v;}}if(!targetUnit)for(auto&b:buildings_)if(isHostileFaction(u.faction,b.faction)&&b.faction!=Faction::Wildlife){double d=dist(u.x,u.y,b.x,b.y);if(d<nearest){nearest=d;targetBuilding=&b;}}if(targetUnit||targetBuilding){u.targetId=targetUnit?targetUnit->id:targetBuilding->id;u.order=UnitOrder::Attack;}}
     if(!targetUnit&&!targetBuilding&&u.attackMove){if(dist(u.x,u.y,u.targetX,u.targetY)>16)u.order=UnitOrder::Move;else{u.order=UnitOrder::Idle;u.attackMove=false;}}
     if(u.kind==UnitKind::Villager&&u.faction==Faction::Player&&u.order==UnitOrder::Build){auto b=std::find_if(buildings_.begin(),buildings_.end(),[&](const Building&v){return v.id==u.targetId;});if(b==buildings_.end()){u.order=UnitOrder::Idle;u.targetId=-1;}else{u.targetX=b->x;u.targetY=b->y;}}
     if(targetUnit||targetBuilding){
@@ -934,7 +1260,7 @@ void Engine::updateUnits(double dt){
           move(u, tx + (u.x - tx) * stop, ty + (u.y - ty) * stop, dt);
         }
       }
-      else if(u.attackTimer<=0){double damage=u.faction==Faction::Player?spec(u.kind).damage:u.damage;if(hasRelic(Relic::VanguardBanner)&&(u.kind==UnitKind::Spearman||u.kind==UnitKind::Swordsman)&&u.faction==Faction::Player)damage+=5;if(u.faction==Faction::Player&&researched(Technology::TemperedBlades))damage=std::round(damage*1.25);if(hasRelic(Relic::RadiantPrism)&&u.faction==Faction::Player)damage=std::round(damage*1.15);if(u.ranged){sound_.playBow();projectiles_.push_back({targetUnit?targetUnit->id:targetBuilding->id,u.id,u.faction,u.kind,u.x,u.y,tx,ty,dist(u.x,u.y,tx,ty)/.3,damage,u.kind==UnitKind::Sunweaver?48.0:0.0,u.kind==UnitKind::Sunweaver&&u.faction==Faction::Player?14.0:0.0});}else if(targetUnit){sound_.playHit();targetUnit->hp-=std::max(2.0,damage-targetUnit->armor);if(u.kind==UnitKind::PrismPaladin)for(auto&extra:units_)if(extra.id!=targetUnit->id&&extra.faction!=u.faction&&dist(extra.x,extra.y,targetUnit->x,targetUnit->y)<46)extra.hp-=std::max(2.0,std::round(damage*.5)-extra.armor);spawnBurst(targetUnit->x,targetUnit->y-10,targetUnit->faction==Faction::Enemy?"#d86b6a":"#f0d476",3);}else{sound_.playHit();targetBuilding->hp-=damage;spawnBurst(targetBuilding->x,targetBuilding->y-12,"#b7b7ad",4);}u.attackTimer=attackCooldown(u.kind)*(hasRelic(Relic::SunfeatherQuiver)&&u.faction==Faction::Player&&u.ranged?.8:1.0);}
+      else if(u.attackTimer<=0){double damage=u.faction==Faction::Player?spec(u.kind).damage:u.damage;if(bloodMoonActive_&&(u.faction==Faction::Enemy||u.faction==Faction::Boss))damage=std::round(damage*1.25);if(hasRelic(Relic::VanguardBanner)&&(u.kind==UnitKind::Spearman||u.kind==UnitKind::Swordsman)&&u.faction==Faction::Player)damage+=5;if(u.faction==Faction::Player&&researched(Technology::TemperedBlades))damage=std::round(damage*1.25);if(hasRelic(Relic::RadiantPrism)&&u.faction==Faction::Player)damage=std::round(damage*1.15);if(u.ranged){sound_.playBow();projectiles_.push_back({targetUnit?targetUnit->id:targetBuilding->id,u.id,u.faction,u.kind,u.x,u.y,tx,ty,dist(u.x,u.y,tx,ty)/.3,damage,u.kind==UnitKind::ElderDragon?56.0:u.kind==UnitKind::Sunweaver?48.0:0.0,u.kind==UnitKind::Sunweaver&&u.faction==Faction::Player?14.0:0.0});}else if(targetUnit){sound_.playHit();targetUnit->hp-=std::max(2.0,damage-targetUnit->armor);if(u.kind==UnitKind::PrismPaladin)for(auto&extra:units_)if(extra.id!=targetUnit->id&&isHostileFaction(u.faction,extra.faction)&&dist(extra.x,extra.y,targetUnit->x,targetUnit->y)<46)extra.hp-=std::max(2.0,std::round(damage*.5)-extra.armor);spawnBurst(targetUnit->x,targetUnit->y-10,targetUnit->faction==Faction::Enemy?"#d86b6a":"#f0d476",3);}else{sound_.playHit();targetBuilding->hp-=damage;spawnBurst(targetBuilding->x,targetBuilding->y-12,"#b7b7ad",4);}u.attackTimer=attackCooldown(u.kind)*(hasRelic(Relic::SunfeatherQuiver)&&u.faction==Faction::Player&&u.ranged?.8:1.0);}
       continue;
     }
     if(u.faction==Faction::Player&&isMilitary(u.kind)&&u.stance==ArmyStance::Defend&&u.order==UnitOrder::Idle&&dist(u.x,u.y,u.postX,u.postY)>24){
@@ -958,16 +1284,16 @@ void Engine::updateUnits(double dt){
       else { u.order = UnitOrder::Idle; u.attackMove = false; u.postX = u.x; u.postY = u.y; }
     }
   }
-  // Resolve casualties, town-defense bounties and tutorial progress.
-  for(auto it=units_.begin();it!=units_.end();){if(it->hp>0){++it;continue;}spawnBurst(it->x,it->y-8,it->faction==Faction::Enemy?"#d86b6a":"#f0d476",12);if(it->faction==Faction::Enemy){++kills_;const int bounty=it->kind==UnitKind::DreadWarlord?90:it->kind==UnitKind::OrcBrute?14:7;resources_.gold+=bounty;addFloatingText(it->x,it->y-20,"+"+std::to_string(bounty)+"g","#f0d476");if(it->kind==UnitKind::DreadWarlord&&!relicChoicePending_){offerRelics();showBanner("Dread Warlord defeated! +90 Gold and a relic.",8);}}it=units_.erase(it);}
-  for(auto it=buildings_.begin();it!=buildings_.end();){if(it->hp>0){++it;continue;}spawnBurst(it->x,it->y-12,it->faction==Faction::Enemy?"#d86b6a":"#b7b7ad",24);if(it->faction==Faction::Enemy){const int bounty=it->kind==BuildingKind::Stronghold?150:it->kind==BuildingKind::EnemyHut?50:25;resources_.gold+=bounty;sound_.playAscend();addFloatingText(it->x,it->y-34,"+"+std::to_string(bounty)+"g","#f0d476");if(it->kind==BuildingKind::EnemyHut||it->kind==BuildingKind::Stronghold){++campsRazed_;if(enemyBuildingsRemaining()>1&&!relicChoicePending_){offerRelics();showBanner((it->kind==BuildingKind::EnemyHut?"Raider War-Hut razed! +50 Gold":"Dread Stronghold razed! +150 Gold")+std::string(" and a relic."));}}}else if(it->id==keepId_)defeated_=true;it=buildings_.erase(it);}
+  // Resolve casualties, town-defense bounties, boss drops and tutorial progress.
+  for(auto it=units_.begin();it!=units_.end();){if(it->hp>0){++it;continue;}spawnBurst(it->x,it->y-8,it->faction==Faction::Player?"#f0d476":"#d86b6a",12);if(it->faction==Faction::Merchant)merchantPresent_=false;if(isHostileFaction(Faction::Player,it->faction)){++kills_;const int bounty=it->kind==UnitKind::ElderDragon?250:it->kind==UnitKind::DreadWarlord?90:it->kind==UnitKind::Bear?35:it->kind==UnitKind::DwarfWarrior?20:it->kind==UnitKind::OrcBrute?14:it->kind==UnitKind::Wolf?12:7;resources_.gold+=bounty;addFloatingText(it->x,it->y-20,"+"+std::to_string(bounty)+"g","#f0d476");if(it->kind==UnitKind::ElderDragon&&!relicChoicePending_){offerRelics();showBanner("Elder Dragon slain! +250 Gold and a relic!",9);}else if(it->kind==UnitKind::DreadWarlord&&!relicChoicePending_){offerRelics();showBanner("Dread Warlord defeated! +90 Gold and a relic.",8);}}it=units_.erase(it);}
+  for(auto it=buildings_.begin();it!=buildings_.end();){if(it->hp>0){++it;continue;}spawnBurst(it->x,it->y-12,it->faction==Faction::Player?"#b7b7ad":"#d86b6a",24);if(isHostileFaction(Faction::Player,it->faction)){const int bounty=it->kind==BuildingKind::Stronghold?150:it->kind==BuildingKind::DwarfHall?110:it->kind==BuildingKind::Crypt?75:it->kind==BuildingKind::EnemyHut?50:it->kind==BuildingKind::WildDen?30:25;resources_.gold+=bounty;sound_.playAscend();addFloatingText(it->x,it->y-34,"+"+std::to_string(bounty)+"g","#f0d476");if(it->kind==BuildingKind::EnemyHut||it->kind==BuildingKind::Stronghold||it->kind==BuildingKind::DwarfHall||it->kind==BuildingKind::Crypt){++campsRazed_;if(enemyBuildingsRemaining()>1&&!relicChoicePending_){offerRelics();showBanner(name(it->kind)+" razed! +"+std::to_string(bounty)+" Gold and a relic.");}}}else if(it->id==keepId_)defeated_=true;it=buildings_.erase(it);}
 }
 
 void Engine::updateVillagerSafety(Unit& u, double dt) {
   u.fleeTimer = std::max(0.0, u.fleeTimer - dt);
   const Unit* threat = nullptr;
   double nearest = FleeRadius;
-  for (const auto& v : units_) if (v.faction == Faction::Enemy && v.hp > 0) {
+  for (const auto& v : units_) if (isHostileFaction(Faction::Player, v.faction) && isMilitary(v.kind) && v.hp > 0) {
     const double d = dist(u.x, u.y, v.x, v.y);
     if (d < nearest) { nearest = d; threat = &v; }
   }
@@ -1124,8 +1450,84 @@ void Engine::spawnRaid(){
   sound_.playWaveHorn();showBanner(bossWave?"Judgement Boss Wave "+std::to_string(wave_)+": Malakor marches!":"Raider Wave "+std::to_string(wave_)+" approaches!",5.5);
 }
 
+void Engine::updateEvents(double dt) {
+  if (merchantDepartTimer_ > 0) {
+    merchantDepartTimer_ -= dt;
+    if (merchantDepartTimer_ <= 0) {
+      merchantDepartTimer_ = 0;
+      if (merchantPresent_ && !defaultWorld_) {
+        merchantPresent_ = false;
+        units_.erase(std::remove_if(units_.begin(), units_.end(), [](const Unit& u) {
+          return u.kind == UnitKind::WanderingMerchant;
+        }), units_.end());
+        showBanner("The Wandering Merchant has packed up and moved on.", 4.0);
+      }
+    }
+  }
+  bool climateUpdate = false;
+  for (auto& st : eventStates_) {
+    if (st.active) {
+      st.remainingDuration -= dt;
+      if (st.remainingDuration <= 0) {
+        st.active = false;
+        st.remainingDuration = 0;
+        if (st.kind == EventKind::BloodMoon) {
+          bloodMoonActive_ = false;
+          showBanner("The Blood Moon fades behind the hills.", 4.0);
+        } else if (st.kind == EventKind::Blizzard) {
+          blizzardActive_ = false;
+          climateUpdate = true;
+          showBanner("The Blizzard subsides and visibility returns.", 4.0);
+        }
+      }
+    } else if (st.nextTrigger > 0) {
+      st.nextTrigger -= dt;
+      if (st.nextTrigger <= 0) {
+        triggerEvent(st.kind);
+        const LevelActor* def = findActor(st.actorId);
+        st.nextTrigger = (def && def->interval > 0) ? def->interval : 0.0;
+      }
+    }
+  }
+  if (climateUpdate) updateFog();
+}
+
+void Engine::updateActorsAI(double dt) {
+  passiveTimer_ += dt;
+  if (passiveTimer_ < 6.0) return;
+  passiveTimer_ = 0.0;
+  for (auto& actor : actors_) {
+    if (actor.kind == ActorKind::NonHumanFaction) {
+      int camps = 0;
+      for (const auto& b : buildings_) if (b.actorId == actor.id && b.hp > 0) ++camps;
+      actor.resources.food += camps * 4;
+      actor.resources.stone += camps * 2;
+      actor.resources.iron += camps;
+    } else if (actor.kind == ActorKind::Player && actor.aiControlled) {
+      actor.resources.wood += 8;
+      actor.resources.food += 10;
+      actor.resources.stone += 4;
+      actor.resources.gold += 6;
+      if (actor.resources.food >= 45 && actor.resources.wood >= 25) {
+        const auto host = std::find_if(buildings_.begin(), buildings_.end(), [&](const Building& b) {
+          return b.actorId == actor.id && b.faction == Faction::Rival && b.buildProgress >= 1;
+        });
+        if (host != buildings_.end()) {
+          actor.resources.food -= 45;
+          actor.resources.wood -= 25;
+          addUnit(UnitKind::Spearman, Faction::Rival, host->x, host->y + host->height * TileSize * .5 + 26, &*host, actor.id);
+        }
+      }
+    }
+  }
+}
+
 double Engine::nextWeatherRandom(){std::uint32_t value=weatherSeed_;value^=value<<13;value^=value>>17;value^=value<<5;weatherSeed_=value;return static_cast<double>(weatherSeed_)/4294967296.0;}
 void Engine::update(double dt){if(paused_||defeated_||won_)return;const double rawDt=std::max(0.0,dt);dt=std::min(rawDt,.05)*speed_;elapsed_+=dt;if(bannerTimer_>0){bannerTimer_-=rawDt;if(bannerTimer_<=0)banner_.clear();}bool climateChanged=false;seasonTimer_-=dt;if(seasonTimer_<=0){winter_=!winter_;seasonTimer_+=180;if(winter_&&weather_==Weather::Rain)weather_=Weather::Snow;if(!winter_&&weather_==Weather::Snow)weather_=Weather::Rain;for(auto&u:units_){u.path.clear();u.pathIndex=0;u.pathRetry=0;}climateChanged=true;showBanner(winter_?"Winter has arrived. Lakes and rivers freeze into walkable ice.":"Summer returns. The ice thaws and open water is impassable again.",6.0);if(!winter_){for(auto&u:units_)if(tile(static_cast<int>(u.x/TileSize),static_cast<int>(u.y/TileSize)).terrain==Terrain::Water){double best=1e30,bx=u.x,by=u.y;const int ux=static_cast<int>(u.x/TileSize),uy=static_cast<int>(u.y/TileSize);for(int radius=1;radius<=12&&best==1e30;++radius)for(int dy=-radius;dy<=radius;++dy)for(int dx=-radius;dx<=radius;++dx)if(std::max(std::abs(dx),std::abs(dy))==radius){const int tx=ux+dx,ty=uy+dy;if(tx<=0||ty<=0||tx>=width_-1||ty>=height_-1)continue;const double x=(tx+.5)*TileSize,y=(ty+.5)*TileSize;if(walkable(x,y)&&std::none_of(buildings_.begin(),buildings_.end(),[&](const Building&b){return std::abs(x-b.x)<b.width*TileSize*.46&&std::abs(y-b.y)<b.height*TileSize*.46;})){const double d=dist(u.x,u.y,x,y);if(d<best){best=d;bx=x;by=y;}}}if(best<1e30){u.x=bx;u.y=by;}u.path.clear();u.pathIndex=0;}}}weatherTimer_-=dt;if(weatherTimer_<=0){const Weather previous=weather_;const bool precipitation=nextWeatherRandom()<.34;weather_=precipitation?(winter_?Weather::Snow:Weather::Rain):Weather::Clear;weatherTimer_=precipitation?28+nextWeatherRandom()*32:75+nextWeatherRandom()*80;if(previous!=weather_){climateChanged=true;showBanner(weather_==Weather::Rain?"Rain moves across the realm. Unit and building vision is reduced.":weather_==Weather::Snow?"Snow begins to fall, muffling sight across the frontier.":"The sky clears and full vision is restored.",5.0);}}if(climateChanged){updateFog();fogTimer_=0;}
-  if(wavesEnabled_){raidTimer_-=dt;if(raidTimer_<=0)spawnRaid();}const bool heroAlive=std::any_of(units_.begin(),units_.end(),[](const Unit&u){return u.faction==Faction::Player&&u.kind==UnitKind::Warden;});if(!heroAlive){if(heroReviveTimer_<=0)heroReviveTimer_=20;else{heroReviveTimer_-=dt;if(heroReviveTimer_<=0){heroReviveTimer_=0;auto keep=std::find_if(buildings_.begin(),buildings_.end(),[&](const Building&b){return b.id==keepId_;});if(keep!=buildings_.end()&&addUnit(UnitKind::Warden,Faction::Player,keep->x,keep->y+keep->height*TileSize*.5+30,&*keep)){showBanner("Radiant Warden has revived at the Keep!");}}}}updateBuildings(dt);updateUnits(dt);updateProjectiles(dt);updateEffects(dt);updateEconomy(dt);if(enemyBuildingsRemaining()==0&&!won_){defeated_=false;won_=true;sound_.playVictory();showBanner("The frontier is secure.",10);}if(std::none_of(buildings_.begin(),buildings_.end(),[&](const Building&b){return b.id==keepId_;})&&!won_)defeated_=true;fogTimer_+=rawDt;if(fogTimer_>=.12){fogTimer_=0;updateFog();}}
+  updateEvents(dt);updateActorsAI(dt);
+  if(wavesEnabled_){raidTimer_-=dt;if(raidTimer_<=0)spawnRaid();}const bool heroAlive=std::any_of(units_.begin(),units_.end(),[](const Unit&u){return u.faction==Faction::Player&&u.kind==UnitKind::Warden;});if(!heroAlive){if(heroReviveTimer_<=0)heroReviveTimer_=20;else{heroReviveTimer_-=dt;if(heroReviveTimer_<=0){heroReviveTimer_=0;auto keep=std::find_if(buildings_.begin(),buildings_.end(),[&](const Building&b){return b.id==keepId_;});if(keep!=buildings_.end()&&addUnit(UnitKind::Warden,Faction::Player,keep->x,keep->y+keep->height*TileSize*.5+30,&*keep)){showBanner("Radiant Warden has revived at the Keep!");}}}}updateBuildings(dt);updateUnits(dt);updateProjectiles(dt);updateEffects(dt);updateEconomy(dt);
+  playerExtendedResources_.wood=resources_.wood;playerExtendedResources_.stone=resources_.stone;playerExtendedResources_.food=resources_.food;playerExtendedResources_.gold=resources_.gold;
+  if(auto*p=findActor(1))p->resources=playerExtendedResources_;
+  if(enemyBuildingsRemaining()==0&&!won_){defeated_=false;won_=true;sound_.playVictory();showBanner("The frontier is secure.",10);}if(std::none_of(buildings_.begin(),buildings_.end(),[&](const Building&b){return b.id==keepId_;})&&!won_)defeated_=true;fogTimer_+=rawDt;if(fogTimer_>=.12){fogTimer_=0;updateFog();}}
 
 } // namespace radiant

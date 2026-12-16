@@ -157,9 +157,10 @@ void persistedTerraces() {
   assert(oldLevel.save(version2File));
   std::ifstream saved(version2File);
   std::string data((std::istreambuf_iterator<char>(saved)), {});
-  assert(data.rfind("RADIANT_LEVEL 3", 0) == 0);
-  data.replace(0, std::string("RADIANT_LEVEL 3").size(), "RADIANT_LEVEL 2");
+  assert(data.rfind("RADIANT_LEVEL 4", 0) == 0);
+  data.replace(0, std::string("RADIANT_LEVEL 4").size(), "RADIANT_LEVEL 2");
   std::replace(data.begin(), data.end(), 'a', 's');
+  if (const auto tail = data.rfind("\n0 0 0\n"); tail != std::string::npos) data.resize(tail + 1);
   saved.close();
   std::ofstream(version2File, std::ios::trunc) << data;
   const auto restoredVersion2 = Level::load(version2File);
