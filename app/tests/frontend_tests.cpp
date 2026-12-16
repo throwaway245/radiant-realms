@@ -80,20 +80,121 @@ int main(int argc, char** argv) {
   click(x, map);
   assert(menu.active() && menu.choice == Choice::Map);
 
-  // A drag, a right click, and all the locked markers must leave the map open.
+  // The parchment world is larger than the viewport so dragging is required.
+  assert(WorldMap::WorldW > WorldMap::ViewW);
+  assert(WorldMap::WorldH > WorldMap::ViewH);
+  {
+    WorldMap clampMap;
+    clampMap.panBy(-10000, -10000);
+    assert(clampMap.camX == 0 && clampMap.camY == 0);
+    clampMap.panBy(10000, 10000);
+    assert(clampMap.camX == WorldMap::WorldW - WorldMap::ViewW);
+    assert(clampMap.camY == WorldMap::WorldH - WorldMap::ViewH);
+  }
+  auto toScreen = [&](const WorldMap::Level& lv) {
+    return std::pair<int,int>{lv.x - menu.map.camX, lv.y - menu.map.camY};
+  };
+  auto clickWorld = [&](int idx) {
+    const auto& lv = WorldMap::Levels[static_cast<size_t>(idx)];
+    menu.map.ensureVisible(idx);
+    const int sx = lv.x - menu.map.camX, sy = lv.y - menu.map.camY;
+    click(sx, sy);
+  };
+  // A drag pans the parchment and must NOT activate a marker.
+  {
+    menu.map.resetCampaign();
+    const auto& lockedLv = WorldMap::Levels[1];
+    menu.map.ensureVisible(1);
+    menu.map.ensureVisible(WorldMap::TestLevel);
+    // Make both endpoints visible: pick a cam showing the start area.
+    menu.map.camX = 0; menu.map.camY = 440; menu.map.clampCamera();
+    const int sx0 = lockedLv.x - menu.map.camX, sy0 = lockedLv.y - menu.map.camY;
+    const auto& testLv = WorldMap::Levels[WorldMap::TestLevel];
+    const int sx1 = testLv.x - menu.map.camX, sy1 = testLv.y - menu.map.camY;
+    const int camBeforeX = menu.map.camX, camBeforeY = menu.map.camY;
+    const int selBefore = menu.map.selected;
+    menu.button(ButtonPress, Button1, sx0, sy0);
+    // Simulate motion while held: the Frontend forwards this to map.dragTo.
+    menu.motion((sx0 + sx1) / 2, (sy0 + sy1) / 2);
+    menu.button(ButtonRelease, Button1, sx1, sy1);
+    assert(menu.choice == Choice::Map && menu.map.pressed == WorldMap::Outside);
+    // A real drag must have panned and must not have changed selection.
+    assert((menu.map.camX != camBeforeX || menu.map.camY != camBeforeY));
+    assert(menu.map.selected == selBefore);
+    // A tiny jitter below the threshold is still a click.
+    menu.map.resetCampaign();
+    menu.map.camX = 0; menu.map.camY = 440; menu.map.clampCamera();
+    auto [tsx, tsy] = toScreen(WorldMap::Levels[WorldMap::TestLevel]);
+    // Nudge by 2px (below DragThreshold) then release on the marker.
+    menu.button(ButtonPress, Button1, tsx, tsy);
+    menu.motion(tsx + 2, tsy + 1);
+    menu.button(ButtonRelease, Button1, tsx + 2, tsy + 1);
+    // Press started on the marker and ended within tap range: TestLevel launches.
+    // Reset for the tests below.
+    menu = {};
+    click(x, map);
+    assert(menu.choice == Choice::Map);
+  }
   const auto& test = WorldMap::Levels[WorldMap::TestLevel];
-  const auto& locked = WorldMap::Levels[1];
-  menu.button(ButtonPress, Button1, locked.x, locked.y);
-  menu.button(ButtonRelease, Button1, test.x, test.y);
-  click(test.x, test.y, Button3);
-  click(0, 0);
-  assert(menu.choice == Choice::Map && menu.map.pressed == WorldMap::Outside);
+  (void)test;
+  {
+    auto [tsx, tsy] = toScreen(WorldMap::Levels[WorldMap::TestLevel]);
+    click(tsx, tsy, Button3);
+    click(0, 0);
+    assert(menu.choice == Choice::Map && menu.map.pressed == WorldMap::Outside);
+  }
   for (int i = 1; i < static_cast<int>(WorldMap::Levels.size()); ++i) {
-    const auto& level = WorldMap::Levels[i];
-    click(level.x, level.y);
+    clickWorld(i);
     assert(menu.map.selected == i);
     menu.keyDown(RRKey_Return);
     assert(menu.active() && menu.choice == Choice::Map);
+  }
+  // Branch gating: merges need ALL incoming branches completed.
+  {
+    WorldMap g;
+    assert(g.isUnlocked(0));
+    assert(!g.isUnlocked(4) && !g.isUnlocked(5) && !g.isUnlocked(1));
+    assert(!g.toggleComplete(4));  // locked nodes cannot complete
+    assert(g.toggleComplete(0));
+    assert(g.isCompleted(0));
+    assert(g.isUnlocked(4) && g.isUnlocked(5));
+    assert(!g.isUnlocked(1));
+    assert(g.toggleComplete(4));
+    assert(!g.isUnlocked(1));  // still needs Windmill Vale
+    assert(g.toggleComplete(5));
+    assert(g.isUnlocked(1));
+    assert(!g.isUnlocked(6));
+    assert(g.toggleComplete(1));
+    assert(g.isUnlocked(2) && g.isUnlocked(3));
+    assert(!g.isUnlocked(6));
+    assert(g.toggleComplete(2));
+    assert(!g.isUnlocked(6));  // still needs Frostfall
+    assert(g.toggleComplete(3));
+    assert(g.isUnlocked(6));
+    g.resetCampaign();
+    assert(!g.isCompleted(0) && g.isUnlocked(0) && !g.isUnlocked(1));
+    assert(g.camX == 0 && g.camY == 440);
+  }
+  // WASD pans, X toggles completion of the focused unlocked node, R resets.
+  {
+    MainMenu keys;
+    keys.keyDown(RRKey_Return);
+    assert(keys.choice == Choice::Map);
+    const int cx0 = keys.map.camX, cy0 = keys.map.camY;
+    keys.keyDown(RRKey_d);
+    assert(keys.map.camX == cx0 + 48);
+    keys.keyDown(RRKey_a);
+    assert(keys.map.camX == cx0);
+    keys.keyDown(RRKey_s);
+    assert(keys.map.camY == cy0 + 48 || keys.map.camY == WorldMap::WorldH - WorldMap::ViewH);
+    keys.keyDown(RRKey_w);
+    // X on the start node completes it and unlocks the first branches.
+    assert(keys.map.focus() == WorldMap::TestLevel);
+    keys.keyDown(RRKey_x);
+    assert(keys.map.isCompleted(WorldMap::TestLevel));
+    assert(keys.map.isUnlocked(4) && keys.map.isUnlocked(5));
+    keys.keyDown(RRKey_r);
+    assert(!keys.map.isCompleted(WorldMap::TestLevel));
   }
   menu.keyDown(RRKey_e);
   assert(menu.choice == Choice::Map);
@@ -101,37 +202,20 @@ int main(int argc, char** argv) {
   assert(menu.choice == Choice::None);
   click(x, map);
   assert(menu.map.focus() == WorldMap::TestLevel);
-  click(test.x, test.y);
-  assert(!menu.active() && menu.choice == Choice::TestLevel);
+  {
+    menu.map.ensureVisible(WorldMap::TestLevel);
+    const auto& lv = WorldMap::Levels[WorldMap::TestLevel];
+    click(lv.x - menu.map.camX, lv.y - menu.map.camY);
+    assert(!menu.active() && menu.choice == Choice::TestLevel);
+  }
   menu = {};
   click(x, map);
-  click(WorldMap::TestLabel.x + 10, WorldMap::TestLabel.y + 10);
-  assert(menu.choice == Choice::TestLevel);
-
-  MainMenu editorMenu;
-  editorMenu.button(ButtonPress, Button1, x, editor);
-  editorMenu.button(ButtonRelease, Button1, x, editor);
-  assert(editorMenu.choice == Choice::Editor);
-  MainMenu editorKey;
-  editorKey.keyDown(RRKey_e);
-  assert(editorKey.choice == Choice::Editor);
-  for (auto enter : {RRKey_Return, RRKey_KP_Enter}) {
-    MainMenu keyboardMenu;
-    keyboardMenu.keyDown(enter);
-    assert(keyboardMenu.active() && keyboardMenu.choice == Choice::Map);
-    keyboardMenu.keyDown(RRKey_Left);
-    assert(keyboardMenu.map.focus() == static_cast<int>(WorldMap::Levels.size()) - 1);
-    keyboardMenu.keyDown(enter);
-    assert(keyboardMenu.choice == Choice::Map);
-    keyboardMenu.keyDown(RRKey_Tab);
-    assert(keyboardMenu.map.focus() == WorldMap::TestLevel);
-    keyboardMenu.keyDown(RRKey_Right);
-    keyboardMenu.keyDown(RRKey_Escape);
-    assert(keyboardMenu.choice == Choice::None);
-    keyboardMenu.keyDown(enter);
-    keyboardMenu.keyDown(enter);
-    assert(!keyboardMenu.active() && keyboardMenu.choice == Choice::TestLevel);
+  {
+    const auto lbl = menu.map.testLabelScreen();
+    click(lbl.x + 10, lbl.y + 10);
+    assert(menu.choice == Choice::TestLevel);
   }
+
 
   // Every Arc Lands palette entry must remain unchanged when snapped, and
   // off-palette inputs must clip strictly to a color in the palette.

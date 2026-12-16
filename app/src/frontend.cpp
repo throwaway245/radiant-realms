@@ -2362,16 +2362,21 @@ struct Frontend {
     if (event.type == MotionNotify) {
       mouseX = event.xmotion.x;
       mouseY = event.xmotion.y;
-      if (menu.choice == MainMenu::Choice::Map) menu.map.hovered = WorldMap::hit(uiMouseX(), uiMouseY());
+      if (menu.choice == MainMenu::Choice::Map) menu.motion(uiMouseX(), uiMouseY());
     } else if (event.type == ButtonPress || event.type == ButtonRelease) {
       mouseX = event.xbutton.x;
       mouseY = event.xbutton.y;
       const int ux = uiMouseX(), uy = uiMouseY();
       const SDL_Point pt{ux, uy};
-      if (menu.choice == MainMenu::Choice::Map && event.type == ButtonRelease &&
-          event.xbutton.button == Button1 && SDL_PointInRect(&pt, &MainMenu::ClanBar)) {
-        menu.cycleClan(1);
-        uiAudio().playClick();
+      if (menu.choice == MainMenu::Choice::Map && event.xbutton.button == Button1 &&
+          SDL_PointInRect(&pt, &MainMenu::ClanBar)) {
+        // Clan pill is a screen-space overlay above the pannable parchment:
+        // never start a map drag from it.
+        if (event.type == ButtonRelease) {
+          menu.cycleClan(1);
+          uiAudio().playClick();
+        }
+        if (menu.map.panning) menu.map.endDrag(ux, uy);
         return;
       }
       menu.button(event.type, event.xbutton.button, ux, uy);
@@ -2382,15 +2387,490 @@ struct Frontend {
     if (!menu.active()) launchChoice();
   }
 
+
+// ===== Campaign map helpers (parchment on table) =====
+static unsigned campaignHash(int x, int y) {
+  unsigned h = static_cast<unsigned>(x * 374761393 + y * 668265263);
+  h = (h ^ (h >> 13)) * 1274126177u;
+  return h ^ (h >> 16);
+}
+void drawCampaignTable() {
+  // Wooden table viewed straight from above: horizontal planks + grain.
+  cFill(0, 0, canvasW, canvasH, 0xff4a3222);
+  static const std::uint32_t plankCols[] = {0xff6b4a33u, 0xff62452fu, 0xff6f4e35u, 0xff5f4330u, 0xff6a4932u};
+  const int planks = 5;
+  const int ph = (canvasH + planks - 1) / planks;
+  for (int p = 0; p < planks; ++p) {
+    const int y0 = p * ph;
+    cFill(0, y0, canvasW, ph, plankCols[p % 5]);
+    // Subtle plank shading: darker at bottom of each plank.
+    cBlend(0, y0 + ph - 6, canvasW, 6, 0xff2e1f12u, 70);
+    cBlend(0, y0, canvasW, 2, 0xffffd9a8u, 22);
+  }
+  // Plank separators.
+  for (int p = 1; p < planks; ++p) cFill(0, p * ph - 1, canvasW, 3, 0xff3a2618u);
+  // Grain lines: sparse horizontal streaks stable in screen space.
+  for (int i = 0; i < 90; ++i) {
+    const unsigned h = campaignHash(i, 7);
+    const int y = static_cast<int>(h % static_cast<unsigned>(canvasH));
+    const int x = static_cast<int>((h >> 8) % static_cast<unsigned>(canvasW));
+    const int len = 40 + static_cast<int>((h >> 16) % 90u);
+    const int x1 = std::min(canvasW - 1, x + len);
+    cBlend(x, y, x1 - x, 1, 0xff3f2a1cu, 55 + static_cast<int>((h >> 20) % 40u));
+    if ((h & 7u) == 0) cBlend(x, y + 1, x1 - x, 1, 0xffffd9a8u, 18);
+  }
+  // Knots.
+  static const int knotPos[][2] = {{140, 90}, {720, 150}, {380, 300}, {850, 330}, {180, 460}, {620, 490}};
+  for (auto& kp : knotPos) {
+    const int kx = kp[0], ky = kp[1];
+    cEllipse(kx, ky, 9, 6, 0xff4a3222u, true);
+    cEllipse(kx, ky, 9, 6, 0xff3a2618u, false, 1);
+    cEllipse(kx, ky, 5, 3, 0xff7a5a3au, true);
+    cEllipse(kx, ky, 2, 1, 0xff2e1f12u, true);
+  }
+  // Soft vignette so the parchment pops.
+  for (int i = 0; i < 26; i += 2) {
+    const int a = static_cast<int>((1.0 - static_cast<double>(i) / 26.0) * 52);
+    cBlend(0, i, canvasW, 2, 0xff101010u, a);
+    cBlend(0, canvasH - 2 - i, canvasW, 2, 0xff101010u, a);
+  }
+  for (int i = 0; i < 26; i += 2) {
+    const int a = static_cast<int>((1.0 - static_cast<double>(i) / 26.0) * 30);
+    cBlend(i, 0, 2, canvasH, 0xff101010u, a);
+    cBlend(canvasW - 2 - i, 0, 2, canvasH, 0xff101010u, a);
+  }
+}
+void drawCampaignPaperBase() {
+  const auto& m = menu.map;
+  const int px = -m.camX, py = -m.camY;
+  const int pw = WorldMap::WorldW, ph = WorldMap::WorldH;
+  // Drop shadow on the table.
+  cBlend(px + 8, py + 10, pw, ph, 0xff101010u, 110);
+  cBlend(px + 4, py + 5, pw, ph, 0xff101010u, 60);
+  // Parchment base.
+  cFill(px, py, pw, ph, 0xffe8d3a0u);
+  // Aged stains.
+  static const int stainPos[][3] = {{220, 220, 46}, {1250, 300, 60}, {700, 850, 52}, {1400, 850, 34}, {480, 540, 28}};
+  for (auto& s : stainPos) {
+    const int sx = px + s[0], sy = py + s[1], r = s[2];
+    cBlend(sx - r, sy - r / 2, r * 2, r, 0xffc9a86au, 34);
+    cBlend(sx - r + 6, sy - r / 2 + 4, r * 2 - 12, r - 8, 0xfff0d0a0u, 30);
+  }
+  // Torn / deckle paper edge: jittered dark outline + light inner lip.
+  // Jitter is hashed on world coords so it sticks to the paper while panning.
+  const int x0 = std::max(0, px), x1 = std::min(canvasW, px + pw);
+  const int y0 = std::max(0, py), y1 = std::min(canvasH, py + ph);
+  for (int sx = x0; sx < x1; sx += 2) {
+    const int wx = sx + m.camX;
+    const int jt = static_cast<int>(campaignHash(wx, 11) % 5u);
+    const int jb = static_cast<int>(campaignHash(wx, 77) % 5u);
+    // Top edge.
+    cFill(sx, py + jt, 2, 4, 0xff8a6b48u);
+    cFill(sx, py + jt + 4, 2, 2, 0xfff5e0b8u);
+    // Bottom edge.
+    cFill(sx, py + ph - 6 - jb, 2, 4, 0xff8a6b48u);
+    cFill(sx, py + ph - 8 - jb, 2, 2, 0xfff5e0b8u);
+  }
+  for (int sy = y0; sy < y1; sy += 2) {
+    const int wy = sy + m.camY;
+    const int jl = static_cast<int>(campaignHash(31, wy) % 5u);
+    const int jr = static_cast<int>(campaignHash(93, wy) % 5u);
+    cFill(px + jl, sy, 4, 2, 0xff8a6b48u);
+    cFill(px + jl + 4, sy, 2, 2, 0xfff5e0b8u);
+    cFill(px + pw - 6 - jr, sy, 4, 2, 0xff8a6b48u);
+    cFill(px + pw - 8 - jr, sy, 2, 2, 0xfff5e0b8u);
+  }
+  // Outer dark outline (4 sides, clipped).
+  cFill(px, py, pw, 2, 0xff5a4632u);
+  cFill(px, py + ph - 2, pw, 2, 0xff5a4632u);
+  cFill(px, py, 2, ph, 0xff5a4632u);
+  cFill(px + pw - 2, py, 2, ph, 0xff5a4632u);
+  // Brass pins at the four corners (world-locked).
+  auto pin = [&](int wx, int wy) {
+    const int sx = wx - m.camX, sy = wy - m.camY;
+    cFill(sx - 5, sy - 4, 10, 8, 0xff3a2a1au);
+    cFill(sx - 4, sy - 5, 8, 10, 0xff8a6b30u);
+    cFill(sx - 3, sy - 4, 6, 8, 0xffd9a441u);
+    cFill(sx - 3, sy - 4, 6, 2, 0xfff5e0b8u);
+    cFill(sx - 1, sy - 2, 2, 2, 0xff5a3a10u);
+  };
+  pin(26, 26); pin(pw - 26, 26); pin(26, ph - 26); pin(pw - 26, ph - 26);
+}
+void drawCampaignTerrain() {
+  const auto& m = menu.map;
+  const int px = -m.camX, py = -m.camY;
+  const int inset = WorldMap::PaperInset;
+  const int mx = px + inset, my = py + inset;
+  const int mw = WorldMap::WorldW - inset * 2, mh = WorldMap::WorldH - inset * 2;
+  // Base meadow/grass paint.
+  cFill(mx, my, mw, mh, 0xffa8ad6au);
+  // Patch dithering for hand-painted feel.
+  for (int i = 0; i < 46; ++i) {
+    const unsigned h = campaignHash(i * 3 + 1, 913);
+    const int wx = inset + 20 + static_cast<int>(h % static_cast<unsigned>(mw - 40));
+    const int wy = inset + 20 + static_cast<int>((h >> 9) % static_cast<unsigned>(mh - 40));
+    const int s = 10 + static_cast<int>((h >> 17) % 18u);
+    const std::uint32_t col = (i & 1) ? 0xff9aa65eu : 0xffb3b272u;
+    cFill(px + wx, py + wy, s, s / 2 + 3, col);
+  }
+  // Dirt speckles.
+  for (int i = 0; i < 40; ++i) {
+    const unsigned h = campaignHash(i * 7 + 5, 411);
+    const int wx = inset + static_cast<int>(h % static_cast<unsigned>(mw));
+    const int wy = inset + static_cast<int>((h >> 8) % static_cast<unsigned>(mh));
+    if (((h >> 16) & 3u) == 0) cFill(px + wx, py + wy, 2, 2, 0xff8f7a52u);
+  }
+  auto ellipseW = [&](int wx, int wy, int rx, int ry, std::uint32_t col, bool solid, int thick = 2) {
+    cEllipse(px + wx, py + wy, rx, ry, col, solid, thick);
+  };
+  // --- Desert expanse (center, like the reference parchment) ---
+  ellipseW(800, 640, 300, 195, 0xffd9c08au, true);
+  ellipseW(800, 640, 300, 195, 0xffb89a67u, false, 2);
+  ellipseW(800, 630, 230, 145, 0xffe2cb95u, true);
+  ellipseW(760, 600, 90, 34, 0xffc9a86au, true);
+  ellipseW(880, 690, 110, 40, 0xffc9a86au, true);
+  // Dune strokes.
+  for (int i = 0; i < 7; ++i) {
+    const int wy = 560 + i * 28;
+    cFill(px + 620 + (i & 1) * 20, py + wy, 120 - i * 8, 2, 0xffb89a67u);
+  }
+  // --- Water: bottom sea + right coast + lakes (mini pixel-blue) ---
+  // Bottom sea strip with sandy shore.
+  cFill(mx, my + mh - 46, mw, 46, 0xff6fa8b8u);
+  cFill(mx, my + mh - 50, mw, 5, 0xffd9c08au);
+  cFill(mx, my + mh - 46, mw, 2, 0xff4a7a8au);
+  // Right coast.
+  cFill(mx + mw - 72, my + 180, 72, mh - 180 - 46, 0xff6fa8b8u);
+  cFill(mx + mw - 78, my + 180, 6, mh - 180 - 46, 0xffd9c08au);
+  // Lakes.
+  ellipseW(350, 450, 52, 30, 0xff6fa8b8u, true);
+  ellipseW(350, 450, 52, 30, 0xff4a7a8au, false, 2);
+  ellipseW(1250, 430, 66, 36, 0xff6fa8b8u, true);
+  ellipseW(1250, 430, 66, 36, 0xff4a7a8au, false, 2);
+  ellipseW(620, 300, 30, 18, 0xff6fa8b8u, true);
+  // Wave ticks on the sea.
+  for (int i = 0; i < 26; ++i) {
+    const unsigned h = campaignHash(i, 551);
+    const int wx = inset + static_cast<int>(h % static_cast<unsigned>(mw));
+    const int wy = inset + mh - 40 + static_cast<int>((h >> 8) % 36u);
+    cFill(px + wx, py + wy, 7, 1, 0xfff0f6f6u);
+    if ((h & 3u) == 0) cFill(px + wx + 2, py + wy + 2, 3, 1, 0xff4a7a8au);
+  }
+  // Right-coast waves.
+  for (int i = 0; i < 10; ++i) {
+    const int wy = 240 + i * 62;
+    cFill(px + mw - 52 + inset, py + wy, 8, 1, 0xfff0f6f6u);
+  }
+  // --- Rivers from the northern peaks to the sea ---
+  auto river = [&](int x0, int y0, int x1, int y1, int x2, int y2) {
+    // Quadratic bezier sampled as thick pixels.
+    for (int s = 0; s <= 40; ++s) {
+      const double t = s / 40.0;
+      const double ax = (1 - t) * (1 - t) * x0 + 2 * (1 - t) * t * x1 + t * t * x2;
+      const double ay = (1 - t) * (1 - t) * y0 + 2 * (1 - t) * t * y1 + t * t * y2;
+      cFill(px + static_cast<int>(ax) - 2, py + static_cast<int>(ay) - 2, 5, 5, 0xff4a7a8au);
+      cFill(px + static_cast<int>(ax) - 1, py + static_cast<int>(ay) - 1, 3, 3, 0xff6fa8b8u);
+    }
+  };
+  river(760, 120, 700, 340, 640, 520);
+  river(640, 520, 600, 700, 560, 990);
+  river(1150, 130, 1220, 380, 1330, 640);
+  // Tiny bridges where campaign paths cross rivers (wooden mini-bridges).
+  auto bridge = [&](int wx, int wy) {
+    cFill(px + wx - 10, py + wy - 3, 20, 6, 0xff7a5a3au);
+    cFill(px + wx - 10, py + wy - 3, 20, 1, 0xff4a3222u);
+    cFill(px + wx - 10, py + wy + 2, 20, 1, 0xff4a3222u);
+    for (int b = -8; b <= 8; b += 4) cFill(px + wx + b, py + wy - 3, 1, 6, 0xff4a3222u);
+  };
+  bridge(648, 470); bridge(590, 740);
+  // --- Forests (mini pixel clusters like the sprite sheet) ---
+  auto forest = [&](int wx, int wy, int r, unsigned seed) {
+    cEllipse(px + wx, py + wy, r, r * 2 / 3, 0xff5a7038u, true);
+    cEllipse(px + wx, py + wy, r, r * 2 / 3, 0xff3f5a2eu, false, 2);
+    for (int t = 0; t < 11; ++t) {
+      const unsigned h = campaignHash(static_cast<int>(seed) + t * 13, 271);
+      const int ox = static_cast<int>(h % static_cast<unsigned>(r * 2)) - r;
+      const int oy = static_cast<int>((h >> 7) % static_cast<unsigned>(r)) - r / 2;
+      const int tx = px + wx + ox, ty = py + wy + oy;
+      cFill(tx - 2, ty - 2, 5, 5, 0xff2f4a26u);
+      cFill(tx - 2, ty - 2, 5, 2, 0xff6b8a4au);
+      cFill(tx - 1, ty + 1, 2, 2, 0xff1e3319u);
+    }
+    // Dead snag for character.
+    if ((seed & 1u) == 0) {
+      cFill(px + wx + r / 2, py + wy - 8, 2, 10, 0xff4a3222u);
+      cFill(px + wx + r / 2 - 3, py + wy - 5, 3, 1, 0xff4a3222u);
+    }
+  };
+  forest(250, 350, 46, 11); forest(470, 290, 38, 23); forest(650, 440, 30, 37);
+  forest(300, 660, 34, 41); forest(950, 380, 44, 53); forest(1260, 640, 30, 67);
+  forest(700, 880, 36, 71); forest(1010, 880, 28, 83);
+  // --- Mountain ranges (stepped mini peaks + snow caps) ---
+  auto peak = [&](int wx, int wy, int s) {
+    const int sx = px + wx, sy = py + wy;
+    // Stepped pyramid.
+    cFill(sx - s, sy - 6, s * 2, 6, 0xff6a6a72u);
+    cFill(sx - s + 3, sy - 10, s * 2 - 6, 4, 0xff7d7d88u);
+    cFill(sx - s / 2, sy - 14, s, 4, 0xff8a8a96u);
+    cFill(sx - 4, sy - 17, 8, 3, 0xfff2f2f2u);
+    cFill(sx - s, sy, s * 2, 2, 0xff4a4a52u);
+    cFill(sx - 1, sy - 6, 2, 6, 0xff4a4a52u);
+  };
+  // Northern range.
+  peak(560, 150, 22); peak(640, 130, 28); peak(730, 145, 24); peak(820, 125, 30);
+  peak(910, 145, 24); peak(1000, 130, 28); peak(1090, 150, 22); peak(1180, 140, 24);
+  // Eastern escarpment.
+  peak(1420, 260, 20); peak(1440, 340, 24); peak(1420, 420, 20); peak(1445, 500, 22);
+  // Mesa buttes inside the desert.
+  auto butte = [&](int wx, int wy, int w) {
+    const int sx = px + wx, sy = py + wy;
+    cFill(sx - w / 2, sy - 14, w, 14, 0xffb8784au);
+    cFill(sx - w / 2, sy - 14, w, 3, 0xffd9a068u);
+    cFill(sx - w / 2 + 4, sy - 10, 3, 10, 0xff8a5a34u);
+    cFill(sx - w / 2, sy, w, 2, 0xff7a4a2au);
+  };
+  butte(900, 620, 44); butte(720, 700, 34); butte(980, 740, 30);
+  // Farm fields near settlements.
+  auto field = [&](int wx, int wy) {
+    const int sx = px + wx, sy = py + wy;
+    cFill(sx - 18, sy - 10, 36, 20, 0xffc9a86au);
+    cFill(sx - 18, sy - 10, 36, 20, 0xff8a6b48u);
+    // Use local inset fill by overdrawing interior.
+    cFill(sx - 17, sy - 9, 34, 18, 0xffd9b878u);
+    for (int r = -6; r <= 6; r += 4) cFill(sx - 17, sy + r, 34, 1, 0xffb89a67u);
+  };
+  field(180, 740); field(790, 740); field(1360, 720);
+  // Region ink labels (hand-lettered feel, scale 1).
+  cText(px + 170, py + 250, "WHISPERING WOODS", 0xff5a4632u, false, 1);
+  cText(px + 700, py + 90, "ASHEN PEAKS", 0xff4a4a52u, false, 1);
+  cText(px + 700, py + 560, "SUNSCORCH EXPANSE", 0xff8a6b48u, false, 1);
+  cText(px + 1330, py + 900, "TIDEHAVEN COAST", 0xff4a7a8au, false, 1);
+  // Compass rose on the parchment corner.
+  {
+    const int cx = px + WorldMap::WorldW - 120, cy = py + WorldMap::WorldH - 120;
+    cEllipse(cx, cy, 22, 22, 0xff8a6b48u, false, 2);
+    cEllipse(cx, cy, 18, 18, 0xfff5e0b8u, true);
+    cEllipse(cx, cy, 18, 18, 0xff8a6b48u, false, 1);
+    cFill(cx - 1, cy - 16, 3, 32, 0xff8a2a2au);
+    cFill(cx - 8, cy - 1, 17, 3, 0xff4a4a52u);
+    cText(cx - 4, cy - 22, "N", 0xff8a2a2au, false, 1);
+  }
+  // Little ships for flavor.
+  auto ship = [&](int wx, int wy) {
+    const int sx = px + wx, sy = py + wy;
+    cFill(sx - 8, sy, 16, 4, 0xff5a3a28u);
+    cFill(sx - 2, sy - 12, 2, 12, 0xff4a3222u);
+    cFill(sx + 1, sy - 12, 9, 8, 0xfff5e0b8u);
+    cFill(sx + 1, sy - 12, 9, 1, 0xff8a6b48u);
+  };
+  ship(300, 1005); ship(1450, 880); ship(1255, 430);
+}
+void drawDottedEdge(int x0, int y0, int x1, int y1, std::uint32_t col, int dot, int gap, int phase, int alpha) {
+  // Gentle curved dotted campaign trail (quadratic bezier).
+  const double dx = x1 - x0, dy = y1 - y0;
+  const double len = std::max(1.0, std::hypot(dx, dy));
+  const double nx = -dy / len, ny = dx / len;
+  const double bend = std::min(46.0, len * 0.16);
+  const double cx = (x0 + x1) * 0.5 + nx * bend;
+  const double cy = (y0 + y1) * 0.5 + ny * bend;
+  const int steps = static_cast<int>(len / (dot + gap)) + 6;
+  for (int s = 0; s <= steps; ++s) {
+    const int idx = s + phase;
+    if ((idx % ((dot + gap) / 2 + 1)) > 1) {
+      // Gap: skip most samples to form dashes/dots.
+      if ((s % 2) == 0) continue;
+    }
+    // Denser sampling near ends would bunch; use even t.
+    const double t = static_cast<double>(s) / steps;
+    // Only draw the "on" part of a 5-on / 4-off dot pattern.
+    const int pat = (s + phase) % 9;
+    if (pat >= 5) continue;
+    const double ax = (1 - t) * (1 - t) * x0 + 2 * (1 - t) * t * cx + t * t * x1;
+    const double ay = (1 - t) * (1 - t) * y0 + 2 * (1 - t) * t * cy + t * t * y1;
+    const int ix = static_cast<int>(std::round(ax)), iy = static_cast<int>(std::round(ay));
+    if (alpha >= 255) cFill(ix - dot / 2, iy - dot / 2, dot, dot, col);
+    else cBlend(ix - dot / 2, iy - dot / 2, dot, dot, col, alpha);
+  }
+  // Arrow nib pointing into the target (small triangle).
+  const double t = 0.92;
+  const double ax = (1 - t) * (1 - t) * x0 + 2 * (1 - t) * t * cx + t * t * x1;
+  const double ay = (1 - t) * (1 - t) * y0 + 2 * (1 - t) * t * cy + t * t * y1;
+  const double ang = std::atan2(y1 - ay, x1 - ax);
+  const int ax0 = static_cast<int>(std::round(ax)), ay0 = static_cast<int>(std::round(ay));
+  for (int k = 0; k < 5; ++k) {
+    const int ox = static_cast<int>(std::round(std::cos(ang) * k * 1.6));
+    const int oy = static_cast<int>(std::round(std::sin(ang) * k * 1.6));
+    const int w = 5 - k;
+    if (alpha >= 255) cFill(ax0 + ox - w / 2, ay0 + oy - 1, w, 3, col);
+    else cBlend(ax0 + ox - w / 2, ay0 + oy - 1, w, 3, col, alpha);
+  }
+}
+void drawCampaignPaths(double time) {
+  const auto& m = menu.map;
+  const int phase = static_cast<int>(time * 6.0) % 9;
+  for (const auto& e : WorldMap::Edges) {
+    const auto& a = WorldMap::Levels[static_cast<size_t>(e.first)];
+    const auto& b = WorldMap::Levels[static_cast<size_t>(e.second)];
+    const int x0 = a.x - m.camX, y0 = a.y - m.camY;
+    const int x1 = b.x - m.camX, y1 = b.y - m.camY;
+    const bool aDone = m.isCompleted(e.first);
+    const bool bDone = m.isCompleted(e.second);
+    const bool bOpen = m.isUnlocked(e.second);
+    if (aDone && bDone) {
+      // Completed trail: solid gold dots.
+      drawDottedEdge(x0, y0, x1, y1, 0xffd9a441u, 4, 4, 0, 255);
+    } else if (aDone && bOpen) {
+      // Next-up trail: marching cream dots with soft glow.
+      drawDottedEdge(x0, y0, x1, y1, 0xff8a6b48u, 6, 4, 0, 140);
+      drawDottedEdge(x0, y0, x1, y1, 0xfff5e6c0u, 4, 5, phase, 255);
+    } else {
+      // Locked / future trail: faint grey dots.
+      drawDottedEdge(x0, y0, x1, y1, 0xff7a7a7au, 3, 6, 0, 150);
+    }
+  }
+}
+void drawCampaignMarkers(double time) {
+  const auto& m = menu.map;
+  for (int i = 0; i < static_cast<int>(WorldMap::Levels.size()); ++i) {
+    const auto& lv = WorldMap::Levels[static_cast<size_t>(i)];
+    const int sx = lv.x - m.camX, sy = lv.y - m.camY;
+    if (sx < -60 || sy < -60 || sx > canvasW + 60 || sy > canvasH + 60) continue;
+    const bool done = m.isCompleted(i);
+    const bool open = m.isUnlocked(i);
+    const bool focus = m.focus() == i;
+    const bool down = focus && m.pressed == i;
+    const int bob = open && !done ? static_cast<int>(std::round(2 * std::sin(time * 3 + i * 1.1))) : 0;
+    const int rise = down ? -1 : (focus ? 3 : 0) + bob;
+    // Ground shadow on the parchment.
+    cEllipse(sx, sy + 16, 14, 5, 0xff8a6b48u, true);
+    cEllipse(sx, sy + 16, 10, 3, 0xff5a4632u, true);
+    // Status ring.
+    const std::uint32_t ring = done ? 0xffd9a441u : open ? 0xfff5e6c0u : 0xff7a7a7au;
+    const int rr = (i == WorldMap::TestLevel ? 24 : 20) + (focus ? 3 : 0);
+    cEllipse(sx, sy - rise, rr, rr, ring, false, focus ? 3 : 2);
+    if (focus && open && !done) {
+      const int pulse = 4 + static_cast<int>(2 * std::sin(time * 4));
+      cEllipse(sx, sy - rise, rr + pulse, rr + pulse, 0xfff5e6c0u, false, 1);
+    }
+    // Base sprite.
+    if (done) {
+      drawArt("map_focus", sx - 20, sy - 20 - rise, 40, 40);
+      // Gold check.
+      cLine(sx - 9, sy - 1 - rise, sx - 2, sy + 6 - rise, 0xff1b7a3au, 3);
+      cLine(sx - 2, sy + 6 - rise, sx + 10, sy - 8 - rise, 0xff1b7a3au, 3);
+      cLine(sx - 9, sy - 2 - rise, sx - 2, sy + 5 - rise, 0xfff5e6c0u, 2);
+      cLine(sx - 2, sy + 5 - rise, sx + 10, sy - 9 - rise, 0xfff5e6c0u, 2);
+    } else if (open) {
+      if (i == WorldMap::TestLevel) {
+        drawArt("map_play", sx - 24, sy - 24 - rise, 48, 48);
+      } else {
+        drawArt("map_focus", sx - 20, sy - 20 - rise, 40, 40);
+        // Small exclamation / star to invite the next stop.
+        cFill(sx - 2, sy - 10 - rise, 4, 6, 0xfff5e6c0u);
+        cFill(sx - 2, sy - 2 - rise, 4, 4, 0xfff5e6c0u);
+      }
+    } else {
+      drawArt("map_lock", sx - 20, sy - 20 - rise, 40, 40);
+    }
+    // Name plate under every marker (parchment chip).
+    {
+      const int ty = sy + 24 - (down ? 1 : 0) + (focus ? -1 : 0);
+      const int tw = measureText(lv.name) + 12;
+      const int tx = sx - tw / 2;
+      const std::uint32_t chip = focus ? 0xff1b2b4du : 0xffe8d3a0u;
+      const std::uint32_t ink = done ? 0xffd9a441u : open ? (focus ? 0xfffbf2d0u : 0xff3a2a1au) : 0xff6a6a72u;
+      const std::uint32_t edge = done ? 0xffd9a441u : open ? 0xff5a4632u : 0xff7a7a7au;
+      // Chip with 1px edge.
+      cFill(tx - 1, ty - 1, tw + 2, 15, edge);
+      cFill(tx, ty, tw, 13, chip);
+      cText(tx + 6, ty + 11, lv.name, ink, false, 1);
+      if (!open) {
+        // Tiny lock reason: show required count.
+        const int need = m.predecessorCount(i);
+        if (need > 1) {
+          std::string req = "NEEDS " + std::to_string(need) + " ROUTES";
+          const int rw = measureText(req) + 8;
+          cFill(sx - rw / 2 - 1, ty + 14 - 1, rw + 2, 11, edge);
+          cFill(sx - rw / 2, ty + 14, rw, 9, 0xff2b2b33u);
+          cText(sx - rw / 2 + 4, ty + 21, req, 0xff9aa0b0u, false, 1);
+        }
+      } else if (done) {
+        cText(sx - measureText("DONE") / 2, ty + 22, "DONE", 0xff1b7a3au, false, 1);
+      }
+    }
+    // Focused caption card above (extra detail).
+    if (focus) {
+      const int cw = 190, ch = 40;
+      const int cx = std::clamp(sx - cw / 2, 4, canvasW - cw - 4);
+      int cy = sy - 66 - rise;
+      if (cy < 78) cy = sy + 40;
+      cBlend(cx, cy, cw, ch, 0xff182238u, 232);
+      const std::uint32_t edge = done ? 0xffd9a441u : open ? 0xfff5e6c0u : 0xff7a7a7au;
+      cFill(cx, cy, cw, 1, edge); cFill(cx, cy + ch - 1, cw, 1, edge);
+      cFill(cx, cy, 1, ch, edge); cFill(cx + cw - 1, cy, 1, ch, edge);
+      std::string status = done ? "COMPLETED" : open ? (i == WorldMap::TestLevel ? "PLAYABLE - ENTER" : "AVAILABLE - COMING SOON") : "LOCKED";
+      const std::uint32_t scol = done ? 0xff8fd9a0u : open ? 0xffe8bf79u : 0xff9aa0b0u;
+      cText(cx + 8, cy + 14, lv.name, 0xfffbf2d0u, true, 1);
+      cText(cx + 8, cy + 28, status, scol, true, 1);
+    }
+  }
+}
+void drawCampaignMinimap() {
+  const int mmX = 832, mmY = 456, mmW = 110, mmH = 74;
+  cFill(mmX - 2, mmY - 14, mmW + 4, mmH + 18, 0xff1b2b4du);
+  cFill(mmX - 2, mmY - 14, mmW + 4, 1, 0xffd9a441u);
+  cFill(mmX - 2, mmY + mmH + 3, mmW + 4, 1, 0xffd9a441u);
+  cFill(mmX - 2, mmY - 14, 1, mmH + 18, 0xffd9a441u);
+  cFill(mmX + mmW + 1, mmY - 14, 1, mmH + 18, 0xffd9a441u);
+  cText(mmX + 2, mmY - 3, "CAMPAIGN CHART", 0xffd9a441u, false, 1);
+  // Parchment tint.
+  cFill(mmX, mmY, mmW, mmH, 0xffc9b083u);
+  // Edges scaled.
+  for (const auto& e : WorldMap::Edges) {
+    const auto& a = WorldMap::Levels[static_cast<size_t>(e.first)];
+    const auto& b = WorldMap::Levels[static_cast<size_t>(e.second)];
+    const int x0 = mmX + a.x * mmW / WorldMap::WorldW;
+    const int y0 = mmY + a.y * mmH / WorldMap::WorldH;
+    const int x1 = mmX + b.x * mmW / WorldMap::WorldW;
+    const int y1 = mmY + b.y * mmH / WorldMap::WorldH;
+    const bool ok = menu.map.isCompleted(e.first) && menu.map.isCompleted(e.second);
+    cLine(x0, y0, x1, y1, ok ? 0xff7a5a20u : 0xff8a7a5au, 1);
+  }
+  // Level dots.
+  for (int i = 0; i < static_cast<int>(WorldMap::Levels.size()); ++i) {
+    const auto& lv = WorldMap::Levels[static_cast<size_t>(i)];
+    const int dx = mmX + lv.x * mmW / WorldMap::WorldW;
+    const int dy = mmY + lv.y * mmH / WorldMap::WorldH;
+    const bool done = menu.map.isCompleted(i);
+    const bool open = menu.map.isUnlocked(i);
+    const std::uint32_t col = done ? 0xff1b7a3au : open ? 0xffb83030u : 0xff6a6a72u;
+    cFill(dx - 2, dy - 2, 5, 5, 0xff2b2118u);
+    cFill(dx - 1, dy - 1, 3, 3, col);
+    if (menu.map.focus() == i) cEllipse(dx, dy, 5, 5, 0xfff5e6c0u, false, 1);
+  }
+  // Viewport rect.
+  const int vx = mmX + menu.map.camX * mmW / WorldMap::WorldW;
+  const int vy = mmY + menu.map.camY * mmH / WorldMap::WorldH;
+  const int vw = WorldMap::ViewW * mmW / WorldMap::WorldW;
+  const int vh = WorldMap::ViewH * mmH / WorldMap::WorldH;
+  cFill(vx, vy, vw, 1, 0xfff5e6c0u); cFill(vx, vy + vh - 1, vw, 1, 0xfff5e6c0u);
+  cFill(vx, vy, 1, vh, 0xfff5e6c0u); cFill(vx + vw - 1, vy, 1, vh, 0xfff5e6c0u);
+}
+
   void drawWorldMap() {
-    clearFrame(0xff2d416e);
-    drawArt("world_map", 0, 0, canvasW, canvasH);
+    const double time = SDL_GetTicks() * .001;
+    // Table fills the whole viewport; the parchment world pans above it.
+    drawCampaignTable();
+    drawCampaignPaperBase();
+    drawCampaignTerrain();
+    drawCampaignPaths(time);
+    drawCampaignMarkers(time);
+    // Screen-space chrome stays pinned while the world pans underneath.
     drawArt("map_title", 316, 6, 328, 68);
     const auto& map = menu.map;
     const auto& back = WorldMap::BackButton;
     const int lift = map.hovered == WorldMap::Back ? (map.pressed == WorldMap::Back ? -1 : 2) : 0;
     drawArt("map_back", back.x, back.y - lift, back.w, back.h);
-
     // Northgard-style Clan selector pill at top right (press C or click to cycle).
     {
       const auto& bar = MainMenu::ClanBar;
@@ -2404,59 +2884,60 @@ struct Frontend {
       cText(bar.x + 12, bar.y + 16, std::string(cs.name) + "  [C]", 0xfffbf2d0, true);
       cText(bar.x + 12, bar.y + 30, cs.bonus, 0xffd7d1c3, true);
     }
-
-    // Bottom info card showing Game Mode, format, and the 4 abstract actor archetypes for the focused level.
+    // Drag hint directly under the Back button.
+    {
+      cBlend(18, 64, 224, 22, 0xff10151bu, 170);
+      cFill(18, 64, 224, 1, 0xffd9a441u);
+      cFill(18, 85, 224, 1, 0xffd9a441u);
+      cFill(18, 64, 1, 22, 0xffd9a441u);
+      cFill(241, 64, 1, 22, 0xffd9a441u);
+      cText(26, 79, "DRAG TO EXPLORE - WASD", 0xfff5e6c0u, true, 1);
+    }
+    // Bottom info card: focused level + branch gating + controls.
     {
       const int focusIdx = std::clamp(map.focus(), 0, static_cast<int>(kWorldLevelDescriptors.size()) - 1);
       const auto& desc = kWorldLevelDescriptors[static_cast<size_t>(focusIdx)];
-      cBlend(140, 476, 680, 56, 0xff182238, 224);
-      const std::uint32_t edge = 0xffa9b5c3u;
-      cFill(140, 476, 680, 1, edge);
+      const bool done = map.isCompleted(focusIdx);
+      const bool open = map.isUnlocked(focusIdx);
+      int doneCount = 0;
+      for (int i = 0; i < static_cast<int>(WorldMap::Levels.size()); ++i) if (map.isCompleted(i)) ++doneCount;
+      cBlend(140, 470, 680, 62, 0xff182238u, 228);
+      const std::uint32_t edge = done ? 0xff8fd9a0u : open ? 0xffe8bf79u : 0xff7a8699u;
+      cFill(140, 470, 680, 1, edge);
       cFill(140, 531, 680, 1, edge);
-      cFill(140, 476, 1, 56, edge);
-      cFill(819, 476, 1, 56, edge);
-      const std::string modeTag = std::string(desc.name) + "  |  " + gameModeName(desc.mode) +
-                                  (desc.mode == GameMode::PvP ? std::string(" - ") + pvpFormatName(desc.pvpFormat) : std::string(" Campaign"));
-      cText(152, 492, modeTag, desc.mode == GameMode::PvP ? 0xff7cc4e6 : 0xffe8bf79, true);
-      cText(152, 506, std::string("Factions: ") + desc.nonHumanSummary + "   |   Events: " + desc.eventSummary, 0xffe1d3b8, true);
-      cText(152, 520, std::string("Wild/NPCs: ") + desc.npcSummary, 0xffb9c2cf, true);
-    }
-
-    // Keep the sea and the playable seal alive without ticking the simulation.
-    const double time = SDL_GetTicks() * .001;
-    static constexpr SDL_Point glints[] = {{68, 274}, {226, 476}, {407, 155}, {55, 455},
-                                          {600, 505}, {354, 134}, {907, 243}, {525, 468}};
-    for (int i = 0; i < static_cast<int>(std::size(glints)); ++i) {
-      const auto [x, y] = glints[i];
-      const int light = static_cast<int>(255 * std::max(0., std::sin(time * 2.7 + i * 2.4)));
-      cBlend(x - 4, y, 9, 1, 0xffbefbfb, light);
-      cBlend(x, y - 2, 1, 5, 0xfffffffa, light);
-    }
-
-    for (int i = 0; i < static_cast<int>(WorldMap::Levels.size()); ++i) {
-      const auto box = WorldMap::marker(i);
-      const bool focus = map.focus() == i;
-      const bool down = focus && map.pressed == i;
-      if (i == WorldMap::TestLevel) {
-        const int bob = static_cast<int>(std::round(2 * std::sin(time * 3)));
-        const int rise = down ? -1 : (map.hovered == i ? 4 : 1) + bob;
-        drawArt("map_play", box.x, box.y - rise, box.w, box.h);
-        const auto& label = WorldMap::TestLabel;
-        drawArt("map_label", label.x, label.y + (down ? 2 : 0), label.w, label.h);
-      } else {
-        const int rise = down ? -1 : focus ? 3 : 0;
-        drawArt(focus ? "map_focus" : "map_lock", box.x, box.y - rise, box.w, box.h);
-        if (focus) {
-          const auto& level = WorldMap::Levels[i];
-          const int y = level.y + 22;
-          drawArt("map_caption", level.x - 90, y, 180, 48);
-          cText(level.x - measureText(level.name), y + 25, level.name, 0xfffbf2d0, true, 2);
-          cText(level.x - measureText("Coming soon") / 2, y + 37, "Coming soon", 0xfff5db93, true);
+      cFill(140, 470, 1, 62, edge);
+      cFill(819, 470, 1, 62, edge);
+      std::string status = done ? "COMPLETED" : open ? "AVAILABLE" : "LOCKED";
+      std::string modeTag = std::to_string(doneCount) + "/" + std::to_string(static_cast<int>(WorldMap::Levels.size())) +
+                            "  " + std::string(desc.name) + "  |  " + gameModeName(desc.mode) +
+                            (desc.mode == GameMode::PvP ? std::string(" - ") + pvpFormatName(desc.pvpFormat) : std::string(" Campaign")) +
+                            "  [" + status + "]";
+      cText(152, 486, modeTag, done ? 0xff8fd9a0u : open ? 0xffe8bf79u : 0xff9aa0b0u, true);
+      cText(152, 500, std::string("Factions: ") + desc.nonHumanSummary + "   |   Events: " + desc.eventSummary, 0xffe1d3b8, true);
+      std::string gate;
+      if (done) gate = "Route charted. Press X to reopen, R to reset campaign.";
+      else if (!open) {
+        gate = "Locked - complete: ";
+        bool first = true;
+        for (const auto& e : WorldMap::Edges) {
+          if (e.second == focusIdx && !map.isCompleted(e.first)) {
+            if (!first) gate += " + ";
+            gate += WorldMap::Levels[static_cast<size_t>(e.first)].name;
+            first = false;
+          }
         }
-      }
+        gate += "  (all branches required)";
+      } else if (focusIdx == WorldMap::TestLevel) gate = "ENTER to play. X toggles DONE (debug, no backing yet).";
+      else gate = "Coming soon (no level yet). X toggles DONE to demo merges. R resets.";
+      // Truncate gate to fit card width (approx 110 chars at scale 1).
+      if (gate.size() > 108) gate = gate.substr(0, 105) + "...";
+      cText(152, 514, gate, 0xffb9c2cfu, true);
+      cText(152, 526, "Drag map - WASD pans - Tab cycles - C clan - Esc back", 0xff8a94a6u, false, 1);
     }
+    drawCampaignMinimap();
     presentFrame();
   }
+
 
   void drawMainMenu() {
     clearFrame(0xff0c1429);
