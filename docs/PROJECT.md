@@ -10,6 +10,41 @@ The game is a combination of these four games:
 In this game, during each level of the campaign, you build a small kingdom consisting of many buildings, you collect the resources
 of the environment, you hire troops, attack the enemy, defend yourself from enemy attacks and unlock new troops and buildings.
 
+# Game modes
+
+Each level consists of a circular map. In each level there are 4 abstract types of actors:
+
+- a player
+	- they build their town/village/faction
+	- one entity that has 1 resource counter for each resource: e.g. food, stone, iron, copper, ...
+	- can either be controlled by a real player or by the AI
+	- troops and other units are human
+
+- non human factions and other monsters
+	- one abstract "entity"
+	- not human but instead a different race, for example dwarves
+	- they also hold resources but they do not have the same gameplay mechanics as a player
+	- for example they might only have one type of building and only one type of unit (the dwarf or the skeleton)
+	- is always played by an AI
+
+- challenges and events
+	- mainly to provide something to build the single player campaign levels from, but can also appear in 2v2
+	- e.g. zombie waves are summoned around your town or a blood moon appears where something happens, get inspired by Northgard they do this really well
+
+- wild animals and single npcs
+	- wild animals likes foxes or bears or a wolf might spawn in the forest. They usually sit tight but might attack e.g. a player or another faction from time to time
+	- also includes like single npcs for example a wandering merchant that occasionally visits with his trailer of goods to sell the player
+	- or also a dragon as an end boss
+
+In this game, the player always plays the same: they pick a clan/faction in the beginning just like in Northgard and then they build their village/town and advance through the game (within the level).
+The game offers two game modes: single player campaign/single player levels and a pvp mode.
+
+Single player campaign: there is exactly one player entity that is actually a real player. There might exist other players, non human factions, interesting challenges and events and npcs.
+Each single player campaign is unique in terms of gameplay and in terms of level idea.
+
+PvP levels (later): different players are seeded on the same map. Last remaining player wins. Either free for all or teams of 2 or 3.
+There are no AI controlled player factions. But there also exist non human factions, challenges and wild animals and npcs that affect the PvP battle.
+
 # Gameplay
 
 The gameplay is heavily inspired by both Settlers: Heritage of Kings (classic, old game) as well as Northgard (basically the same as Settlers: HoK but more modern and with some additional aspects like the map being divided into regions that you have to attack and claim first before you can settle into them -> this however should NOT be present in Radiant Realms).
