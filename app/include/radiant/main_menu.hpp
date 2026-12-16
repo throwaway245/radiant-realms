@@ -3,37 +3,110 @@
 #include "radiant/level_modes.hpp"
 #include "radiant/sdl_compat.hpp"
 
+#include <algorithm>
 #include <array>
+#include <cmath>
+#include <cstdint>
 
 namespace radiant {
 
-// Both drawing and hit testing use the game's 960x540 canvas, not window pixels.
+// The campaign route lies on a torn paper sheet that is larger than the 960x540
+// canvas and is panned by dragging. Positions are logical world pixels; the art
+// is painted at half size (app/tools/generate_campaign_map.py mirrors them / 2).
+// A node unlocks once every predecessor is complete: a fork lets the player pick
+// either branch, and a merge node waits until all of its branches are done.
 struct WorldMap {
   struct Level {
     const char* name;
     int x, y;
+    std::array<int, 2> next;  // successors, -1 terminated
   };
-  static constexpr std::array<Level, 7> Levels{{
-    {"Test Level", 476, 262}, {"Amber Dunes", 746, 355}, {"Dreadspire", 763, 134},
-    {"Frostfall", 337, 99}, {"Pinewatch", 168, 154}, {"Windmill Vale", 241, 359},
-    {"Tidehaven", 466, 442}
+  static constexpr std::array<Level, 14> Levels{{
+    {"Test Level", 300, 1010, {1, -1}},
+    {"Windmill Vale", 520, 900, {2, 3}},
+    {"Pinewatch", 700, 720, {4, -1}},
+    {"Tidehaven", 690, 1060, {4, -1}},
+    {"Frostfall", 920, 890, {5, 7}},
+    {"Thornwood", 1080, 680, {6, -1}},
+    {"Ravenhold", 1290, 600, {8, -1}},
+    {"Saltmarsh", 1130, 1060, {8, -1}},
+    {"Dreadspire", 1420, 820, {9, 10}},
+    {"Amber Dunes", 1600, 620, {11, -1}},
+    {"Ironmere", 1600, 1040, {11, -1}},
+    {"Stonecrown", 1800, 830, {12, -1}},
+    {"Emberfall", 2010, 900, {13, -1}},
+    {"Sunless Throne", 2220, 760, {-1, -1}},
   }};
+  enum class Status { Locked, Open, Completed };
   static constexpr int Back = -2, Outside = -1, TestLevel = 0;
+  static constexpr int Width = 2480, Height = 1430;  // paper sheet, logical pixels
+  static constexpr int ViewW = 960, ViewH = 540;     // canvas size
+  static constexpr int Pan = 120;                    // table visible past the sheet edge
   static constexpr SDL_Rect BackButton{18, 18, 106, 40};
   static constexpr SDL_Rect TestLabel{Levels[TestLevel].x - 84, Levels[TestLevel].y + 22, 168, 36};
 
   int selected{TestLevel}, hovered{Outside}, pressed{Outside};
+  std::uint32_t done{};  // bit i is set once Levels[i] is complete
+  double camX{}, camY{};  // world position of the canvas top-left corner
+  bool down{}, dragged{};
+  int pressX{}, pressY{};
+  double pressCamX{}, pressCamY{};
+
+  WorldMap() { centerOn(TestLevel); }
+
+  static constexpr std::uint32_t predecessors(int target) {
+    std::uint32_t mask = 0;
+    for (int source = 0; source < static_cast<int>(Levels.size()); ++source)
+      for (int next : Levels[static_cast<std::size_t>(source)].next)
+        if (next == target) mask |= 1u << source;
+    return mask;
+  }
+
   int focus() const { return hovered == Outside ? selected : hovered; }
+  bool completed(int index) const { return (done >> index) & 1u; }
+  void setCompleted(int index, bool value = true) {
+    if (value) done |= 1u << index;
+    else done &= ~(1u << index);
+  }
+  bool unlocked(int index) const {
+    const std::uint32_t need = predecessors(index);
+    return (done & need) == need;
+  }
+  Status status(int index) const {
+    return completed(index) ? Status::Completed : unlocked(index) ? Status::Open : Status::Locked;
+  }
+
+  static double clampX(double x) { return std::clamp(x, double(-Pan), double(Width - ViewW + Pan)); }
+  static double clampY(double y) { return std::clamp(y, double(-Pan), double(Height - ViewH + Pan)); }
+  int ix() const { return static_cast<int>(std::lround(camX)); }
+  int iy() const { return static_cast<int>(std::lround(camY)); }
+
+  void centerOn(int index) {
+    const auto& level = Levels[static_cast<std::size_t>(index)];
+    camX = clampX(level.x - ViewW / 2.0);
+    camY = clampY(level.y - ViewH / 2.0);
+  }
+  void pan(double dx, double dy) {
+    camX = clampX(camX + dx);
+    camY = clampY(camY + dy);
+  }
 
   static SDL_Rect marker(int index) {
-    const auto& level = Levels[index];
+    const auto& level = Levels[static_cast<std::size_t>(index)];
     const int r = index == TestLevel ? 24 : 20;
     return {level.x - r, level.y - r, 2 * r, 2 * r};
   }
+  SDL_Rect toScreen(const SDL_Rect& world) const { return {world.x - ix(), world.y - iy(), world.w, world.h}; }
+  SDL_Point screenPoint(int index) const {
+    const auto& level = Levels[static_cast<std::size_t>(index)];
+    return {level.x - ix(), level.y - iy()};
+  }
 
-  static int hit(int x, int y) {
-    const SDL_Point point{x, y};
-    if (SDL_PointInRect(&point, &BackButton)) return Back;
+  // Canvas-space hit test: fixed buttons first, then world markers under the camera.
+  int hit(int x, int y) const {
+    const SDL_Point screen{x, y};
+    if (SDL_PointInRect(&screen, &BackButton)) return Back;
+    const SDL_Point point{x + ix(), y + iy()};
     if (SDL_PointInRect(&point, &TestLabel)) return TestLevel;
     for (int i = 0; i < static_cast<int>(Levels.size()); ++i) {
       const auto box = marker(i);
@@ -42,11 +115,45 @@ struct WorldMap {
     return Outside;
   }
 
+  // Pointer input: a press followed by movement past a small threshold drags the sheet.
+  void press(int x, int y) {
+    down = true;
+    dragged = false;
+    pressX = x;
+    pressY = y;
+    pressCamX = camX;
+    pressCamY = camY;
+    pressed = hovered = hit(x, y);
+  }
+  void move(int x, int y) {
+    if (!down) {
+      hovered = hit(x, y);
+      return;
+    }
+    const int dx = x - pressX, dy = y - pressY;
+    if (!dragged && dx * dx + dy * dy > 36) dragged = true;
+    if (dragged) {
+      camX = clampX(pressCamX - dx);
+      camY = clampY(pressCamY - dy);
+      hovered = Outside;
+    }
+  }
+  // Returns the marker to activate, or Outside when the gesture was a drag or missed.
+  int release(int x, int y) {
+    const bool click = down && !dragged && hit(x, y) == pressed;
+    const int target = click ? pressed : Outside;
+    down = dragged = false;
+    pressed = Outside;
+    hovered = hit(x, y);
+    return target;
+  }
+
   void cycle(int step) {
     const int count = static_cast<int>(Levels.size());
     const int from = hovered >= 0 ? hovered : selected;
     selected = (from + step + count) % count;
     hovered = pressed = Outside;
+    centerOn(selected);
   }
 };
 
@@ -70,7 +177,12 @@ struct MainMenu {
   }
 
   void activateMarker(int target) {
-    if (target == WorldMap::Back) *this = {};
+    if (target == WorldMap::Back) {
+      // Leaving the map keeps campaign progress; everything else returns to rest.
+      const std::uint32_t progress = map.done;
+      *this = {};
+      map.done = progress;
+    }
     else if (target == WorldMap::TestLevel) choice = Choice::TestLevel;
     else if (target >= 0) map.selected = target;
   }
@@ -92,12 +204,8 @@ struct MainMenu {
   void button(int type, unsigned button, int x, int y) {
     if (button != Button1) return;
     if (choice == Choice::Map) {
-      map.hovered = WorldMap::hit(x, y);
-      if (type == ButtonPress) map.pressed = map.hovered;
-      if (type == ButtonRelease) {
-        if (map.pressed == map.hovered) activateMarker(map.hovered);
-        map.pressed = WorldMap::Outside;
-      }
+      if (type == ButtonPress) map.press(x, y);
+      else if (type == ButtonRelease) activateMarker(map.release(x, y));
       return;
     }
     if (type == ButtonPress) pressed = hit(x, y);

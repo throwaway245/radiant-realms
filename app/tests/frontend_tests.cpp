@@ -7,6 +7,7 @@
 #include <cassert>
 #include <cstdint>
 #include <iostream>
+#include <string>
 #include <unordered_set>
 
 int main(int argc, char** argv) {
@@ -80,17 +81,23 @@ int main(int argc, char** argv) {
   click(x, map);
   assert(menu.active() && menu.choice == Choice::Map);
 
-  // A drag, a right click, and all the locked markers must leave the map open.
-  const auto& test = WorldMap::Levels[WorldMap::TestLevel];
-  const auto& locked = WorldMap::Levels[1];
-  menu.button(ButtonPress, Button1, locked.x, locked.y);
-  menu.button(ButtonRelease, Button1, test.x, test.y);
-  click(test.x, test.y, Button3);
+  // A drag pans the sheet and never activates a marker; right clicks and empty
+  // space leave the map open; a click on a marker focuses it.
+  {
+    const auto locked = menu.map.screenPoint(1);
+    menu.button(ButtonPress, Button1, locked.x, locked.y);
+    menu.map.move(locked.x - 220, locked.y);
+    menu.button(ButtonRelease, Button1, locked.x - 220, locked.y);
+    assert(menu.choice == Choice::Map && menu.map.pressed == WorldMap::Outside);
+    assert(menu.map.selected == WorldMap::TestLevel && menu.map.ix() == 100);
+  }
+  const auto start = menu.map.screenPoint(WorldMap::TestLevel);
+  click(start.x, start.y, Button3);
   click(0, 0);
   assert(menu.choice == Choice::Map && menu.map.pressed == WorldMap::Outside);
   for (int i = 1; i < static_cast<int>(WorldMap::Levels.size()); ++i) {
-    const auto& level = WorldMap::Levels[i];
-    click(level.x, level.y);
+    const auto point = menu.map.screenPoint(i);
+    click(point.x, point.y);
     assert(menu.map.selected == i);
     menu.keyDown(RRKey_Return);
     assert(menu.active() && menu.choice == Choice::Map);
@@ -101,11 +108,13 @@ int main(int argc, char** argv) {
   assert(menu.choice == Choice::None);
   click(x, map);
   assert(menu.map.focus() == WorldMap::TestLevel);
-  click(test.x, test.y);
+  const auto testPoint = menu.map.screenPoint(WorldMap::TestLevel);
+  click(testPoint.x, testPoint.y);
   assert(!menu.active() && menu.choice == Choice::TestLevel);
   menu = {};
   click(x, map);
-  click(WorldMap::TestLabel.x + 10, WorldMap::TestLabel.y + 10);
+  const auto label = menu.map.toScreen(WorldMap::TestLabel);
+  click(label.x + 10, label.y + 10);
   assert(menu.choice == Choice::TestLevel);
 
   MainMenu editorMenu;
@@ -251,9 +260,59 @@ int main(int argc, char** argv) {
     assert(clanMenu.clan == radiant::Clan::Frostwatch);
     clanMenu.keyDown(RRKey_C);
     assert(clanMenu.clan == radiant::Clan::Dawnwardens);
-    assert(radiant::kWorldLevelDescriptors.size() == WorldMap::Levels.size());
+    for (const auto& descriptor : radiant::kWorldLevelDescriptors) {
+      bool found = false;
+      for (const auto& level : WorldMap::Levels) found = found || std::string(descriptor.name) == level.name;
+      assert(found);
+    }
     assert(radiant::kWorldLevelDescriptors[0].playable);
     assert(radiant::kWorldLevelDescriptors[3].mode == radiant::GameMode::PvP);
+  }
+
+  // Campaign route: a fork offers both branches, a merge waits for every branch,
+  // and every marker is reachable from the start.
+  {
+    using Status = WorldMap::Status;
+    WorldMap route;
+    const int count = static_cast<int>(WorldMap::Levels.size());
+    assert(route.status(WorldMap::TestLevel) == Status::Open);
+    for (int i = 1; i < count; ++i) assert(route.status(i) == Status::Locked);
+    route.setCompleted(0);
+    assert(route.status(0) == Status::Completed && route.status(1) == Status::Open);
+    route.setCompleted(1);
+    assert(route.unlocked(2) && route.unlocked(3) && !route.unlocked(4));
+    route.setCompleted(2);
+    assert(!route.unlocked(4));
+    route.setCompleted(3);
+    assert(route.unlocked(4) && !route.unlocked(8));
+    route.setCompleted(4);
+    assert(route.unlocked(5) && route.unlocked(7) && !route.unlocked(8));
+    route.setCompleted(5);
+    assert(route.unlocked(6) && !route.unlocked(8));
+    route.setCompleted(6);
+    assert(!route.unlocked(8));
+    route.setCompleted(7);
+    assert(route.unlocked(8) && !route.unlocked(11));
+    route.setCompleted(8);
+    assert(route.unlocked(9) && route.unlocked(10) && !route.unlocked(11));
+    route.setCompleted(9);
+    assert(!route.unlocked(11));
+    route.setCompleted(10);
+    assert(route.unlocked(11));
+
+    std::uint32_t reached = 1u;
+    for (bool grew = true; grew;) {
+      grew = false;
+      for (int i = 0; i < count; ++i) {
+        if (!((reached >> i) & 1u)) continue;
+        for (int next : WorldMap::Levels[static_cast<std::size_t>(i)].next)
+          if (next >= 0 && !((reached >> next) & 1u)) {
+            reached |= 1u << next;
+            grew = true;
+          }
+      }
+    }
+    assert(reached == (1u << count) - 1u);
   }
 
   rrCloseDisplay(display);
