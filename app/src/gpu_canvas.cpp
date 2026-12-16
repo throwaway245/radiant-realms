@@ -125,8 +125,19 @@ bool GpuCanvas::createAtlas(const std::unordered_map<std::string, ImageView>& im
   std::vector<Uint8> pixels(static_cast<std::size_t>(atlasSize) * atlasSize * 4, 0);
   // A solid white texel lets rectangles and bitmap text share the sprite batch.
   pixels[0] = pixels[1] = pixels[2] = pixels[3] = 255;
+  // Pack tallest images first so shelf layout is compact and deterministic
+  // across standard-library unordered_map iteration orders.
+  std::vector<const std::pair<const std::string, ImageView>*> ordered;
+  ordered.reserve(images.size());
+  for (const auto& item : images) ordered.push_back(&item);
+  std::sort(ordered.begin(), ordered.end(), [](const auto* a, const auto* b) {
+    if (a->second.height != b->second.height) return a->second.height > b->second.height;
+    if (a->second.width != b->second.width) return a->second.width > b->second.width;
+    return a->first < b->first;
+  });
   Uint32 x = 2, y = 1, rowHeight = 0;
-  for (const auto& item : images) {
+  for (const auto* entry : ordered) {
+    const auto& item = *entry;
     const auto& image = item.second;
     if (!image.pixels || image.width <= 0 || image.height <= 0 || image.width + 2 > static_cast<int>(atlasSize)) continue;
     if (x + static_cast<Uint32>(image.width) + gutter > atlasSize) { x = 1; y += rowHeight + 2; rowHeight = 0; }

@@ -315,6 +315,54 @@ int main(int argc, char** argv) {
     assert(reached == (1u << count) - 1u);
   }
 
+  // World map frame, cut-out sprite atlas, and prop layout invariants.
+  {
+    namespace wma = radiant::world_map_art;
+    assert(wma::kTerrainX >= 0 && wma::kTerrainY >= 0);
+    assert(wma::kTerrainX + wma::kTerrainW <= WorldMap::Width);
+    assert(wma::kTerrainY + wma::kTerrainH <= WorldMap::Height);
+    assert((WorldMap::Width - 2 * wma::kCornerSize) % wma::kEdgeHLen == 0);
+    assert((WorldMap::Height - 2 * wma::kCornerSize) % wma::kEdgeVLen == 0);
+
+    std::unordered_set<std::string> keys;
+    for (const auto& s : wma::kFrameSlices) {
+      assert(s.x >= 0 && s.y >= 0 && s.w > 0 && s.h > 0);
+      assert(keys.insert(s.key).second);
+    }
+    for (const auto& s : wma::kSprites) {
+      assert(s.x >= 0 && s.y >= 0 && s.w > 0 && s.h > 0);
+      assert(keys.insert(s.key).second);
+    }
+
+    std::array<bool, wma::kSprites.size()> used{};
+    bool seenUpright = false;
+    int prevY = -1;
+    for (const auto& p : wma::kProps) {
+      assert(p.sprite < wma::kSprites.size());
+      used[p.sprite] = true;
+      const auto& sp = wma::kSprites[p.sprite];
+      assert(p.x - sp.w / 2 >= wma::kEdgeThickness);
+      assert(p.x - sp.w / 2 + sp.w <= WorldMap::Width - wma::kEdgeThickness);
+      assert(p.y - sp.h >= wma::kEdgeThickness);
+      assert(p.y <= WorldMap::Height - wma::kEdgeThickness);
+      if (p.ground) {
+        assert(!seenUpright);
+      } else if (!seenUpright) {
+        seenUpright = true;
+        prevY = -1;
+      }
+      assert(p.y >= prevY);
+      prevY = p.y;
+    }
+    for (bool u : used) assert(u);
+
+    for (int i = 0; i < static_cast<int>(WorldMap::Levels.size()); ++i) {
+      const auto& lv = WorldMap::Levels[static_cast<std::size_t>(i)];
+      assert(lv.x > wma::kCornerSize && lv.x < WorldMap::Width - wma::kCornerSize);
+      assert(lv.y > wma::kCornerSize && lv.y < WorldMap::Height - wma::kCornerSize);
+    }
+  }
+
   rrCloseDisplay(display);
   std::cout << "SDL frontend smoke tests passed.\n";
   return 0;
