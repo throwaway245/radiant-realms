@@ -2,6 +2,7 @@
 #include "radiant/frontend.hpp"
 #include "radiant/arc_lands_palette.hpp"
 #include "radiant/hill_tiles.hpp"
+#include "radiant/level_catalog.hpp"
 #include "radiant/shadow.hpp"
 #include "radiant/user_paths.hpp"
 #include "frontier_layout.hpp"
@@ -2353,6 +2354,35 @@ struct Frontend {
     if (!menu.active()) launchChoice();
   }
 
+  // Level brief card: the mode, size and actor roster (PROJECT.md "Game modes").
+  // centerX and top are in the same canvas units as the world map markers.
+  void drawLevelBrief(const LevelBrief& level, int centerX, int top) {
+    static constexpr std::uint32_t KindColours[] = {0xff9fd38a, 0xffe07a5f, 0xfff0c15c, 0xff8fc1e3, 0xffd9b8ff};
+    static constexpr int LineHeight = 11;
+    std::vector<std::pair<std::string, std::uint32_t>> lines;
+    lines.push_back({std::string(gameModeName(level.mode)) + " - " + std::to_string(level.span) + " tiles - " +
+                         (level.playable ? "playable" : "locked"),
+                     0xfff5db93});
+    for (const auto& actor : level.actors) {
+      std::string label = std::string(actorKindName(actor.kind)) + "  " + actor.name;
+      if (!actor.implemented) label += " [planned]";
+      lines.push_back({label, KindColours[static_cast<size_t>(actor.kind)]});
+    }
+    int width = 150;
+    for (const auto& line : lines) width = std::max(width, measureText(line.first) + 16);
+    width = std::min(width, canvasW - 16);
+    const int height = 10 + static_cast<int>(lines.size()) * LineHeight;
+    const int x = std::clamp(centerX - width / 2, 8, std::max(8, canvasW - width - 8));
+    const int y = std::clamp(top, 8, std::max(8, canvasH - height - 8));
+    cBlend(x, y, width, height, 0xff141a24, 215);
+    cFill(x, y, width, 1, 0xffd1aa63);
+    cFill(x, y + height - 1, width, 1, 0xffd1aa63);
+    cFill(x, y, 1, height, 0xffd1aa63);
+    cFill(x + width - 1, y, 1, height, 0xffd1aa63);
+    for (size_t i = 0; i < lines.size(); ++i)
+      cText(x + 8, y + 6 + static_cast<int>(i) * LineHeight + 6, lines[i].first, lines[i].second, false);
+  }
+
   void drawWorldMap() {
     clearFrame(0xff2d416e);
     drawArt("world_map", 0, 0, canvasW, canvasH);
@@ -2383,6 +2413,9 @@ struct Frontend {
         drawArt("map_play", box.x, box.y - rise, box.w, box.h);
         const auto& label = WorldMap::TestLabel;
         drawArt("map_label", label.x, label.y + (down ? 2 : 0), label.w, label.h);
+        if (focus) {
+          drawLevelBrief(levelCatalog()[static_cast<size_t>(i)], WorldMap::Levels[i].x, label.y + label.h + 6);
+        }
       } else {
         const int rise = down ? -1 : focus ? 3 : 0;
         drawArt(focus ? "map_focus" : "map_lock", box.x, box.y - rise, box.w, box.h);
@@ -2392,6 +2425,7 @@ struct Frontend {
           drawArt("map_caption", level.x - 90, y, 180, 48);
           cText(level.x - measureText(level.name), y + 25, level.name, 0xfffbf2d0, true, 2);
           cText(level.x - measureText("Coming soon") / 2, y + 37, "Coming soon", 0xfff5db93, true);
+          drawLevelBrief(levelCatalog()[static_cast<size_t>(i)], level.x, y + 52);
         }
       }
     }
