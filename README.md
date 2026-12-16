@@ -13,6 +13,8 @@ ctest --test-dir app/build --output-on-failure
 ./app/build/radiant-realms
 ```
 
+Level briefs for the World Map live in [`app/include/radiant/level_catalog.hpp`](app/include/radiant/level_catalog.hpp). Each level lists the four actor types from `docs/PROJECT.md` (player, factions, events, wildlife and NPCs), its game mode and size, and whether each actor is simulated yet. `level-catalog-tests` checks that the briefs match the World Map markers and follow the game-mode rules, such as exactly one human-controlled player per campaign level.
+
 `app/tools/check_assets.sh` verifies the bundled art against the loader: every `loadArt()` path resolves inside `app/assets/`, and every bundled PNG is referenced. It needs no build and is worth running in CI next to `ctest`.
 
 The native game opens on the Radiant Realms main menu. Click **World Map** or press **Enter** to choose a level. Click the gold **Test Level** marker or its label to enter the existing world. The other locations are placeholders: hover or click a lock to see its name. Use the arrow keys or **Tab** to cycle through locations and **Enter** to select one. **Back** or **Esc** returns to the main menu. Click **Level Editor** or press **E** there to author a separate circular map.
