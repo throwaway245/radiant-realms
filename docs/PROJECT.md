@@ -99,6 +99,8 @@ Slotbound has a similar and also quite charming art style, although there are di
 
 The color palette used for all the pixel art of the game (troops, buildings, tiles, UI, effects, ...) is the unofficial Arc Lands palette: https://lospec.com/palette-list/arc-lands
 
+The sprites of most visual elements are NOT procedural and instead provided as .png game assets. Prototyping using procedurally generated appearances of characters and other objects is allowed however.
+
 # UI
 
 The entire game window, meaning the world/level and the UI, is pixel perfect. Basically, you can think of the entire game window as a canvas of NxM pixels, where each of these game pixels takes up multiple screen pixels (its a pixel art game of course). You can however zoom in with the 2D camera onto the level/world but that only scales up the world/level by an integer scaling.
